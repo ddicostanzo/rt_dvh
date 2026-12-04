@@ -8,6 +8,7 @@ here ignore. ``tests/test_golden_core.py`` checks the ``rt_dvh`` API against it 
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -38,11 +39,12 @@ GOLDEN_DIR = ROOT / "tests" / "fixtures" / "dvh_golden"
 ECLIPSE_FIXTURE = ROOT / "tests" / "fixtures" / "SYNTHETIC_eclipse_dvh_export.txt"
 REGEN_ENV = "DVH_GOLDEN_REGEN"
 
-# numpy major.minor the golden JSON was generated with (py_o3's lock on Python 3.13). With it the comparison is
-# byte-exact. Other numpy releases may differ in the last bits of a sum (pairwise summation, SIMD paths), so there
-# every float must match within GOLDEN_ULPS units in the last place and everything else exactly.
+# numpy major.minor the golden JSON was generated with (py_o3's lock on Python 3.13). Floats can differ in the
+# last bits of a sum across numpy releases AND across machines with the same release (numpy dispatches to
+# CPU-specific SIMD paths), so by default every float must match within GOLDEN_ULPS units in the last place and
+# everything else exactly. Set DVH_GOLDEN_EXACT=1 to demand byte-exact floats (useful when regenerating locally).
 GOLDEN_NUMPY = "2.5"
-GOLDEN_EXACT = ".".join(np.__version__.split(".")[:2]) == GOLDEN_NUMPY
+GOLDEN_EXACT = os.environ.get("DVH_GOLDEN_EXACT") == "1"
 GOLDEN_ULPS = 64
 
 D_METRICS = ["D100%[cGy]", "D95%[cGy]", "D50%[cGy]", "D5%[cGy]", "D1cc[cGy]", "D0.03cc[cGy]", "DMean[cGy]",

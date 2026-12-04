@@ -82,11 +82,12 @@ uv run ruff check src tests
 uv run pytest
 ```
 
-The golden corpus in `tests/fixtures/dvh_golden/` holds `float.hex()` values and is compared byte-for-byte. The
+The golden corpus in `tests/fixtures/dvh_golden/` holds `float.hex()` values and is compared field by field (see below). The
 JSON files are marked `-text` in `.gitattributes`. Never edit or regenerate them as part of an unrelated change.
-The comparison is byte-exact on the numpy release the corpus was generated with (`GOLDEN_NUMPY` in
-`tests/golden_core.py`, currently 2.5). Other numpy releases can differ in the last bits of a sum, so there each
-float must match within 64 units in the last place, and everything else must match exactly.
+Floats are compared within 64 units in the last place, and everything else must match exactly: sums can differ
+in the last bits across numpy releases and across machines with the same release (numpy picks CPU-specific SIMD
+paths). The corpus was generated with numpy 2.5 (`GOLDEN_NUMPY` in `tests/golden_core.py`). Set
+`DVH_GOLDEN_EXACT=1` to demand byte-exact floats, e.g. when checking a regeneration on the machine that made it.
 
 Test data is synthetic only. Never commit real DICOM, Eclipse exports or anything that identifies a patient.
 
