@@ -16,7 +16,7 @@ contour reader, a contour rasterizer, a streaming dose histogram, and a small DV
 ## Install
 
 ```bash
-uv add "rt_dvh @ git+https://github.com/ddicostanzo/rt_dvh@v0.1.0"
+uv add "rt_dvh @ git+https://github.com/ddicostanzo/rt_dvh@v0.1.1"
 ```
 
 While the repository is private, installing it needs GitHub credentials that can read it, for example

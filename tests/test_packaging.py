@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+import rt_dvh
+
 ROOT = Path(__file__).resolve().parents[1]
 UV = shutil.which("uv")
 
@@ -40,4 +42,4 @@ def test_wheel_installs_and_runs_a_phantom(tmp_path):
     py = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     subprocess.run([UV, "pip", "install", "--python", str(py), str(wheel)], check=True, capture_output=True, env=env)
     out = subprocess.run([str(py), "-I", "-c", SMOKE], check=True, capture_output=True, text=True, cwd=tmp_path)
-    assert out.stdout.startswith("ok 0.1.0")
+    assert out.stdout.startswith(f"ok {rt_dvh.__version__}")  # the wheel carries the source version

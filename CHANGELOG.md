@@ -6,6 +6,25 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.1.1] - 2026-12-04
+
+Mirrors py_o3 `src/dvh_core` at commit 450f0bb (py_o3 #97, #77, #89; PR #131).
+
+### Changed
+- `compute_dvh` groups contours into planes against the first z of each plane, so no plane spans more than
+  `plane_tol_mm` (a chain of small z gaps no longer merges into one plane) (py_o3 #97).
+- `DoseAccumulator` raises `ValueError` when the histogram would need more than 10,000,000 bins (bins per cGy times
+  `max_dose_cgy`) and stores `bin_width_cgy` as the exact reciprocal `1 / n` (py_o3 #77).
+- `compute_dvh` requires `sample_mm >= 0.05` mm (py_o3 #77).
+- `compute_dvh` accepts a `ContourSet` (checked with `isinstance`) or an iterable of arrays, and raises a `TypeError`
+  naming `contours` for anything else (py_o3 #89).
+
+### Numeric changes
+- Plane grouping: input whose contours chain in z by gaps within `plane_tol_mm` but span more than it is now split
+  into several planes, which can change volumes and metrics for such input. Contours of a plane that lie within
+  `plane_tol_mm` of its first contour group as before. The golden corpus is unchanged.
+- `sample_mm` below 0.05 mm and histograms over 1e7 bins now raise instead of computing.
+
 ## [0.1.0] - 2026-12-04
 
 First release, extracted from py_o3's `src/dvh_core` at commit 7f70ce5 (py_o3 #55 tasks 01-09, including #10).
