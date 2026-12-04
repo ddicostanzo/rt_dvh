@@ -1,0 +1,95 @@
+# rt_dvh
+
+Dose-volume histograms (DVHs) from DICOM RTSTRUCT and RTDOSE. The package has an RTDOSE grid reader, an RTSTRUCT
+contour reader, a contour rasterizer, a streaming dose histogram, and a small DVH metric grammar.
+
+> **Not a clinical tool.** rt_dvh is research software. It has not been validated for clinical decision making. Do
+> not use its output to plan, approve or evaluate patient treatment.
+
+- Python >= 3.10. It depends only on `numpy>=2.0` and `pydicom>=3.0`.
+- It never logs, writes files or opens a network connection.
+- Error and warning text is fixed. It never contains an ROI name, a UID or a patient value. The one exception is
+  `MetricParseError`, which quotes the objective string you passed in.
+- The code was extracted from [py_o3](https://github.com/ddicostanzo/py_o3) (#55). While this repository is private,
+  py_o3's `src/dvh_core` is the vendored source of truth, and changes are mirrored between the two.
+
+## Install
+
+```bash
+uv add "rt_dvh @ git+https://github.com/ddicostanzo/rt_dvh@v0.1.0"
+```
+
+While the repository is private, installing it needs GitHub credentials that can read it, for example
+`gh auth setup-git` or a token in the git credential helper.
+
+## Usage
+
+```python
+from pydicom import dcmread
+from rt_dvh import DVHSkip, compute_dvh, read_contours, read_dose_grid
+
+dose = read_dose_grid("path/to/rtdose")          # never raises: DoseGridResult(grid, reason)
+if dose.grid is None:
+    raise SystemExit(dose.reason)        # fixed text, safe to log
+
+contours = read_contours(dcmread("path/to/rtstruct"), roi_number=3)
+res = compute_dvh(contours, dose.grid, ["D95%[cGy]", "V2000cGy[%]", "DMean[cGy]"])
+if isinstance(res, DVHSkip):
+    print(res.reason)                    # SkipReason enum
+else:
+    print(res.mean_dose_cgy, res.total_volume_cc, res.metrics)
+    for w in res.warnings:               # DVHWarning: counts and fractions only
+        print(w.message)
+```
+
+`rt_dvh.testing.phantoms` builds synthetic RTSTRUCT and RTDOSE files (boxes, rings, spheres, analytic dose fields)
+for your own tests. Every identifier it writes is `SYNTHETIC_` or a generated UID.
+
+## Conventions
+
+These conventions define the numbers. A change to any of them is a numeric change and is recorded in
+[CHANGELOG.md](CHANGELOG.md).
+
+| Topic | Convention |
+|---|---|
+| Units | Coordinates in mm (patient space), dose in cGy, volume in cc. |
+| Dose grid | RTDOSE is accepted only when it is axis-aligned, has `DoseSummationType` PLAN, `DoseType` PHYSICAL or EFFECTIVE, and `DoseUnits` GY. Axes are made ascending, and flipped or descending grids are normalized. Dose is `pixel x DoseGridScaling`, converted to cGy and capped at `MAX_DOSE_CGY` (100,000 cGy). Rejections are `DoseGridResult.reason` strings. |
+| Dose sampling | Trilinear: bilinear in plane and linear in z between frames. There is no extrapolation outside the span of voxel centres, apart from the z-end tolerance below. |
+| Contours | Only usable `CLOSED_PLANAR` contours are kept: at least 3 points, finite, and a z spread of at most 0.01 mm. Dropped contours are counted, never named. |
+| Planes | Contours are sorted by z. A new plane starts when the gap to the previous contour exceeds `plane_tol_mm` (0.05 mm). A plane is sampled at the mean z of its contours. |
+| In-plane lattice | Sampling is on a `sample_mm` (0.5 mm) lattice anchored at the structure's bounding-box minimum. Sample points are cell centres. Holes and islands use the even-odd scanline fill. |
+| Slab thickness | Each plane's slab is half the gap to the plane above plus half the gap to the plane below. Each half-gap is capped at half the median plane spacing, so a z-gap between separate pieces adds no phantom volume. End planes (end-cap rule): an end plane takes its single neighbour's half-gap on both sides, which gives the full gap, capped. A single plane uses the dose frame spacing. With a single-frame grid it is skipped (`NO_SLAB_THICKNESS`). |
+| Grid ends in z | A plane up to `plane_tol_mm` beyond the first or last dose frame takes that frame's dose. This also applies to the only frame of a single-frame grid. |
+| Histogram | The `DoseAccumulator` uses 0.1 cGy bins (`bin_width_cgy`) and streams one plane at a time, so memory is bounded by one plane. |
+| Coverage | Samples outside the grid are excluded. `in_grid_fraction` below 1 adds a `PARTIAL_GRID_COVERAGE` warning. |
+
+### Metric grammar
+
+The grammar is exact, case-sensitive and has no whitespace. Anything else raises `MetricParseError`.
+
+| Objective | Meaning |
+|---|---|
+| `D<x>%[cGy]` | The minimum dose received by the hottest x % of the volume (x from 0 to 100). |
+| `D<x>cc[cGy]` | The minimum dose received by the hottest x cc. It is `None` when x is above the volume. |
+| `DMean[cGy]`, `DMedian[cGy]` | The mean and median dose. |
+| `V<d>cGy[%]`, `V<d>cGy[cc]` | The volume receiving at least d cGy, as a percent or in cc. |
+
+## Development
+
+```bash
+uv sync --extra dev
+uv run ruff check src tests
+uv run pytest
+```
+
+The golden corpus in `tests/fixtures/dvh_golden/` holds `float.hex()` values and is compared byte-for-byte. The
+JSON files are marked `-text` in `.gitattributes`. Never edit or regenerate them as part of an unrelated change.
+The comparison is byte-exact on the numpy release the corpus was generated with (`GOLDEN_NUMPY` in
+`tests/golden_core.py`, currently 2.5). Other numpy releases can differ in the last bits of a sum, so there each
+float must match within 64 units in the last place, and everything else must match exactly.
+
+Test data is synthetic only. Never commit real DICOM, Eclipse exports or anything that identifies a patient.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

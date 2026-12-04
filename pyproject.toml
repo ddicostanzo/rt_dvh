@@ -1,0 +1,59 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rt_dvh"
+dynamic = ["version"]
+description = "Dose-volume histograms from DICOM RTSTRUCT and RTDOSE: dose grid reader, contour rasterizer, dose histogram and DVH metrics."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+keywords = ["radiotherapy", "dvh", "dicom", "rtdose", "rtstruct", "medical-physics"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Medical Science Apps.",
+    "Typing :: Typed",
+]
+dependencies = [
+    "numpy>=2.0",
+    "pydicom>=3.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0", "ruff>=0.8"]
+
+[project.urls]
+Repository = "https://github.com/ddicostanzo/rt_dvh"
+
+[tool.hatch.version]
+path = "src/rt_dvh/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rt_dvh"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/rt_dvh", "tests", "README.md", "LICENSE", "CHANGELOG.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501", "SIM108"]  # line length: 120 is a guide; ternaries are a readability preference
+
+[tool.ruff.lint.isort]
+known-first-party = ["rt_dvh", "tests"]

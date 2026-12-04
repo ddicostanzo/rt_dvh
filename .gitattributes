@@ -1,0 +1,6 @@
+# Text files are stored and checked out with LF on every OS.
+* text=auto eol=lf
+
+# Byte-compared files are never line-ending converted: the golden JSON is compared as exact text.
+*.json -text
+tests/fixtures/** -text
