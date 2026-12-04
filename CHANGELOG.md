@@ -6,6 +6,20 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.1.2] - 2026-12-04
+
+Mirrors py_o3 `src/dvh_core` at commit 1df6030 (py_o3 #12; PR #150).
+
+### Changed
+- `parse_eclipse_export` locates the table columns by header name: a `Dose [cGy|Gy]` and a
+  `Ratio of Total Structure Volume [%]` column, optionally `Relative dose [%]`, in any order. Repeated, unknown or
+  run-together columns are refused with the same `ExportError` ("unsupported column header", reworded). The public
+  API is unchanged.
+
+### Numeric changes
+- None. Exports with the previously supported column orders parse to the same values; the golden `parsed` section
+  is unchanged. The golden file's py_o3 script-output section was regenerated in py_o3 and copied here.
+
 ## [0.1.1] - 2026-12-04
 
 Mirrors py_o3 `src/dvh_core` at commit 450f0bb (py_o3 #97, #77, #89; PR #131).
