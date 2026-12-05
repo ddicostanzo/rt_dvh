@@ -1,108 +1,89 @@
-"""The ``rt_dvh`` API reproduces the committed golden corpus exactly.
+"""The ``rt_dvh`` API reproduces the committed core-only golden corpus.
 
-The JSON was generated in py_o3 and also holds its adapter output (log lines, skip strings, O3 curve strings). This
-module checks the core-level part of the JSON through ``rt_dvh`` alone: the dose grid reader, the
-accumulator queries, the Eclipse parser and ``compute_dvh`` / ``read_contours`` (result fields and returned
-warnings). It never writes the golden files.
+``tests/fixtures/dvh_golden/`` holds what the library itself produces (dose grids, accumulator queries, the Eclipse
+parser, ``compute_dvh`` / ``read_contours``), written by ``DVH_GOLDEN_REGEN=1`` from the inputs in
+``tests/golden_core.py``. Run the regeneration only on purpose, on Python 3.13 with the locked numpy (``GOLDEN_NUMPY``),
+and list the change under "Numeric changes" in the CHANGELOG.
 
-On the numpy release the JSON was generated with (``GOLDEN_NUMPY``) every comparison is byte-exact; on other
-releases floats may differ by at most ``GOLDEN_ULPS`` units in the last place (see ``golden_equal``).
+On the numpy release the JSON was generated with every comparison is byte-exact; on other releases floats may differ
+by at most ``GOLDEN_ULPS`` units in the last place (see ``golden_equal``). ``DVH_GOLDEN_EXACT=1`` demands byte-exact
+text everywhere. The default run never writes a golden file.
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
-from rt_dvh import DVHSkip, MetricParseError, SkipReason, compute_dvh, read_contours
+from tests import golden_core
 from tests.golden_core import (
+    BUILDERS,
     GOLDEN_EXACT,
-    acc_core_case,
-    accumulator_cases,
-    accumulator_from_samples,
-    build_dose_grid,
-    compute_cases,
+    REGEN_ENV,
     dumps,
-    eclipse_parsed,
-    enc,
     golden_equal,
-    load_golden,
+    golden_path,
     load_golden_text,
 )
 
-# The adapter's fixed skip strings as stored in the golden JSON (dicom_ingest.dvh maps SkipReason to these).
-GOLDEN_SKIP = {
-    "structure has no usable closed planar contours": SkipReason.NO_CONTOURS,
-    "structure has no samples inside the dose grid": SkipReason.OUT_OF_GRID,
-    "structure encloses no 0.5 mm sample": SkipReason.NO_SAMPLES,
-    "slab thickness is undefined (single contour plane and a single-frame dose grid)": SkipReason.NO_SLAB_THICKNESS,
-}
-# golden slot field -> DVHResult attribute (the O3 curve string is adapter output and not checked here)
-FIELDS = {"min_dose": "min_dose_cgy", "max_dose": "max_dose_cgy", "mean_dose": "mean_dose_cgy",
-          "stdev_dose": "stdev_dose_cgy", "median_dose": "median_dose_cgy", "in_grid_fraction": "in_grid_fraction",
-          "total_volume_cc": "total_volume_cc", "volume_cc": "in_grid_volume_cc", "metrics": "metrics"}
+CORE_FILES = ["accumulator", "compute_slot", "dose_grid", "eclipse_parser"]
 
 
-def _messages(log: list[str], ref: str, default: str) -> list[str]:
-    """Strip the adapter's ``"WARNING <label>: "`` prefix from golden log lines."""
-    prefix = f"WARNING {ref or default}: "
-    assert all(line.startswith(prefix) for line in log), log
-    return [line[len(prefix):] for line in log]
-
-
-def _check_compute(res, want: dict, label: str) -> None:
-    result = want["result"]
-    if "skip_reason" in result:
-        assert isinstance(res, DVHSkip), label
-        assert res.reason is GOLDEN_SKIP[result["skip_reason"]], label
-    else:
-        assert not isinstance(res, DVHSkip), label
-        assert list(result) == [*list(FIELDS)[:-1], "curve", "metrics"], label
-        for key, attr in FIELDS.items():
-            got = dict(getattr(res, attr)) if key == "metrics" else getattr(res, attr)
-            assert golden_equal(enc(got), result[key]), f"{label}: {key}"
-    assert [w.message for w in res.warnings] == _messages(want["log"], want["ref"], "structure"), label
-
-
-def test_dose_grid_golden_is_reproduced_exactly(tmp_path):
-    got = build_dose_grid(tmp_path)
+def _check_corpus(name: str, tmp_path) -> None:
+    got = BUILDERS[name](tmp_path)
+    if golden_core.regen_requested():
+        golden_core.write_golden(name, got)
+        pytest.skip(f"{REGEN_ENV}=1: rewrote {golden_path(name).name}")
+    want_text = load_golden_text(name)
+    if dumps(got) == want_text:
+        return
+    want = json.loads(want_text)
+    assert list(got) == list(want), f"{name}: golden case list or order changed"
+    for case in want:
+        assert golden_equal(got[case], want[case]), f"{name}: case {case!r} differs from the golden output"
     if GOLDEN_EXACT:
-        assert dumps(got) == load_golden_text("dose_grid")
-    assert golden_equal(got, load_golden("dose_grid"))
+        pytest.fail(f"{name}: golden text differs")
 
 
-def test_accumulator_golden_minus_the_curve(tmp_path):
-    want = load_golden("accumulator")
-    got = {}
-    for label, doses, weights, chunks in accumulator_cases():
-        got[label] = acc_core_case(accumulator_from_samples(doses, weights, chunks), chunks)
-    assert list(got) == list(want)
-    for label, case in got.items():
-        assert golden_equal(case, {k: v for k, v in want[label].items() if k != "curve"}), label
+def test_corpus_covers_the_four_core_files():
+    assert sorted(BUILDERS) == CORE_FILES
+    assert all(golden_path(n).is_file() for n in CORE_FILES)
 
 
-def test_eclipse_parser_golden_parsed_part():
-    assert golden_equal(eclipse_parsed(), load_golden("eclipse_parser")["parsed"])
+@pytest.mark.parametrize("name", CORE_FILES)
+def test_golden_corpus_is_reproduced_exactly(name, tmp_path):
+    _check_corpus(name, tmp_path)
 
 
-def test_compute_golden_through_compute_dvh_and_read_contours(tmp_path):
-    want = load_golden("compute_slot")
-    template_objectives = want["template_objectives_x_gradient"]["objectives"]
-    seen = []
-    for kind, label, *args in compute_cases(tmp_path, template_objectives):
-        seen.append(label)
-        case = want[label]
-        if kind == "slot":
-            contours, grid, objectives, ref = args
-            assert case["objectives"] == list(objectives) and case["ref"] == ref, label
-            _check_compute(compute_dvh(contours, grid, objectives), case, label)
-        elif kind == "parse_error":
-            contours, grid, objectives, _ref = args
-            with pytest.raises(MetricParseError) as info:
-                compute_dvh(contours, grid, objectives)
-            assert {"error": type(info.value).__name__, "message": str(info.value)} == case, label
-        else:
-            ds, number, ref, grid, objectives = args
-            contour_set = read_contours(ds, number)
-            assert golden_equal(enc(list(contour_set.contours)), case["contours"]), label
-            assert [w.message for w in contour_set.warnings] == _messages(case["log"], ref, f"ROI {number}"), label
-            _check_compute(compute_dvh(contour_set, grid, objectives), case["compute"], label)
-    assert seen == list(want)
+def test_default_run_never_writes(monkeypatch, tmp_path):
+    """With DVH_GOLDEN_REGEN unset no core file is written: the writer is never called and no mtime moves."""
+    monkeypatch.delenv(REGEN_ENV, raising=False)
+    calls: list[str] = []
+    monkeypatch.setattr(golden_core, "write_golden", lambda name, data: calls.append(name))
+    before = {n: golden_path(n).stat().st_mtime_ns for n in CORE_FILES}
+    for name in CORE_FILES:
+        _check_corpus(name, tmp_path / name)
+    assert calls == []
+    assert {n: golden_path(n).stat().st_mtime_ns for n in CORE_FILES} == before
+
+
+def test_regen_flag_is_read_from_the_environment(monkeypatch):
+    monkeypatch.delenv(REGEN_ENV, raising=False)
+    assert golden_core.regen_requested() is False
+    monkeypatch.setenv(REGEN_ENV, "0")
+    assert golden_core.regen_requested() is False
+    monkeypatch.setenv(REGEN_ENV, "1")
+    assert golden_core.regen_requested() is True
+
+
+def test_writer_emits_lf_only(monkeypatch, tmp_path):
+    monkeypatch.setattr(golden_core, "GOLDEN_DIR", tmp_path)
+    golden_core.write_golden("sample", {"a": [1, 2], "b": "x"})
+    raw = (tmp_path / "sample.json").read_bytes()
+    assert raw == dumps({"a": [1, 2], "b": "x"}).encode("utf-8")
+    assert b"\r" not in raw
+
+
+@pytest.mark.parametrize("name", CORE_FILES)
+def test_committed_golden_files_are_lf_only(name):
+    assert b"\r" not in golden_path(name).read_bytes()

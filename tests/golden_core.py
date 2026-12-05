@@ -1,9 +1,11 @@
-"""Golden DVH corpus inputs and encoders (``rt_dvh`` and ``rt_dvh.testing.phantoms`` only).
+"""Golden DVH corpus: inputs, builders and encoders (``rt_dvh`` and ``rt_dvh.testing.phantoms`` only).
 
-The golden JSON under ``tests/fixtures/dvh_golden/`` was generated in py_o3 (where this library was extracted from)
-from these same inputs; it also holds that project's adapter output (log lines, curve strings), which the tests
-here ignore. ``tests/test_golden_core.py`` checks the ``rt_dvh`` API against it byte-for-byte. Floats are encoded with ``float.hex()``; numpy scalars carry an
-``np.<type>:`` prefix. All data is synthetic (SYNTHETIC_ identifiers); no paths or UIDs are stored.
+Every builder runs a fixed, seeded list of synthetic cases through the public ``rt_dvh`` API and returns a JSON-able
+dict. ``tests/test_golden_core.py`` compares it with the committed files under ``tests/fixtures/dvh_golden/``;
+``DVH_GOLDEN_REGEN=1`` rewrites them (only ever on purpose, on Python 3.13 with the locked numpy, listed under
+"Numeric changes" in the CHANGELOG). Floats are encoded with ``float.hex()``; numpy scalars carry an ``np.<type>:``
+prefix; skip reasons and warning codes are stored as enum names. All data is synthetic (SYNTHETIC_ identifiers); no
+paths or UIDs are stored.
 """
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ import numpy as np
 from pydicom import dcmread
 from pydicom.uid import ExplicitVRBigEndian, JPEG2000Lossless
 
+from rt_dvh import DVHSkip, MetricParseError, compute_dvh, read_contours
 from rt_dvh.accumulator import DoseAccumulator
 from rt_dvh.dose_grid import read_dose_grid
 from rt_dvh.eclipse import accumulator_from_curve, parse_eclipse_export
@@ -39,7 +42,7 @@ GOLDEN_DIR = ROOT / "tests" / "fixtures" / "dvh_golden"
 ECLIPSE_FIXTURE = ROOT / "tests" / "fixtures" / "SYNTHETIC_eclipse_dvh_export.txt"
 REGEN_ENV = "DVH_GOLDEN_REGEN"
 
-# numpy major.minor the golden JSON was generated with (py_o3's lock on Python 3.13). Floats can differ in the
+# numpy major.minor the golden JSON was generated with (the lock on Python 3.13). Floats can differ in the
 # last bits of a sum across numpy releases AND across machines with the same release (numpy dispatches to
 # CPU-specific SIMD paths), so by default every float must match within GOLDEN_ULPS units in the last place and
 # everything else exactly. Set DVH_GOLDEN_EXACT=1 to demand byte-exact floats (useful when regenerating locally).
@@ -50,6 +53,28 @@ GOLDEN_ULPS = 64
 D_METRICS = ["D100%[cGy]", "D95%[cGy]", "D50%[cGy]", "D5%[cGy]", "D1cc[cGy]", "D0.03cc[cGy]", "DMean[cGy]",
              "DMedian[cGy]"]
 V_METRICS = ["V300cGy[%]", "V300cGy[cc]", "V500cGy[%]", "V500cGy[cc]", "V750cGy[%]", "V750cGy[cc]"]
+
+# Every group and target objective of every template shipped with py_o3 (sorted, de-duplicated): the objective list of
+# the "template_objectives_x_gradient" case. A constant, so no builder reads its input from the file it writes.
+TEMPLATE_OBJECTIVES = [
+    "D0.01cc[cGy]", "D0.035cc[cGy]", "D0.03cc[cGy]", "D0.1cc[cGy]", "D0.5cc[cGy]", "D10%[cGy]", "D100%[cGy]",
+    "D10cc[cGy]", "D1cc[cGy]", "D20%[cGy]", "D20cc[cGy]", "D25cc[cGy]", "D30cc[cGy]", "D3cc[cGy]", "D5%[cGy]",
+    "D50%[cGy]", "D50cc[cGy]", "D5cc[cGy]", "D70%[cGy]", "D80%[cGy]", "D90%[cGy]", "D95%[cGy]", "D98%[cGy]",
+    "D99%[cGy]", "DMean[cGy]", "DMedian[cGy]", "V1000cGy[%]", "V1000cGy[cc]", "V1050cGy[cc]", "V1060cGy[%]",
+    "V1120cGy[cc]", "V1140cGy[cc]", "V1160cGy[cc]", "V1190cGy[cc]", "V1200cGy[%]", "V1200cGy[cc]", "V1230cGy[cc]",
+    "V1240cGy[cc]", "V1250cGy[cc]", "V1350cGy[cc]", "V1400cGy[cc]", "V1430cGy[cc]", "V1440cGy[cc]", "V144cGy[%]",
+    "V1450cGy[cc]", "V1500cGy[cc]", "V1530cGy[cc]", "V1600cGy[%]", "V1600cGy[cc]", "V1650cGy[cc]", "V1680cGy[cc]",
+    "V1700cGy[cc]", "V1740cGy[cc]", "V1750cGy[cc]", "V1770cGy[cc]", "V1800cGy[%]", "V1800cGy[cc]", "V1830cGy[cc]",
+    "V1860cGy[%]", "V186cGy[%]", "V1920cGy[cc]", "V1950cGy[cc]", "V2000cGy[%]", "V2000cGy[cc]", "V2040cGy[cc]",
+    "V2100cGy[cc]", "V2190cGy[cc]", "V2200cGy[cc]", "V2250cGy[cc]", "V2300cGy[%]", "V2300cGy[cc]", "V2400cGy[cc]",
+    "V240cGy[%]", "V2500cGy[%]", "V2500cGy[cc]", "V2700cGy[cc]", "V2800cGy[%]", "V2880cGy[cc]", "V3000cGy[%]",
+    "V3000cGy[cc]", "V3100cGy[cc]", "V310cGy[%]", "V3200cGy[cc]", "V3500cGy[%]", "V3500cGy[cc]", "V3650cGy[cc]",
+    "V3900cGy[cc]", "V4000cGy[%]", "V4000cGy[cc]", "V400cGy[%]", "V4400cGy[%]", "V4500cGy[%]", "V4500cGy[cc]",
+    "V4700cGy[cc]", "V5000cGy[%]", "V5000cGy[cc]", "V500cGy[%]", "V5400cGy[%]", "V5900cGy[%]", "V6000cGy[%]",
+    "V6400cGy[%]", "V6500cGy[%]", "V6600cGy[cc]", "V6900cGy[%]", "V7000cGy[%]", "V7000cGy[cc]", "V700cGy[cc]",
+    "V7400cGy[%]", "V7400cGy[cc]", "V740cGy[cc]", "V7500cGy[%]", "V7500cGy[cc]", "V7900cGy[%]", "V8000cGy[%]",
+    "V800cGy[%]", "V800cGy[cc]", "V840cGy[cc]", "V900cGy[cc]", "V910cGy[cc]",
+]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -82,6 +107,18 @@ def enc(value):
 
 def golden_path(name: str) -> Path:
     return GOLDEN_DIR / f"{name}.json"
+
+
+def regen_requested() -> bool:
+    """``DVH_GOLDEN_REGEN=1`` is set: the corpus test rewrites the golden files instead of comparing."""
+    return os.environ.get(REGEN_ENV) == "1"
+
+
+def write_golden(name: str, data: dict) -> None:
+    """Write ``data`` as canonical golden text with LF line endings (the files are ``-text`` in .gitattributes)."""
+    GOLDEN_DIR.mkdir(parents=True, exist_ok=True)
+    with open(golden_path(name), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(dumps(data))
 
 
 def dumps(data) -> str:
@@ -175,12 +212,11 @@ def _tri_field(X, Y, Z):
     return (10 + X + 2 * (Y + 44) + 3 * Z) / 100
 
 
-def compute_cases(tmp: Path, template_objectives: list[str]) -> Iterator[tuple]:
+def compute_cases(tmp: Path) -> Iterator[tuple]:
     """The compute_slot golden inputs, in golden key order.
 
     Yields ``("slot", label, contours, grid, objectives, ref)``, ``("parse_error", label, contours, grid, objectives,
-    ref)`` or ``("roi", label, rtstruct, roi_number, ref, grid, objectives)``. ``template_objectives`` is every
-    objective of every shipped template (the adapter reads the templates; the core test takes it from the JSON).
+    ref)`` or ``("roi", label, rtstruct, roi_number, ref, grid, objectives)``.
     """
     f = _Files(tmp)
     std = (_axis(-20, 20, 2.5), _axis(-20, 20, 2.5), _axis(-3, 33, 3))
@@ -211,7 +247,7 @@ def compute_cases(tmp: Path, template_objectives: list[str]) -> Iterator[tuple]:
     yield "slot", "two_islands_one_plane", two, g, ["DMean[cGy]"], "slot #10"
 
     g = _grid(f, lambda X, Y, Z: (100 + 250 * (X + 15)) / 100, *std)
-    yield "slot", "template_objectives_x_gradient", cube, g, list(template_objectives), "slot #11"
+    yield "slot", "template_objectives_x_gradient", cube, g, list(TEMPLATE_OBJECTIVES), "slot #11"
     yield ("slot", "sphere_x_gradient", _pts(sphere_contours((0, 0, 15), 12.0, plane_spacing=2.0)), g, D_METRICS,
            "slot #12")
 
@@ -526,3 +562,69 @@ def eclipse_parsed() -> dict:
                                 "metrics": enc(evaluate_metrics(ECLIPSE_OBJECTIVES, acc))}
 
     return parsed
+
+
+# ---------------------------------------------------------------------------------------------
+# compute_dvh / read_contours
+# ---------------------------------------------------------------------------------------------
+
+# DVHResult attribute of every stored result key, in golden key order.
+RESULT_FIELDS = {"min_dose": "min_dose_cgy", "max_dose": "max_dose_cgy", "mean_dose": "mean_dose_cgy",
+                 "stdev_dose": "stdev_dose_cgy", "median_dose": "median_dose_cgy",
+                 "in_grid_fraction": "in_grid_fraction", "total_volume_cc": "total_volume_cc",
+                 "volume_cc": "in_grid_volume_cc", "metrics": "metrics"}
+
+
+def _warnings(items) -> list[dict]:
+    return [{"code": w.code.name, "message": w.message} for w in items]
+
+
+def _slot_case(contours, grid, objectives) -> dict:
+    res = compute_dvh(contours, grid, list(objectives))
+    if isinstance(res, DVHSkip):
+        result = {"skip": res.reason.name}
+    else:
+        result = {key: enc(dict(getattr(res, attr)) if key == "metrics" else getattr(res, attr))
+                  for key, attr in RESULT_FIELDS.items()}
+    return {"objectives": list(objectives), "result": result, "warnings": _warnings(res.warnings)}
+
+
+def build_compute_slot(tmp: Path) -> dict:
+    """compute_dvh (and read_contours) on the synthetic phantoms of ``compute_cases``."""
+    out: dict[str, dict] = {}
+    for kind, label, *args in compute_cases(tmp):
+        if kind == "slot":
+            contours, grid, objectives, _ref = args
+            out[label] = _slot_case(contours, grid, objectives)
+        elif kind == "parse_error":
+            contours, grid, objectives, _ref = args
+            try:
+                compute_dvh(contours, grid, list(objectives))
+            except MetricParseError as exc:
+                out[label] = {"error": type(exc).__name__, "message": str(exc)}
+        else:
+            ds, number, _ref, grid, objectives = args
+            contour_set = read_contours(ds, number)
+            out[label] = {"roi_number": number, "contours": enc(list(contour_set.contours)),
+                          "warnings": _warnings(contour_set.warnings),
+                          "compute": _slot_case(contour_set, grid, objectives)}
+    return out
+
+
+def build_accumulator(tmp: Path | None = None) -> dict:  # noqa: ARG001 - same signature as the other builders
+    """Seeded random and edge-case sample sets, chunked, through every DoseAccumulator query."""
+    return {label: acc_core_case(accumulator_from_samples(doses, weights, chunks), chunks)
+            for label, doses, weights, chunks in accumulator_cases()}
+
+
+def build_eclipse_parser(tmp: Path | None = None) -> dict:  # noqa: ARG001 - same signature as the other builders
+    """parse_eclipse_export and accumulator_from_curve on the synthetic export."""
+    return {"parsed": eclipse_parsed()}
+
+
+BUILDERS: dict[str, Callable[[Path], dict]] = {
+    "accumulator": build_accumulator,
+    "compute_slot": build_compute_slot,
+    "dose_grid": build_dose_grid,
+    "eclipse_parser": build_eclipse_parser,
+}
