@@ -104,8 +104,14 @@ def test_regeneration_cannot_write_an_unguarded_corpus(monkeypatch, tmp_path):
     monkeypatch.setattr(golden_core, "regen_environment_problem", lambda: "regenerate on Python 3.13, not 3.10")
     calls: list[str] = []
     monkeypatch.setattr(golden_core, "write_golden", lambda name, data: calls.append(name))
-    with pytest.raises(pytest.fail.Exception, match="Python 3.13"):
+    try:
         _check_corpus("dose_grid", tmp_path / "env")
+    except pytest.fail.Exception as exc:
+        assert "Python 3.13" in str(exc)
+    except pytest.skip.Exception:  # the write went ahead and skipped: the guard did not run
+        pytest.fail("regeneration on the wrong interpreter was not refused")
+    else:
+        pytest.fail("regeneration on the wrong interpreter was not refused")
     assert calls == []
 
     real = golden_core.compute_dvh
