@@ -10,16 +10,17 @@ uv sync --extra dev
 uv run ruff check src tests
 uv run pytest -q                 # test_packaging builds a wheel; skips if uv not on PATH
 DVH_GOLDEN_EXACT=1 uv run pytest tests/test_golden_core.py   # byte-exact floats instead of 64 ULP
+DVH_GOLDEN_REGEN=1 uv run -p 3.13 pytest tests/test_golden_core.py   # rewrite the golden corpus (see Golden corpus)
 ```
 
 CI (.github/workflows/ci.yml): ubuntu + windows × py3.10/3.13 with `uv sync --locked`, plus a lowest-direct-deps job.
 Change dependencies → re-run `uv lock`.
 
-## Source of truth: py_o3
+## Source of truth: rt_dvh
 
-py_o3 `src/dvh_core` is upstream. Changes are mirrored from py_o3, with imports renamed `dvh_core` → `rt_dvh`.
-The commit message and CHANGELOG cite the py_o3 commit/PR (see `git log`). Don't make behavioural changes
-here first without also landing them in py_o3.
+rt_dvh is upstream. py_o3 no longer vendors `dvh_core`; it depends on rt_dvh through a pinned git tag
+(`@vX.Y.Z`). Behavioural changes land here first and get a tag; py_o3 then bumps its pin. Nothing is mirrored.
+Releases up to v0.1.3 were mirrored from py_o3 (see `git log`).
 
 ## Release checklist (every change that ships)
 
@@ -27,13 +28,21 @@ here first without also landing them in py_o3.
 - Add a CHANGELOG entry with a **Numeric changes** section. Write "None" if nothing changes. Anything that can
   change a dose, volume, metric, skip or warning for the same input goes there, including README Conventions.
 - Update the version in the README install line.
-- Commit subject style: `feat|fix|test: ... (py_o3 #N); vX.Y.Z`.
+- Commit subject style: `feat|fix|test|docs: ... (#N); vX.Y.Z` (#N is this repo's PR; no py_o3 PR is needed).
+- After the merge, push an annotated tag on the merge commit: `git tag -a vX.Y.Z -m "rt_dvh X.Y.Z: <summary>"`.
+- Never move, delete or re-point a pushed tag: py_o3's wheel resolves `@vX.Y.Z` at install time. Fix a bad
+  release with a new version.
 
 ## Golden corpus (tests/fixtures/dvh_golden/)
 
-- Generated in py_o3 and copied here. There is no local regeneration path (`REGEN_ENV` in tests/golden_core.py is unused).
+- Generated here with `DVH_GOLDEN_REGEN=1 uv run -p 3.13 pytest tests/test_golden_core.py`, on Python 3.13 with the
+  locked numpy. The bytes depend on the numpy version, so do not regenerate on another interpreter or a different
+  numpy. Check the result with `DVH_GOLDEN_EXACT=1`. Inputs and builders are in tests/golden_core.py.
+- The schema is core-only: only what rt_dvh's API produces (no curve, script, ref or py_o3 adapter text).
 - Never edit by hand or as part of an unrelated change. Golden changes are allowed only in a release whose
   CHANGELOG lists them.
+- tests/test_golden_split.py proves the v0.1.4 restructure kept every value from v0.1.3. Delete it in the next
+  release whose CHANGELOG lists a golden change.
 - Floats are stored as `float.hex()`. The files are `-text` in .gitattributes, so keep LF and never reformat them.
 
 ## Hard constraints (enforced by tests/test_isolation.py)

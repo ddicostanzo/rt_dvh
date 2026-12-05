@@ -6,6 +6,27 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.1.4] - 2026-12-05
+
+rt_dvh is now the source of truth; py_o3 depends on it through a pinned git tag (py_o3 #55).
+
+### Added
+- `DEFAULT_SAMPLE_MM` (0.5) is exported from `rt_dvh` and listed in `__all__` (public API addition).
+- `DVH_GOLDEN_REGEN=1` rewrites the golden corpus locally (Python 3.13, locked numpy); rt_dvh no longer copies it from
+  py_o3. `tests/test_golden_split.py` compares the corpus with the v0.1.3 files.
+
+### Changed
+- `tests/test_isolation.py` bans `importlib` and `warnings` in the library (`BANNED_STDLIB`). The library imports
+  neither.
+- rt_dvh is the source of truth. CLAUDE.md and the README describe the upstream workflow, tags that are never moved,
+  and the local golden regeneration.
+- `tests/test_golden_split.py` is to be deleted in the next release whose CHANGELOG lists a golden change.
+- README: removed the private-repository install note.
+
+### Numeric changes
+- golden corpus restructured to core-only fields; values unchanged (proven byte-exact against v0.1.3 by
+  tests/test_golden_split.py).
+
 ## [0.1.3] - 2026-12-05
 
 Mirrors py_o3 `src/dvh_core` at commit edd5fe3 (py_o3 #128, #129 items 2-3; PR #170).

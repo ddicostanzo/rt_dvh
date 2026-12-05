@@ -10,17 +10,14 @@ contour reader, a contour rasterizer, a streaming dose histogram, and a small DV
 - It never logs, writes files or opens a network connection.
 - Error and warning text is fixed. It never contains an ROI name, a UID or a patient value. The one exception is
   `MetricParseError`, which quotes the objective string you passed in.
-- The code was extracted from [py_o3](https://github.com/ddicostanzo/py_o3) (#55). While this repository is private,
-  py_o3's `src/dvh_core` is the vendored source of truth, and changes are mirrored between the two.
+- The code was extracted from [py_o3](https://github.com/ddicostanzo/py_o3) (#55). rt_dvh is now the source of
+  truth: py_o3 depends on it through a pinned git tag and no longer vendors a copy, so nothing is mirrored.
 
 ## Install
 
 ```bash
-uv add "rt_dvh @ git+https://github.com/ddicostanzo/rt_dvh@v0.1.3"
+uv add "rt_dvh @ git+https://github.com/ddicostanzo/rt_dvh@v0.1.4"
 ```
-
-While the repository is private, installing it needs GitHub credentials that can read it, for example
-`gh auth setup-git` or a token in the git credential helper.
 
 ## Usage
 
@@ -83,7 +80,8 @@ uv run pytest
 ```
 
 The golden corpus in `tests/fixtures/dvh_golden/` holds `float.hex()` values and is compared field by field (see below). The
-JSON files are marked `-text` in `.gitattributes`. Never edit or regenerate them as part of an unrelated change.
+JSON files are marked `-text` in `.gitattributes`. Never edit them by hand, and regenerate them only as part of a
+release whose CHANGELOG lists the change (`DVH_GOLDEN_REGEN=1`, see CLAUDE.md).
 Floats are compared within 64 units in the last place, and everything else must match exactly: sums can differ
 in the last bits across numpy releases and across machines with the same release (numpy picks CPU-specific SIMD
 paths). The corpus was generated with numpy 2.5 (`GOLDEN_NUMPY` in `tests/golden_core.py`). Set
