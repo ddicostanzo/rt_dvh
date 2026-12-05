@@ -14,10 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 PKG = ROOT / "src" / "rt_dvh"
 PKG_FILES = sorted(PKG.rglob("*.py"))
 ALLOWED_THIRD_PARTY = {"numpy", "pydicom"}
-BANNED_STDLIB = {"logging", "socket", "urllib", "http", "requests", "shutil", "tempfile"}
+BANNED_STDLIB = {"logging", "socket", "urllib", "http", "requests", "shutil", "tempfile", "importlib", "warnings"}
 PUBLIC_API = {
-    "MAX_DOSE_CGY", "ContourSet", "DVHResult", "DVHSkip", "DVHWarning", "DoseAccumulator", "DoseGrid",
-    "DoseGridResult", "DosePolicy", "EclipseStructure", "ExportError", "Metric", "MetricParseError", "SkipReason",
+    "DEFAULT_SAMPLE_MM", "MAX_DOSE_CGY", "ContourSet", "DVHResult", "DVHSkip", "DVHWarning", "DoseAccumulator",
+    "DoseGrid", "DoseGridResult", "DosePolicy", "EclipseStructure", "ExportError", "Metric", "MetricParseError", "SkipReason",
     "WarningCode", "accumulator_from_curve", "compute_dvh", "evaluate_metrics", "parse_eclipse_export",
     "parse_metric", "read_contours", "read_dose_grid",
 }
