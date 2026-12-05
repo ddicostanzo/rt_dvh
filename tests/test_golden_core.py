@@ -32,6 +32,9 @@ CORE_FILES = ["accumulator", "compute_slot", "dose_grid", "eclipse_parser"]
 def _check_corpus(name: str, tmp_path) -> None:
     got = BUILDERS[name](tmp_path)
     if golden_core.regen_requested():
+        problem = golden_core.regen_environment_problem()
+        if problem:
+            pytest.fail(f"{REGEN_ENV}=1: {problem}")
         golden_core.write_golden(name, got)
         pytest.skip(f"{REGEN_ENV}=1: rewrote {golden_path(name).name}")
     want_text = load_golden_text(name)
@@ -87,3 +90,32 @@ def test_writer_emits_lf_only(monkeypatch, tmp_path):
 @pytest.mark.parametrize("name", CORE_FILES)
 def test_committed_golden_files_are_lf_only(name):
     assert b"\r" not in golden_path(name).read_bytes()
+
+
+def test_regeneration_cannot_write_an_unguarded_corpus(monkeypatch, tmp_path):
+    """Review of #4: a regeneration must fail loudly instead of writing a wrong corpus. It refuses the wrong
+    interpreter or numpy, and a parse-error case that stops raising aborts the build instead of vanishing."""
+    problem = golden_core.regen_environment_problem
+    assert problem((3, 13, 4), golden_core.GOLDEN_NUMPY + ".5") is None
+    assert "Python 3.13" in problem((3, 10, 18), golden_core.GOLDEN_NUMPY + ".5")
+    assert "numpy" in problem((3, 13, 4), "2.2.6")
+
+    monkeypatch.setenv(REGEN_ENV, "1")
+    monkeypatch.setattr(golden_core, "regen_environment_problem", lambda: "regenerate on Python 3.13, not 3.10")
+    calls: list[str] = []
+    monkeypatch.setattr(golden_core, "write_golden", lambda name, data: calls.append(name))
+    with pytest.raises(pytest.fail.Exception, match="Python 3.13"):
+        _check_corpus("dose_grid", tmp_path / "env")
+    assert calls == []
+
+    real = golden_core.compute_dvh
+
+    def accepts_everything(*args, **kwargs):
+        try:
+            return real(*args, **kwargs)
+        except golden_core.MetricParseError:
+            return None
+
+    monkeypatch.setattr(golden_core, "compute_dvh", accepts_everything)
+    with pytest.raises(AssertionError, match="expected MetricParseError"):
+        BUILDERS["compute_slot"](tmp_path / "parse")

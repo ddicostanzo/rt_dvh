@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -112,6 +113,18 @@ def golden_path(name: str) -> Path:
 def regen_requested() -> bool:
     """``DVH_GOLDEN_REGEN=1`` is set: the corpus test rewrites the golden files instead of comparing."""
     return os.environ.get(REGEN_ENV) == "1"
+
+
+def regen_environment_problem(version_info=None, numpy_version=None) -> str | None:
+    """Why this interpreter must not regenerate the corpus, or None. The bytes depend on the numpy release, so a
+    regeneration runs only on Python 3.13 with the locked numpy (``GOLDEN_NUMPY``)."""
+    version_info = sys.version_info if version_info is None else version_info
+    numpy_version = np.__version__ if numpy_version is None else numpy_version
+    if tuple(version_info[:2]) != (3, 13):
+        return f"regenerate on Python 3.13, not {version_info[0]}.{version_info[1]}"
+    if not numpy_version.startswith(GOLDEN_NUMPY + "."):
+        return f"regenerate with numpy {GOLDEN_NUMPY}.x, not {numpy_version}"
+    return None
 
 
 def write_golden(name: str, data: dict) -> None:
@@ -602,6 +615,8 @@ def build_compute_slot(tmp: Path) -> dict:
                 compute_dvh(contours, grid, list(objectives))
             except MetricParseError as exc:
                 out[label] = {"error": type(exc).__name__, "message": str(exc)}
+            else:
+                raise AssertionError(f"{label}: expected MetricParseError")
         else:
             ds, number, _ref, grid, objectives = args
             contour_set = read_contours(ds, number)
