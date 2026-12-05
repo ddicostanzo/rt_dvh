@@ -6,6 +6,24 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.1.3] - 2026-12-05
+
+Mirrors py_o3 `src/dvh_core` at commit edd5fe3 (py_o3 #128, #129 items 2-3; PR #170).
+
+### Changed
+- `compute_dvh` raises `ValueError` when the contours span more than 1000 mm in x or y (`_MAX_EXTENT_MM`) or have
+  non-finite coordinates, so one corrupt point can no longer size the in-plane raster without limit. The bound is in
+  mm, not samples, so it does not depend on `sample_mm` (py_o3 #128).
+- `compute_dvh` raises `TypeError` for a `Mapping` instead of iterating its keys (py_o3 #129).
+- `compute_dvh` checks `bin_width_cgy` and `max_dose_cgy` before anything else, so invalid values raise even when the
+  structure would be skipped (`NO_CONTOURS`, `NO_SLAB_THICKNESS`) (py_o3 #129).
+
+### Numeric changes
+- No computed value changes; the golden corpus is unchanged and passes with `DVH_GOLDEN_EXACT=1`.
+- Input that used to compute or skip can now raise: contours wider than 1000 mm in x or y (no real structure is), and
+  invalid `bin_width_cgy` / `max_dose_cgy` with a structure that would have been skipped. Contours with an infinite
+  coordinate raise `ValueError` instead of `OverflowError`.
+
 ## [0.1.2] - 2026-12-04
 
 Mirrors py_o3 `src/dvh_core` at commit 1df6030 (py_o3 #12; PR #150).
