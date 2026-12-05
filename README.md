@@ -10,17 +10,14 @@ contour reader, a contour rasterizer, a streaming dose histogram, and a small DV
 - It never logs, writes files or opens a network connection.
 - Error and warning text is fixed. It never contains an ROI name, a UID or a patient value. The one exception is
   `MetricParseError`, which quotes the objective string you passed in.
-- The code was extracted from [py_o3](https://github.com/ddicostanzo/py_o3) (#55). While this repository is private,
-  py_o3's `src/dvh_core` is the vendored source of truth, and changes are mirrored between the two.
+- The code was extracted from [py_o3](https://github.com/ddicostanzo/py_o3) (#55). Until py_o3 depends on
+  rt_dvh directly, py_o3's `src/dvh_core` is the vendored source of truth, and changes are mirrored between the two.
 
 ## Install
 
 ```bash
 uv add "rt_dvh @ git+https://github.com/ddicostanzo/rt_dvh@v0.1.3"
 ```
-
-While the repository is private, installing it needs GitHub credentials that can read it, for example
-`gh auth setup-git` or a token in the git credential helper.
 
 ## Usage
 
