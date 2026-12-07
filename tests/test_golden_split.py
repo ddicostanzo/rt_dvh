@@ -10,7 +10,8 @@ and ``ref``; adapter skip text -> ``SkipReason.name``; log lines -> ``warnings``
 v0.1.3 baseline, so it is removed from the new data before comparing; the codes are checked only by the regeneration
 round trip (and here against the ``WarningCode`` names). ``dose_grid.json`` must be byte-identical to v0.1.3.
 
-Without git or the tag the test skips locally and fails when ``CI`` is set (CI checks out with ``fetch-depth: 0``).
+Without git or the tag the test skips locally and fails when ``CI`` is 1, true or yes (CI checks out with
+``fetch-depth: 0``).
 """
 from __future__ import annotations
 
@@ -42,12 +43,17 @@ ADAPTER_KEYS = {"curve", "script", "ref"}
 
 # --- reading the v0.1.3 baseline -------------------------------------------------------------------------------
 
+def ci_requested() -> bool:
+    """The ``CI`` environment variable is 1, true or yes (case-insensitive, surrounding blanks ignored)."""
+    return os.environ.get("CI", "").strip().lower() in {"1", "true", "yes"}
+
+
 def read_tagged(name: str, tag: str = TAG) -> bytes:
     """Bytes of ``tests/fixtures/dvh_golden/<name>.json`` at ``tag``.
 
-    Skips when git or the tag is unavailable; fails instead when the ``CI`` environment variable is set.
+    Skips when git or the tag is unavailable; fails instead when ``ci_requested()``.
     """
-    unavailable = pytest.fail if os.environ.get("CI") else pytest.skip
+    unavailable = pytest.fail if ci_requested() else pytest.skip
     try:
         done = subprocess.run([GIT, "show", f"{tag}:{FIXTURE_DIR}/{name}.json"], cwd=ROOT, capture_output=True,
                               check=True)
@@ -158,14 +164,34 @@ def test_new_files_hold_no_adapter_fields(name):
     assert not [s for s in GOLDEN_SKIP if s in text], name
 
 
+def _skip_values(case: dict, key: str) -> list:
+    """Values of the skip marker (``key``) at ``result`` and at nested ``compute.result`` of one case."""
+    found = []
+    for result in (case.get("result"), (case.get("compute") or {}).get("result")):
+        if isinstance(result, dict) and key in result:
+            found.append(result[key])
+    return found
+
+
 def test_skip_cases_store_the_enum_name():
-    skips = [c["result"] for c in load_new("compute_slot").values() if "result" in c and "skip" in c["result"]]
-    assert {s["skip"] for s in skips} <= set(SkipReason.__members__)
-    assert len(skips) == 5
+    skips = [v for case in load_new("compute_slot").values() for v in _skip_values(case, "skip")]
+    assert set(skips) <= set(SkipReason.__members__)
+    old = read_tagged_json("compute_slot")
+    assert len(skips) == sum(len(_skip_values(case, "skip_reason")) for case in old.values())
+
+
+@pytest.mark.parametrize("value, want", [("1", True), ("true", True), ("TRUE", True), ("yes", True),
+                                         (None, False), ("", False), ("0", False), ("false", False), ("no", False)])
+def test_ci_requested_parses_the_variable(monkeypatch, value, want):
+    if value is None:
+        monkeypatch.delenv("CI", raising=False)
+    else:
+        monkeypatch.setenv("CI", value)
+    assert ci_requested() is want
 
 
 @pytest.mark.parametrize("missing", ["git", "tag"])
-@pytest.mark.parametrize("ci", [None, "true"])
+@pytest.mark.parametrize("ci", [None, "false", "0", "true", "1"])
 def test_missing_git_or_tag_skips_locally_and_fails_in_ci(monkeypatch, missing, ci):
     if ci is None:
         monkeypatch.delenv("CI", raising=False)
@@ -176,6 +202,6 @@ def test_missing_git_or_tag_skips_locally_and_fails_in_ci(monkeypatch, missing, 
         monkeypatch.setattr(__name__ + ".GIT", "git-executable-that-does-not-exist")
     else:
         tag = "v0.0.0-no-such-tag"
-    expected = pytest.fail.Exception if ci else pytest.skip.Exception
+    expected = pytest.fail.Exception if ci_requested() else pytest.skip.Exception
     with pytest.raises(expected):
         read_tagged("dose_grid", tag)

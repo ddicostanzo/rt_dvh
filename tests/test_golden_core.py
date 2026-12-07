@@ -53,21 +53,26 @@ def test_corpus_covers_the_four_core_files():
     assert all(golden_path(n).is_file() for n in CORE_FILES)
 
 
+@pytest.fixture(scope="module")
+def corpus_mtimes_unchanged():
+    """The reproduction tests leave every corpus file untouched (st_mtime_ns), unless a regeneration was requested.
+
+    Replaces re-running the builders just to prove the default run never writes. Only
+    ``test_golden_corpus_is_reproduced_exactly`` requests it; the assert runs at module teardown.
+    """
+    files = sorted(p for p in golden_core.GOLDEN_DIR.iterdir() if p.is_file())
+    assert files, "no golden corpus files found"
+    before = {p.name: p.stat().st_mtime_ns for p in files}
+    yield
+    if golden_core.regen_requested():
+        return
+    after = {p.name: p.stat().st_mtime_ns for p in files}
+    assert after == before, "the default run modified golden files"
+
+
 @pytest.mark.parametrize("name", CORE_FILES)
-def test_golden_corpus_is_reproduced_exactly(name, tmp_path):
+def test_golden_corpus_is_reproduced_exactly(name, tmp_path, corpus_mtimes_unchanged):
     _check_corpus(name, tmp_path)
-
-
-def test_default_run_never_writes(monkeypatch, tmp_path):
-    """With DVH_GOLDEN_REGEN unset no core file is written: the writer is never called and no mtime moves."""
-    monkeypatch.delenv(REGEN_ENV, raising=False)
-    calls: list[str] = []
-    monkeypatch.setattr(golden_core, "write_golden", lambda name, data: calls.append(name))
-    before = {n: golden_path(n).stat().st_mtime_ns for n in CORE_FILES}
-    for name in CORE_FILES:
-        _check_corpus(name, tmp_path / name)
-    assert calls == []
-    assert {n: golden_path(n).stat().st_mtime_ns for n in CORE_FILES} == before
 
 
 def test_regen_flag_is_read_from_the_environment(monkeypatch):
