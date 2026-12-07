@@ -12,7 +12,7 @@ from rt_dvh.dose_grid import DoseGrid, DoseGridResult, DosePolicy, read_dose_gri
 from rt_dvh.eclipse import EclipseStructure, ExportError, accumulator_from_curve, parse_eclipse_export
 from rt_dvh.metrics import Metric, MetricParseError, evaluate_metrics, parse_metric
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
 
 __all__ = [
     "DEFAULT_SAMPLE_MM",

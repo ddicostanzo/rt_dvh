@@ -16,7 +16,7 @@ contour reader, a contour rasterizer, a streaming dose histogram, and a small DV
 ## Install
 
 ```bash
-uv add "rt_dvh @ git+https://github.com/ddicostanzo/rt_dvh@v0.1.4"
+uv add "rt_dvh @ git+https://github.com/ddicostanzo/rt_dvh@v0.1.5"
 ```
 
 ## Usage
@@ -53,12 +53,23 @@ These conventions define the numbers. A change to any of them is a numeric chang
 | Dose grid | RTDOSE is accepted only when it is axis-aligned, has `DoseSummationType` PLAN, `DoseType` PHYSICAL or EFFECTIVE, and `DoseUnits` GY. Axes are made ascending, and flipped or descending grids are normalized. Dose is `pixel x DoseGridScaling`, converted to cGy and capped at `MAX_DOSE_CGY` (100,000 cGy). Rejections are `DoseGridResult.reason` strings. |
 | Dose sampling | Trilinear: bilinear in plane and linear in z between frames. There is no extrapolation outside the span of voxel centres, apart from the z-end tolerance below. |
 | Contours | Only usable `CLOSED_PLANAR` contours are kept: at least 3 points, finite, and a z spread of at most 0.01 mm. Dropped contours are counted, never named. |
-| Planes | Contours are sorted by z. A new plane starts when the gap to the previous contour exceeds `plane_tol_mm` (0.05 mm). A plane is sampled at the mean z of its contours. |
+| Planes | Contours are sorted by z (each contour's mean z). A contour starts a new plane when its z is more than `plane_tol_mm` (0.05 mm) above the first z of the current plane, so no plane spans more than `plane_tol_mm` and a chain of small gaps does not merge into one plane. A plane is sampled at the mean z of its contours. |
 | In-plane lattice | Sampling is on a `sample_mm` (0.5 mm) lattice anchored at the structure's bounding-box minimum. Sample points are cell centres. Holes and islands use the even-odd scanline fill. |
 | Slab thickness | Each plane's slab is half the gap to the plane above plus half the gap to the plane below. Each half-gap is capped at half the median plane spacing, so a z-gap between separate pieces adds no phantom volume. End planes (end-cap rule): an end plane takes its single neighbour's half-gap on both sides, which gives the full gap, capped. A single plane uses the dose frame spacing. With a single-frame grid it is skipped (`NO_SLAB_THICKNESS`). |
 | Grid ends in z | A plane up to `plane_tol_mm` beyond the first or last dose frame takes that frame's dose. This also applies to the only frame of a single-frame grid. |
 | Histogram | The `DoseAccumulator` uses 0.1 cGy bins (`bin_width_cgy`) and streams one plane at a time, so memory is bounded by one plane. |
 | Coverage | Samples outside the grid are excluded. `in_grid_fraction` below 1 adds a `PARTIAL_GRID_COVERAGE` warning. |
+
+## Limits
+
+These bounds are enforced. Input beyond them raises `ValueError` and is not clamped.
+
+| Limit | Value |
+|---|---|
+| In-plane sample spacing | `compute_dvh` requires a finite `sample_mm` of at least 0.05 mm. |
+| Histogram size | `DoseAccumulator` refuses a histogram of more than 1e7 (10,000,000) bins, where bins = bins per cGy x `max_dose_cgy`. The defaults (0.1 cGy bins, 100,000 cGy) need 1e6. |
+| Plane thickness | A plane spans at most `plane_tol_mm` (0.05 mm by default) in z; see the Planes convention. `plane_tol_mm` must be finite and non-negative. |
+| Contour extent | `compute_dvh` raises `ValueError` when the contours span more than 1000 mm in x or y, or have non-finite coordinates. The bound is in mm, so it does not depend on `sample_mm`. |
 
 ### Metric grammar
 
