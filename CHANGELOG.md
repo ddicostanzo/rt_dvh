@@ -6,6 +6,21 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.1.6] - 2026-12-07
+
+Test-only hardening of the golden checks; the library is unchanged.
+
+### Changed
+- The nested skip check in `tests/test_golden_split.py` also asserts that skip cases exist, so drifted key names can no
+  longer pass with zero on both sides. The missing-git/tag test spells out its CI expectation instead of deriving it
+  from `ci_requested()`, the helper under test (#9).
+- The golden corpus mtime fixture re-lists the directory at teardown, so a file added or removed by the default run
+  is caught too, and the assert names the changed files (#10).
+
+### Numeric changes
+- None. No number changes for any input.
+- No golden file changed.
+
 ## [0.1.5] - 2026-12-07
 
 The phantoms builders are a public, pinned API so py_o3 tests can use them without private imports.

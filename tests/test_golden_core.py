@@ -53,21 +53,46 @@ def test_corpus_covers_the_four_core_files():
     assert all(golden_path(n).is_file() for n in CORE_FILES)
 
 
+def _corpus_snapshot(directory) -> dict[str, int]:
+    """File name -> st_mtime_ns for every file currently in ``directory``."""
+    return {p.name: p.stat().st_mtime_ns for p in directory.iterdir() if p.is_file()}
+
+
+def _changed_files(before: dict[str, int], after: dict[str, int]) -> list[str]:
+    """Names added, removed or with a different mtime between two snapshots, sorted."""
+    return sorted(n for n in before.keys() | after.keys() if before.get(n) != after.get(n))
+
+
 @pytest.fixture(scope="module")
 def corpus_mtimes_unchanged():
-    """The reproduction tests leave every corpus file untouched (st_mtime_ns), unless a regeneration was requested.
+    """The reproduction tests add, remove or touch no corpus file (st_mtime_ns), unless a regeneration was requested.
 
     Replaces re-running the builders just to prove the default run never writes. Only
-    ``test_golden_corpus_is_reproduced_exactly`` requests it; the assert runs at module teardown.
+    ``test_golden_corpus_is_reproduced_exactly`` requests it; the directory is re-listed and compared at module
+    teardown, so a newly created file is caught as well (#10).
     """
-    files = sorted(p for p in golden_core.GOLDEN_DIR.iterdir() if p.is_file())
-    assert files, "no golden corpus files found"
-    before = {p.name: p.stat().st_mtime_ns for p in files}
+    before = _corpus_snapshot(golden_core.GOLDEN_DIR)
+    assert before, "no golden corpus files found"
     yield
     if golden_core.regen_requested():
         return
-    after = {p.name: p.stat().st_mtime_ns for p in files}
-    assert after == before, "the default run modified golden files"
+    changed = _changed_files(before, _corpus_snapshot(golden_core.GOLDEN_DIR))
+    assert not changed, f"the default run added, removed or modified golden files: {changed}"
+
+
+def test_corpus_snapshot_reports_new_removed_and_touched_files(tmp_path):
+    for name in ("a.json", "b.json", "c.json"):
+        (tmp_path / name).write_text("{}", encoding="utf-8")
+    (tmp_path / "sub").mkdir()
+    before = _corpus_snapshot(tmp_path)
+    assert sorted(before) == ["a.json", "b.json", "c.json"]
+    assert _changed_files(before, _corpus_snapshot(tmp_path)) == []
+
+    (tmp_path / "new.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "b.json").unlink()
+    after = _corpus_snapshot(tmp_path)
+    after["c.json"] += 1  # a touched file, without depending on filesystem timestamp resolution
+    assert _changed_files(before, after) == ["b.json", "c.json", "new.json"]
 
 
 @pytest.mark.parametrize("name", CORE_FILES)
