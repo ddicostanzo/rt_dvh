@@ -50,6 +50,8 @@ Releases up to v0.1.3 were mirrored from py_o3 (see `git log`).
 - The library imports only stdlib, numpy and pydicom. Tests may also import pytest and `tests`.
 - No logging, sockets, urllib or file writes in the library. Only `rt_dvh.testing` may write files.
 - Public API is pinned. A new export means updating `__all__` and `PUBLIC_API` in test_isolation.py.
+- The `rt_dvh.testing.phantoms` `__all__` is pinned too: adding or removing a name means updating `PHANTOMS_API` in
+  tests/test_isolation.py. py_o3 imports only these names.
 - Error/warning text is fixed and never contains ROI names, UIDs or patient values (except `MetricParseError`
   quoting the objective string).
 - Test data is synthetic only (`SYNTHETIC_` identifiers, built with `rt_dvh.testing.phantoms`). Never commit DICOM

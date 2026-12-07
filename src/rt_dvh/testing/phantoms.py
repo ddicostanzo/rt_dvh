@@ -19,6 +19,12 @@ from pydicom.dataset import Dataset, FileDataset, FileMetaDataset
 from pydicom.uid import ExplicitVRLittleEndian, generate_uid
 from pydicom.valuerep import format_number_as_ds
 
+__all__ = [
+    "RTSTRUCT_CLASS", "RTDOSE_CLASS", "RTPLAN_CLASS", "PATIENT_ID", "PATIENT_NAME", "BuiltFile", "ContourSpec",
+    "RoiSpec", "new_dataset", "save_dataset", "plane_centers", "polygon_contour", "rect_xy", "box_contours",
+    "ring_contours", "sphere_contours", "build_rtstruct", "build_rtdose", "field_dose",
+]
+
 RTSTRUCT_CLASS = "1.2.840.10008.5.1.4.1.1.481.3"
 RTDOSE_CLASS = "1.2.840.10008.5.1.4.1.1.481.2"
 RTPLAN_CLASS = "1.2.840.10008.5.1.4.1.1.481.5"  # referenced by RTSTRUCT/RTDOSE
@@ -45,8 +51,39 @@ def _ds(values) -> list[str]:
     return [format_number_as_ds(float(v)) for v in values]
 
 
-def _new_dataset(path: Path, sop_class: str, sop_uid: str, modality: str, patient_id: str,
-                 study_uid: str, series_uid: str) -> FileDataset:
+def new_dataset(path: Path, *, sop_class: str, sop_uid: str, modality: str, patient_id: str,
+                study_uid: str, series_uid: str) -> FileDataset:
+    """Create an in-memory DICOM dataset with file meta, a 128-byte preamble and the common identifiers.
+
+    Nothing is written to disk; pass the result to `save_dataset`.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        Destination recorded as the dataset's filename. It is not created here.
+    sop_class : str
+        SOP Class UID, used for the file meta and for ``SOPClassUID``.
+    sop_uid : str
+        SOP Instance UID, used for the file meta and for ``SOPInstanceUID``.
+    modality : str
+        DICOM ``Modality`` value (for example ``"RTDOSE"``).
+    patient_id : str
+        ``PatientID`` value. Use a ``SYNTHETIC_`` identifier.
+    study_uid : str
+        ``StudyInstanceUID`` value.
+    series_uid : str
+        ``SeriesInstanceUID`` value.
+
+    Returns
+    -------
+    pydicom.dataset.FileDataset
+        Explicit VR little endian dataset. ``PatientName`` is `PATIENT_NAME`; the caller adds the
+        modality-specific attributes.
+
+    Notes
+    -----
+    Every parameter after ``path`` is keyword-only.
+    """
     meta = FileMetaDataset()
     meta.MediaStorageSOPClassUID = sop_class
     meta.MediaStorageSOPInstanceUID = sop_uid
@@ -63,7 +100,16 @@ def _new_dataset(path: Path, sop_class: str, sop_uid: str, modality: str, patien
     return ds
 
 
-def _save(ds: FileDataset, path: Path) -> None:
+def save_dataset(ds: FileDataset, path: Path) -> None:
+    """Write ``ds`` to ``path`` as a DICOM Part 10 file, creating missing parent directories.
+
+    Parameters
+    ----------
+    ds : pydicom.dataset.FileDataset
+        Dataset from `new_dataset`, with its attributes filled in.
+    path : pathlib.Path
+        Destination file. An existing file is overwritten.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     ds.save_as(path)
 
@@ -179,7 +225,8 @@ def build_rtstruct(
     study = study_instance_uid or generate_uid()
     series = series_instance_uid or generate_uid()
     for_uid = frame_of_reference_uid or generate_uid()
-    ds = _new_dataset(path, RTSTRUCT_CLASS, sop, "RTSTRUCT", patient_id, study, series)
+    ds = new_dataset(path, sop_class=RTSTRUCT_CLASS, sop_uid=sop, modality="RTSTRUCT", patient_id=patient_id,
+                     study_uid=study, series_uid=series)
     ds.StructureSetLabel = label
 
     ref_for = Dataset()
@@ -226,7 +273,7 @@ def build_rtstruct(
             obs.append(o)
         ds.RTROIObservationsSequence = obs
 
-    _save(ds, path)
+    save_dataset(ds, path)
     return BuiltFile(path, sop, study, series, for_uid, patient_id)
 
 
@@ -273,7 +320,8 @@ def build_rtdose(
     study = study_instance_uid or generate_uid()
     series = series_instance_uid or generate_uid()
     for_uid = frame_of_reference_uid or generate_uid()
-    ds = _new_dataset(path, RTDOSE_CLASS, sop, "RTDOSE", patient_id, study, series)
+    ds = new_dataset(path, sop_class=RTDOSE_CLASS, sop_uid=sop, modality="RTDOSE", patient_id=patient_id,
+                     study_uid=study, series_uid=series)
     ds.FrameOfReferenceUID = for_uid
     ds.DoseUnits = dose_units
     ds.DoseType = dose_type
@@ -309,7 +357,7 @@ def build_rtdose(
     raw = raw[:len(raw) + pixel_byte_delta] if pixel_byte_delta < 0 else raw + b"\0" * pixel_byte_delta
     ds.add(DataElement(0x7FE00010, "OW", raw))
 
-    _save(ds, path)
+    save_dataset(ds, path)
     return BuiltFile(path, sop, study, series, for_uid, patient_id, referenced_plan_uid)
 
 
