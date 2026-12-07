@@ -175,6 +175,7 @@ def _skip_values(case: dict, key: str) -> list:
 
 def test_skip_cases_store_the_enum_name():
     skips = [v for case in load_new("compute_slot").values() for v in _skip_values(case, "skip")]
+    assert skips, "no skip cases found; the skip key names may have drifted"
     assert set(skips) <= set(SkipReason.__members__)
     old = read_tagged_json("compute_slot")
     assert len(skips) == sum(len(_skip_values(case, "skip_reason")) for case in old.values())
@@ -202,6 +203,6 @@ def test_missing_git_or_tag_skips_locally_and_fails_in_ci(monkeypatch, missing, 
         monkeypatch.setattr(__name__ + ".GIT", "git-executable-that-does-not-exist")
     else:
         tag = "v0.0.0-no-such-tag"
-    expected = pytest.fail.Exception if ci_requested() else pytest.skip.Exception
+    expected = pytest.fail.Exception if ci in {"true", "1"} else pytest.skip.Exception
     with pytest.raises(expected):
         read_tagged("dose_grid", tag)
