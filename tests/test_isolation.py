@@ -21,6 +21,11 @@ PUBLIC_API = {
     "WarningCode", "accumulator_from_curve", "compute_dvh", "evaluate_metrics", "parse_eclipse_export",
     "parse_metric", "read_contours", "read_dose_grid",
 }
+PHANTOMS_API = {
+    "RTSTRUCT_CLASS", "RTDOSE_CLASS", "RTPLAN_CLASS", "PATIENT_ID", "PATIENT_NAME", "BuiltFile", "ContourSpec",
+    "RoiSpec", "new_dataset", "save_dataset", "plane_centers", "polygon_contour", "rect_xy", "box_contours",
+    "ring_contours", "sphere_contours", "build_rtstruct", "build_rtdose", "field_dose",
+}
 TEST_FILES = sorted((ROOT / "tests").glob("*.py"))
 
 
@@ -82,6 +87,37 @@ def test_public_api_is_pinned():
     assert len(rt_dvh.__all__) == len(PUBLIC_API)
     for name in rt_dvh.__all__:
         assert getattr(rt_dvh, name) is not None
+
+
+def test_phantoms_api_is_pinned():
+    from rt_dvh.testing import phantoms
+
+    assert set(phantoms.__all__) == PHANTOMS_API
+    assert len(phantoms.__all__) == len(PHANTOMS_API)
+
+
+def test_every_phantoms_export_resolves_and_the_private_helpers_are_gone():
+    from rt_dvh.testing import phantoms
+
+    for name in phantoms.__all__:
+        assert getattr(phantoms, name) is not None, name
+    assert not hasattr(phantoms, "_new_dataset")
+    assert not hasattr(phantoms, "_save")
+
+
+def test_new_dataset_takes_only_the_path_positionally(tmp_path):
+    from rt_dvh.testing import phantoms
+
+    path = tmp_path / "rd"
+    with pytest.raises(TypeError):
+        phantoms.new_dataset(path, phantoms.RTDOSE_CLASS, "1.2.3", "RTDOSE", phantoms.PATIENT_ID, "1.2.4", "1.2.5")
+    ds = phantoms.new_dataset(
+        path, sop_class=phantoms.RTDOSE_CLASS, sop_uid="1.2.3", modality="RTDOSE", patient_id=phantoms.PATIENT_ID,
+        study_uid="1.2.4", series_uid="1.2.5")
+    assert ds.Modality == "RTDOSE"
+    assert not path.exists()  # new_dataset builds in memory; save_dataset writes
+    phantoms.save_dataset(ds, tmp_path / "sub" / "rd")
+    assert (tmp_path / "sub" / "rd").is_file()
 
 
 def test_version_is_a_plain_string():

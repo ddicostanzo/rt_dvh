@@ -6,6 +6,30 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.1.5] - 2026-12-07
+
+The phantoms builders are a public, pinned API so py_o3 tests can use them without private imports.
+
+### Added
+- `rt_dvh.testing.phantoms.__all__` lists the public phantoms API; `tests/test_isolation.py` pins it
+  (`PHANTOMS_API`).
+- README `## Limits` section: `sample_mm` of at least 0.05 mm, at most 1e7 histogram bins (bins per cGy x
+  `max_dose_cgy`), a plane spans at most `plane_tol_mm`, and the 1000 mm in-plane contour extent.
+
+### Changed
+- `_new_dataset` is now `new_dataset` (keyword-only after `path`) and `_save` is now `save_dataset`. The old private
+  names are removed and there are no aliases.
+- Golden test hardening: `CI` is parsed as 1/true/yes, so `CI=false` and `CI=0` no longer count as CI (#5); the skip
+  shape check walks the nested `compute.result` skips as well (#6); the default run no longer carries a separate
+  write check; a module fixture used by the reproduction tests asserts the corpus files' mtimes are unchanged (#7).
+
+### Numeric changes
+- None. No number changes for any input.
+- README Conventions, Planes row: the text said a new plane starts when the gap to the previous contour exceeds
+  `plane_tol_mm`. It now states the rule the code has always applied: a contour starts a new plane when its z is more
+  than `plane_tol_mm` above the first z of the current plane. Documentation only; the code is unchanged.
+- No golden file changed.
+
 ## [0.1.4] - 2026-12-05
 
 rt_dvh is now the source of truth; py_o3 depends on it through a pinned git tag (py_o3 #55).
