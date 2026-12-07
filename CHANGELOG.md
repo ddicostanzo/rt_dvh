@@ -21,7 +21,7 @@ The phantoms builders are a public, pinned API so py_o3 tests can use them witho
   names are removed and there are no aliases.
 - Golden test hardening: `CI` is parsed as 1/true/yes, so `CI=false` and `CI=0` no longer count as CI (#5); the skip
   shape check walks the nested `compute.result` skips as well (#6); the default run no longer carries a separate
-  write check, and an opt-in module fixture asserts the corpus files are unchanged (#7).
+  write check; a module fixture used by the reproduction tests asserts the corpus files' mtimes are unchanged (#7).
 
 ### Numeric changes
 - None. No number changes for any input.

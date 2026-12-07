@@ -62,14 +62,15 @@ These conventions define the numbers. A change to any of them is a numeric chang
 
 ## Limits
 
-These bounds are enforced. Input beyond them raises `ValueError` and is not clamped.
+These bounds are enforced. Input outside them raises `ValueError` and is not clamped. The plane span is the
+exception: it is a result of plane grouping, not a check on input.
 
 | Limit | Value |
 |---|---|
 | In-plane sample spacing | `compute_dvh` requires a finite `sample_mm` of at least 0.05 mm. |
 | Histogram size | `DoseAccumulator` refuses a histogram of more than 1e7 (10,000,000) bins, where bins = bins per cGy x `max_dose_cgy`. The defaults (0.1 cGy bins, 100,000 cGy) need 1e6. |
-| Plane thickness | A plane spans at most `plane_tol_mm` (0.05 mm by default) in z; see the Planes convention. `plane_tol_mm` must be finite and non-negative. |
-| Contour extent | `compute_dvh` raises `ValueError` when the contours span more than 1000 mm in x or y, or have non-finite coordinates. The bound is in mm, so it does not depend on `sample_mm`. |
+| Plane thickness | Grouping guarantees that a plane spans at most `plane_tol_mm` (0.05 mm by default) in z; thicker input is split into more planes and never raises. See the Planes convention. `plane_tol_mm` itself must be finite and non-negative. |
+| Contour extent | For a structure that is not skipped, `compute_dvh` raises `ValueError` when the contours span more than 1000 mm in x or y, or have non-finite coordinates. The bound is in mm, so it does not depend on `sample_mm`. |
 
 ### Metric grammar
 
