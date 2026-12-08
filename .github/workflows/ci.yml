@@ -56,3 +56,18 @@ jobs:
         with:
           name: dist
           path: dist/
+
+  crosscheck:
+    name: crosscheck (ubuntu / py3.13)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked --extra dev --group crosscheck
+      - run: uv run --no-sync pytest -q tests/test_crosscheck_dicompyler.py
+        env:
+          DVH_CROSSCHECK: "1"

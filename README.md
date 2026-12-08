@@ -16,7 +16,7 @@ contour reader, a contour rasterizer, a streaming dose histogram, and a small DV
 ## Install
 
 ```bash
-uv add "rt_dvh @ git+https://github.com/ddicostanzo/rt_dvh@v0.1.6"
+uv add "rt_dvh @ git+https://github.com/ddicostanzo/rt_dvh@v0.1.7"
 ```
 
 ## Usage
@@ -90,6 +90,17 @@ uv sync --extra dev
 uv run ruff check src tests
 uv run pytest
 ```
+
+Cross-check against dicompyler-core (a uv dependency group, not part of the wheel or the dev extra):
+
+```bash
+uv sync --extra dev --group crosscheck
+DVH_CROSSCHECK=1 uv run --no-sync pytest -q tests/test_crosscheck_dicompyler.py
+uv sync --extra dev   # drop the group again
+```
+
+With the group installed, run only the cross-check file: pydicom imports Pillow when it is present, which trips
+`test_isolation`'s import check.
 
 The golden corpus in `tests/fixtures/dvh_golden/` holds `float.hex()` values and is compared field by field (see below). The
 JSON files are marked `-text` in `.gitattributes`. Never edit them by hand, and regenerate them only as part of a
