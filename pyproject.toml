@@ -31,6 +31,9 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=7.0", "ruff>=0.8"]
 
+[dependency-groups]
+crosscheck = ["dicompyler-core @ git+https://github.com/dicompyler/dicompyler-core@0d5729d7a2412e1c3f1e4cb4f6b07f7407eb8b06"]
+
 [project.urls]
 Repository = "https://github.com/ddicostanzo/rt_dvh"
 

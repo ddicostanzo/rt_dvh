@@ -6,6 +6,29 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.1.7] - 2026-12-08
+
+Test-only cross-check against dicompyler-core and a documented end-cap rule; the library is unchanged.
+
+### Added
+- dicompyler-core cross-check in `tests/test_crosscheck_dicompyler.py`: six synthetic cases, with bands of 0.5 % for
+  volume and mean, 2 % for D95 and D2cc, and 4 percentage points for V at the median. The uv dependency group
+  `crosscheck` is pinned to dicompyler-core `0d5729d`; it is not in the wheel or the dev extra. A new CI job runs
+  it, and `DVH_CROSSCHECK=1` turns a skip into a failure.
+- `tests/crosscheck_util.py` guard, an end-cap pin test, and a wheel METADATA assertion that dicompyler-core is not
+  a dependency.
+
+### Changed
+- `tests/test_isolation.py` gives `tests/test_crosscheck_dicompyler.py` a per-file import exception for
+  `dicompylercore` only.
+- README Conventions, Slab thickness, documents the end-cap rationale and the half-slab-per-end consequence (prose
+  only). See py_o3 #55.
+
+### Numeric changes
+- None. No number changes for any input; the README Conventions edit documents the existing end-cap rule without
+  changing it.
+- No golden file changed.
+
 ## [0.1.6] - 2026-12-07
 
 Test-only hardening of the golden checks; the library is unchanged.

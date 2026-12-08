@@ -1,0 +1,177 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "task-01",
+      "title": "Pin the end-cap rule with a true-ends box test and document it in README Conventions",
+      "depends_on": [],
+      "files": [
+        "tests/test_compute.py",
+        "README.md"
+      ],
+      "file_ops": {
+        "tests/test_compute.py": "modify",
+        "README.md": "modify"
+      },
+      "test_approach": "New test in tests/test_compute.py next to the existing slab/phantom tests: build a 40x40 mm box with contour planes at z = 0, 3, ..., 30 mm (box_contours with z_planes) inside a dose grid covering it, and a slab-centred 40x40x30 box; assert total_volume_cc. Run it first against current code (it must pass immediately, since it pins existing behaviour; record that in findings.md). README edit is prose only. Set UV_PROJECT_ENVIRONMENT to a per-worktree directory on local disk (e.g. $LOCALAPPDATA/venvs/rt_dvh-<task-id>) and UV_LINK_MODE=copy; never create .venv under U:.",
+      "criteria": [
+        "A test asserts the 40x40 mm box with contour planes at z = 0, 3, ..., 30 mm has total_volume_cc 52.8 within 1e-9 relative, and the slab-centred 40x40x30 mm box has 48.0 within 1e-9 relative",
+        "README Conventions -> Slab thickness states the rationale (slab-centre geometry gives exact volumes; dicompyler-core uses the same full-slab rule; Eclipse agreement unconfirmed until py_o3 #148) and the consequence that contours on the true end surfaces read half a slab too tall at each end",
+        "No file under src/ changes and no golden file under tests/fixtures/dvh_golden changes",
+        "uv run pytest -q and uv run ruff check src tests pass"
+      ]
+    },
+    {
+      "id": "task-02",
+      "title": "Cross-check import guard helper and its always-run tests",
+      "depends_on": [],
+      "files": [
+        "tests/crosscheck_util.py",
+        "tests/test_crosscheck_util.py"
+      ],
+      "file_ops": {
+        "tests/crosscheck_util.py": "create",
+        "tests/test_crosscheck_util.py": "create"
+      },
+      "test_approach": "TDD: write tests/test_crosscheck_util.py first using monkeypatch for DVH_CROSSCHECK and sys.modules / a tmp_path package whose __init__ raises ImportError; assert pytest's Failed vs Skipped outcome exceptions (pytest.fail.Exception / pytest.skip.Exception). Then implement require_or_skip(name) in tests/crosscheck_util.py. Set UV_PROJECT_ENVIRONMENT to a per-worktree directory on local disk (e.g. $LOCALAPPDATA/venvs/rt_dvh-<task-id>) and UV_LINK_MODE=copy; never create .venv under U:.",
+      "criteria": [
+        "tests/crosscheck_util.py defines require_or_skip(name) and imports only stdlib and pytest",
+        "Missing module with DVH_CROSSCHECK unset -> Skipped",
+        "Missing module with DVH_CROSSCHECK=1 -> Failed",
+        "An ImportError that is not a ModuleNotFoundError, with DVH_CROSSCHECK unset -> Failed",
+        "A ModuleNotFoundError whose .name is a different package than the requested one or its dotted parents (simulated missing transitive dependency), with DVH_CROSSCHECK unset -> Failed",
+        "require_or_skip skips with pytest.skip(reason, allow_module_level=True); a test proves module-level use by running pytest (pytester or subprocess with sys.executable -m pytest) on a generated tmp_path test module that calls require_or_skip on a missing name at import time, and asserting the module is reported skipped, not errored",
+        "An importable module -> the module object is returned",
+        "tests/test_crosscheck_util.py is never skipped in the default suite (it does not depend on dicompylercore)",
+        "The guard docstring notes that non-ImportError exceptions at import propagate as collection errors",
+        "uv run pytest -q and uv run ruff check src tests pass"
+      ]
+    },
+    {
+      "id": "task-03",
+      "title": "Add the crosscheck dependency group pinned to dicompyler-core 0d5729d and lock it",
+      "depends_on": [],
+      "files": [
+        "pyproject.toml",
+        "uv.lock"
+      ],
+      "file_ops": {
+        "pyproject.toml": "modify",
+        "uv.lock": "modify"
+      },
+      "test_approach": "Edit pyproject.toml, run uv lock (UV_PROJECT_ENVIRONMENT on local disk, UV_LINK_MODE=copy), then diff uv.lock against main: only additions plus the root package's dependency-group metadata. uv lock --check passes. Set UV_PROJECT_ENVIRONMENT to a per-worktree directory on local disk (e.g. $LOCALAPPDATA/venvs/rt_dvh-<task-id>) and UV_LINK_MODE=copy; never create .venv under U:.",
+      "criteria": [
+        "pyproject.toml has [dependency-groups] crosscheck = [\"dicompyler-core @ git+https://github.com/dicompyler/dicompyler-core@0d5729d7a2412e1c3f1e4cb4f6b07f7407eb8b06\"]; [project].dependencies and the dev extra are unchanged; crosscheck is not a default group",
+        "uv lock --check passes and uv.lock keeps revision = 2",
+        "Every [[package]] entry present in main's uv.lock (numpy and pydicom included) is byte-identical in the new uv.lock; the diff shows only added packages plus the root package's group metadata",
+        "uv sync --extra dev (no group) followed by uv run pytest -q passes locally"
+      ]
+    },
+    {
+      "id": "task-04",
+      "title": "dicompyler-core cross-check test (six cases) and the pinned isolation exception",
+      "depends_on": [
+        "task-02",
+        "task-03"
+      ],
+      "files": [
+        "tests/test_crosscheck_dicompyler.py",
+        "tests/test_isolation.py"
+      ],
+      "file_ops": {
+        "tests/test_crosscheck_dicompyler.py": "create",
+        "tests/test_isolation.py": "modify"
+      },
+      "test_approach": "Write the six-case test using rt_dvh.testing.phantoms (sphere r20 2 mm planes, box 40x40x30 3 mm planes, ring outer 40x40 inner 20x20 30 mm 3 mm planes, all centred at (0.25, 0.25, 0); fields 40 Gy + 0.5 Gy/mm * x and 60 Gy * exp(-r^2/(2*15^2)); field_dose on 1 mm axes x,y in [-40,40], z in [-30,30]; files in tmp_path with extensionless names). Run with uv sync --extra dev --group crosscheck and DVH_CROSSCHECK=1; then without the group to confirm a skip. Update test_isolation per-file exception and add its tests. Set UV_PROJECT_ENVIRONMENT to a per-worktree directory on local disk (e.g. $LOCALAPPDATA/venvs/rt_dvh-<task-id>) and UV_LINK_MODE=copy; never create .venv under U:.",
+      "criteria": [
+        "The module calls require_or_skip(\"dicompylercore\") before a literal `from dicompylercore import dvhcalc` statement",
+        "The `from dicompylercore import dvhcalc` statement stays at module level (with `# noqa: E402`) so the AST isolation check sees it",
+        "Six parametrized cases (sphere, box, ring x linear, Gaussian) each assert: total volume within 0.5 %, mean within 0.5 %, D95% within 2 %, D2cc within 2 %, V at rt_dvh's median dose (rounded to whole cGy) within 4 percentage points, rt_dvh vs dicompylercore dvhcalc.get_dvh with default (non-interpolated) settings",
+        "Comparisons are |rt - dc| / |rt| with rt_dvh as reference (V at median: absolute difference in percentage points). dicompyler quantities come from h = dvhcalc.get_dvh(rtstruct_path, rtdose_path, 1): h.volume (cc), h.mean * 100 (cGy), h.D95.value * 100, h.D2cc.value * 100, and h.relative_volume.volume_constraint(median_cgy / 100, 'Gy').value (percent), where median_cgy = round(rt_dvh median_dose_cgy) and the rt_dvh side uses the objective f'V{median_cgy}cGy[%]'",
+        "Each case also asserts rt_dvh's total volume against the analytic volume: box 48 cc and ring 36 cc within 1e-9 relative; sphere within 0.5 % of 4/3*pi*20^3 mm^3 (the 2 mm midpoint slab sum alone is +0.125 %); and in_grid_fraction == 1.0, so both tools see the same geometry (guardrail [[portpy-dvh-partial-voxel-volumes-calc-box]]: align volume conventions before comparing)",
+        "Dose files are built with phantoms.field_dose default relative GridFrameOffsetVector (guardrail [[rtdose-grid-frame-offset-vector-runs-along-row-cross-column]])",
+        "The module docstring records the measured worst case per quantity, the one-voxel x peak-gradient justification for the D bands, why shapes are offset 0.25 mm, and why interpolation is off (half-pixel shift)",
+        "With the crosscheck group installed and DVH_CROSSCHECK=1, all six cases pass; without the group, the module is reported as skipped",
+        "tests/test_isolation.py has a pinned mapping {\"test_crosscheck_dicompyler.py\": {\"dicompylercore\"}}; only test_tests_import_only_the_library_and_their_helpers reads it to extend that file's allowed set; every other isolation test keeps its assertions",
+        "New isolation tests fail if the mapping gains an entry, names a missing file, or names a package the file's parsed imports do not include",
+        "Only DICOM written is under pytest tmp_path; no file with DICM magic is committed; ROI names use SYNTHETIC_",
+        "uv run pytest -q and uv run ruff check src tests pass"
+      ]
+    },
+    {
+      "id": "task-05",
+      "title": "Packaging test asserts no dicompyler in wheel METADATA",
+      "depends_on": [
+        "task-03"
+      ],
+      "files": [
+        "tests/test_packaging.py"
+      ],
+      "file_ops": {
+        "tests/test_packaging.py": "modify"
+      },
+      "test_approach": "Extend test_wheel_installs_and_runs_a_phantom: open the built wheel with zipfile, read *.dist-info/METADATA, assert 'dicompyler' not in it (case-insensitive) and the Requires-Dist names are exactly numpy, pydicom, pytest, ruff. Set UV_PROJECT_ENVIRONMENT to a per-worktree directory on local disk (e.g. $LOCALAPPDATA/venvs/rt_dvh-<task-id>) and UV_LINK_MODE=copy; never create .venv under U:.",
+      "criteria": [
+        "The existing wheel-building packaging test asserts the wheel METADATA contains no 'dicompyler' (case-insensitive)",
+        "The wheel METADATA Requires-Dist package names (before any marker or extra) are exactly {numpy, pydicom, pytest, ruff}",
+        "The test still skips only when uv is not on PATH and passes locally with uv present",
+        "uv run pytest -q and uv run ruff check src tests pass"
+      ]
+    },
+    {
+      "id": "task-06",
+      "title": "CI crosscheck job and v0.1.7 release docs (version, CHANGELOG, README, CLAUDE.md)",
+      "depends_on": [
+        "task-01",
+        "task-04",
+        "task-05"
+      ],
+      "files": [
+        ".github/workflows/ci.yml",
+        "src/rt_dvh/__init__.py",
+        "CHANGELOG.md",
+        "README.md",
+        "CLAUDE.md"
+      ],
+      "file_ops": {
+        ".github/workflows/ci.yml": "modify",
+        "src/rt_dvh/__init__.py": "modify",
+        "CHANGELOG.md": "modify",
+        "README.md": "modify",
+        "CLAUDE.md": "modify"
+      },
+      "test_approach": "Add the job; check other jobs byte-identical with git diff. Bump version; packaging test compares the wheel version against __version__. Run the full verify suite, DVH_GOLDEN_EXACT=1 golden tests, and the crosscheck module with DVH_CROSSCHECK=1. Set UV_PROJECT_ENVIRONMENT to a per-worktree directory on local disk (e.g. $LOCALAPPDATA/venvs/rt_dvh-<task-id>) and UV_LINK_MODE=copy; never create .venv under U:.",
+      "criteria": [
+        "ci.yml gains a job named 'crosscheck (ubuntu / py3.13)' running `uv sync --locked --extra dev --group crosscheck` then `DVH_CROSSCHECK=1 uv run --no-sync pytest -q tests/test_crosscheck_dicompyler.py`; the test, lowest and build jobs are byte-identical to main",
+        "__version__ == \"0.1.7\"",
+        "CHANGELOG has a [0.1.7] entry describing the cross-check, the end-cap documentation/pin test and the isolation exception, with a Numeric changes section saying None and that no golden file changed",
+        "README install line says @v0.1.7 and README Development documents the cross-check command",
+        "CLAUDE.md Commands documents the cross-check command and Hard constraints states the dicompylercore exception for tests/test_crosscheck_dicompyler.py",
+        "git diff --stat main -- tests/fixtures/dvh_golden is empty and DVH_GOLDEN_EXACT=1 uv run pytest tests/test_golden_core.py passes",
+        "No file under src/ changes except src/rt_dvh/__init__.py (version)",
+        "uv run pytest -q, uv run ruff check src tests, and DVH_CROSSCHECK=1 crosscheck run all pass"
+      ]
+    }
+  ],
+  "groups": [
+    [
+      "task-01",
+      "task-02",
+      "task-03"
+    ],
+    [
+      "task-04",
+      "task-05"
+    ],
+    [
+      "task-06"
+    ]
+  ],
+  "metadata": {
+    "created": "2026-12-08",
+    "spec": "docs/specs/2026-12-07-endcap-dicompyler-crosscheck.md",
+    "profile": "project-profile.yml",
+    "issue": "py_o3 #55 step 5",
+    "release": "v0.1.7 (auto-merge and annotated tag push authorized by user 2026-12-07)"
+  }
+}

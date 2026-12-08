@@ -11,9 +11,13 @@ uv run ruff check src tests
 uv run pytest -q                 # test_packaging builds a wheel; skips if uv not on PATH
 DVH_GOLDEN_EXACT=1 uv run pytest tests/test_golden_core.py   # byte-exact floats instead of 64 ULP
 DVH_GOLDEN_REGEN=1 uv run -p 3.13 pytest tests/test_golden_core.py   # rewrite the golden corpus (see Golden corpus)
+uv sync --extra dev --group crosscheck   # dicompyler-core cross-check (not in the wheel or dev extra)
+DVH_CROSSCHECK=1 uv run --no-sync pytest -q tests/test_crosscheck_dicompyler.py   # run only this file; Pillow trips test_isolation
+uv sync --extra dev                      # drop the group again
 ```
 
-CI (.github/workflows/ci.yml): ubuntu + windows × py3.10/3.13 with `uv sync --locked`, plus a lowest-direct-deps job.
+CI (.github/workflows/ci.yml): ubuntu + windows × py3.10/3.13 with `uv sync --locked`, a lowest-direct-deps job, and
+a crosscheck job (ubuntu / py3.13; `DVH_CROSSCHECK=1` turns a skip into a failure).
 Change dependencies → re-run `uv lock`.
 
 ## Source of truth: rt_dvh
@@ -47,7 +51,10 @@ Releases up to v0.1.3 were mirrored from py_o3 (see `git log`).
 
 ## Hard constraints (enforced by tests/test_isolation.py)
 
-- The library imports only stdlib, numpy and pydicom. Tests may also import pytest and `tests`.
+- The library imports only stdlib, numpy and pydicom. Tests may also import pytest and `tests`;
+  tests/test_crosscheck_dicompyler.py may also import dicompylercore (pinned in `CROSSCHECK_IMPORTS` in test_isolation.py).
+- The dicompyler-core pin is a git SHA in `[dependency-groups] crosscheck`. When bumping it, re-check the
+  `import importlib.util` workaround in the cross-check test and re-measure the bands.
 - No logging, sockets, urllib or file writes in the library. Only `rt_dvh.testing` may write files.
 - Public API is pinned. A new export means updating `__all__` and `PUBLIC_API` in test_isolation.py.
 - The `rt_dvh.testing.phantoms` `__all__` is pinned too: adding or removing a name means updating `PHANTOMS_API` in

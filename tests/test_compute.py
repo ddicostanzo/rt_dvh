@@ -402,6 +402,19 @@ class TestSlabs:
         res = _run([np.column_stack([sq, np.full(4, z)]) for z in (0.0, 2.0, 8.0)], grid)
         assert res.in_grid_volume_cc == pytest.approx(400 * (2 + 3 + 4) / 1000, rel=0.005)
 
+    def test_end_cap_rule_contours_on_true_ends_read_one_slab_too_tall(self, tmp_path):
+        # End planes take a full slab (single neighbour's half-gap on both sides). Planes at the slab
+        # centres give the exact height; planes on the true end surfaces read half a slab too tall at each end.
+        grid = _uniform(tmp_path, _axis(-22.5, 22.5, 2.5), _axis(-22.5, 22.5, 2.5), _axis(-3, 33, 3))
+        on_ends = box_contours((0, 0, 15), (40, 40, 30), z_planes=[3.0 * i for i in range(11)])
+        assert [c.points[0, 2] for c in on_ends] == pytest.approx([3.0 * i for i in range(11)])
+        res = _run(_polys(on_ends), grid)
+        assert not isinstance(res, DVHSkip)
+        assert res.total_volume_cc == pytest.approx(40 * 40 * 33 / 1000, rel=1e-9)  # 52.8: 30 mm + 3 mm
+        centred = _run(_polys(box_contours((0, 0, 15), (40, 40, 30), 3.0)), grid)
+        assert not isinstance(centred, DVHSkip)
+        assert centred.total_volume_cc == pytest.approx(40 * 40 * 30 / 1000, rel=1e-9)  # 48.0: exact
+
     def test_single_plane_uses_dose_frame_spacing(self, tmp_path):
         grid = _uniform(tmp_path, _axis(-20, 20, 2.5), _axis(-20, 20, 2.5), _axis(-3, 33, 3))
         res = _run([box_contours((0, 0, 15), (20, 20, 3), z_planes=[15.0])[0].points], grid)

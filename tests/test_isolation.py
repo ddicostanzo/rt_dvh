@@ -27,6 +27,8 @@ PHANTOMS_API = {
     "ring_contours", "sphere_contours", "build_rtstruct", "build_rtdose", "field_dose",
 }
 TEST_FILES = sorted((ROOT / "tests").glob("*.py"))
+# Per-file exceptions to the tests' import allowlist. Only the optional dicompyler-core cross-check may import it.
+CROSSCHECK_IMPORTS = {"test_crosscheck_dicompyler.py": {"dicompylercore"}}
 
 
 def _modules(path: Path) -> list[str]:
@@ -127,8 +129,26 @@ def test_version_is_a_plain_string():
 @pytest.mark.parametrize("path", TEST_FILES, ids=_id)
 def test_tests_import_only_the_library_and_their_helpers(path):
     allowed = set(sys.stdlib_module_names) | ALLOWED_THIRD_PARTY | {"rt_dvh", "__future__", "pytest", "tests"}
+    allowed |= CROSSCHECK_IMPORTS.get(path.name, set())
     bad = [n for n in _modules(path) if n == "." or n.split(".")[0] not in allowed]
     assert not bad, f"{path.name} imports {bad}"
+
+
+def test_crosscheck_import_exception_is_exactly_the_pinned_mapping():
+    pinned = {"test_crosscheck_dicompyler.py": {"dicompylercore"}}
+    assert pinned == CROSSCHECK_IMPORTS
+
+
+def test_crosscheck_exception_files_exist():
+    for name in CROSSCHECK_IMPORTS:
+        assert (ROOT / "tests" / name).is_file(), name
+
+
+def test_crosscheck_exception_packages_are_really_imported():
+    """The exception must be needed: each allowed package appears among the file's parsed top-level imports."""
+    for name, packages in CROSSCHECK_IMPORTS.items():
+        top_levels = {m.split(".")[0] for m in _modules(ROOT / "tests" / name) if m}
+        assert packages <= top_levels, (name, packages - top_levels)
 
 
 def test_no_real_dicom_committed():
