@@ -71,7 +71,7 @@ undercount.
    - Compared quantities and bands (relative unless stated): total volume ≤ 0.5 %, mean dose ≤ 0.5 %,
      D95% ≤ 2 %, D2cc ≤ 2 %, and V at rt_dvh's median dose (rounded to whole cGy) ≤ 4 percentage points. The
      docstring records the measured worst case per quantity and shows that the D gaps equal one 1 mm voxel × the
-     field's peak gradient (50 cGy/mm linear, about 24 cGy/mm Gaussian) plus 1 cGy binning (user: keep 2 %, cite the
+     field's peak gradient (50 cGy/mm linear, about 243 cGy/mm Gaussian at its steepest; D95 and D2cc sit on shallower parts) plus 1 cGy binning (user: keep 2 %, cite the
      voxel). The measured values were identical on the locked numpy 2.4.6 and on numpy 2.5.5.
    - The docstring also says why the shapes are offset and why interpolation is off (both findings above).
    - Import: the module first calls the guard `require_or_skip("dicompylercore")` from `tests/crosscheck_util.py`,
