@@ -1,0 +1,25 @@
+project: rt_dvh
+stack: python-uv
+commands:
+  build: "uv run python -m compileall -q src"
+  test: "uv run --extra dev pytest -q --tb=short"
+  lint: "uv run ruff check src tests"
+merge: squash
+branches:
+  target: main
+  pattern: "feat/{task-id}-{slug}"
+changelog:
+  file: CHANGELOG.md
+execution:
+  max_parallel_worktrees: 4
+compliance:
+  - name: hipaa
+    rules:
+      - "Synthetic test data only (SYNTHETIC_ identifiers via rt_dvh.testing.phantoms); never commit DICOM files"
+      - "Error/warning text never contains ROI names, UIDs or patient values"
+review:
+  - "Any change to a dose, volume, metric, skip or warning is listed under CHANGELOG 'Numeric changes'"
+  - "Library imports only stdlib, numpy, pydicom; public API changes update __all__ and PUBLIC_API"
+context:
+  - "Golden corpus is regenerated only on py3.13 with locked numpy; never hand-edited"
+  - "Never move a pushed tag"
