@@ -6,6 +6,19 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.1.9] - 2026-12-08
+
+Docs only: the end-cap rule is kept after a measured comparison with Eclipse 18; the library is unchanged.
+
+### Changed
+- README Conventions, Slab thickness: replaces "agreement with Eclipse is unconfirmed" with the phantom measurement
+  from py_o3 #55. rt_dvh is within 0.2 % of an analytic 2 cm sphere; Eclipse reads 0.8-1.5 % below it and about
+  1 % below rt_dvh, more on structures only a few planes tall (prose only).
+
+### Numeric changes
+- None. The README Conventions edit documents a measurement; the end-cap rule and every number are unchanged.
+- No golden file changed.
+
 ## [0.1.8] - 2026-12-08
 
 Test-only fixes: the import isolation check no longer fails when Pillow is installed, plus two test-helper nits;
