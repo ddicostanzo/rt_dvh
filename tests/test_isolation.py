@@ -76,12 +76,32 @@ def test_library_never_writes_files(path):
             assert not any(set(str(m)) & set("wax+") for m in modes), f"{path.name}: open mode {modes}"
 
 
-def test_importing_loads_only_allowed_top_level_packages():
-    code = ("import sys, json; before = set(sys.modules); import rt_dvh; "
+def _new_third_party(target: str, preload: str, extra_path: Path | None = None) -> set[str]:
+    """Non-stdlib top-level packages that ``import target`` loads after ``import preload`` in a fresh interpreter.
+
+    Preloading the allowed dependencies keeps their own optional imports (pydicom pulls in Pillow when it is
+    installed) out of the result, so only what ``target`` itself adds is reported.
+    """
+    code = (f"import sys, json; import {preload}; before = set(sys.modules); import {target}; "
             "print(json.dumps(sorted({m.split('.')[0] for m in set(sys.modules) - before})))")
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
-    loaded = set(json.loads(out.stdout)) - set(sys.stdlib_module_names)
-    assert loaded <= ALLOWED_THIRD_PARTY | {"rt_dvh"}, loaded
+    cmd = [sys.executable, "-c", code] if extra_path is None else [
+        sys.executable, "-c", f"import sys; sys.path.insert(0, {str(extra_path)!r}); {code}"]
+    out = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    return set(json.loads(out.stdout)) - set(sys.stdlib_module_names)
+
+
+def test_importing_loads_only_allowed_top_level_packages():
+    loaded = _new_third_party("rt_dvh", preload=", ".join(sorted(ALLOWED_THIRD_PARTY)))
+    assert loaded <= {"rt_dvh"}, loaded
+
+
+def test_import_check_ignores_a_dependency_s_optional_imports_but_not_the_target_s(tmp_path):
+    """Regression for #13 without needing Pillow: ``dep`` stands in for pydicom and ``dep_optional`` for PIL."""
+    for name, body in {"dep": "import dep_optional\n", "dep_optional": "", "target": "import dep, extra\n",
+                       "extra": ""}.items():
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "__init__.py").write_text(body, encoding="utf-8")
+    assert _new_third_party("target", preload="dep", extra_path=tmp_path) == {"target", "extra"}
 
 
 def test_public_api_is_pinned():

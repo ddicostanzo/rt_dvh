@@ -12,7 +12,7 @@ uv run pytest -q                 # test_packaging builds a wheel; skips if uv no
 DVH_GOLDEN_EXACT=1 uv run pytest tests/test_golden_core.py   # byte-exact floats instead of 64 ULP
 DVH_GOLDEN_REGEN=1 uv run -p 3.13 pytest tests/test_golden_core.py   # rewrite the golden corpus (see Golden corpus)
 uv sync --extra dev --group crosscheck   # dicompyler-core cross-check (not in the wheel or dev extra)
-DVH_CROSSCHECK=1 uv run --no-sync pytest -q tests/test_crosscheck_dicompyler.py   # run only this file; Pillow trips test_isolation
+DVH_CROSSCHECK=1 uv run --no-sync pytest -q   # full suite incl. the cross-check (a skip becomes a failure)
 uv sync --extra dev                      # drop the group again
 ```
 
