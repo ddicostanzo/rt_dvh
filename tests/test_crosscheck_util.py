@@ -21,6 +21,14 @@ def _unique(prefix: str) -> str:
     return f"{prefix}_{next(_counter)}_xq"
 
 
+@pytest.fixture(autouse=True)
+def _forget_synthetic_packages():
+    """Drop every ``*_xq`` package (and submodule) a test imported, so none outlive it in ``sys.modules``."""
+    yield
+    for mod in [m for m in sys.modules if m.split(".")[0].endswith("_xq")]:
+        del sys.modules[mod]
+
+
 def _make_package(tmp_path: Path, monkeypatch, init_source: str) -> str:
     """Write an importable package whose __init__ runs ``init_source``; return its unique name."""
     name = _unique("crosscheck_pkg")
@@ -166,3 +174,8 @@ def test_module_level_strict_failure_is_reported_as_error(pytester, monkeypatch,
         """)
     result = pytester.runpytest_subprocess("-p", "no:cacheprovider")
     result.assert_outcomes(errors=1, skipped=0, passed=0)
+
+
+def test_synthetic_packages_do_not_outlive_their_test():
+    """Runs after every ``_make_package`` test in this file; the autouse fixture has removed their imports."""
+    assert not [m for m in sys.modules if m.split(".")[0].endswith("_xq")]

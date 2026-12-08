@@ -48,7 +48,7 @@ def requires_dist_names(metadata: str) -> set[str]:
     for line in metadata_headers(metadata).splitlines():
         if line.lower().startswith("requires-dist:"):
             spec = line.split(":", 1)[1].strip()
-            names.add(re.split(r"[\s;\[<>=!~(]", spec, maxsplit=1)[0].lower().replace("_", "-"))
+            names.add(re.sub(r"[-_.]+", "-", re.split(r"[\s;\[<>=!~(]", spec, maxsplit=1)[0]).lower())  # PEP 503
     return names
 
 
@@ -61,11 +61,12 @@ def test_requires_dist_names_parses_markers_extras_and_specifiers():
         "Requires-Dist: pytest>=7.0; extra == 'dev'",
         "Requires-Dist: Ruff[extra] (>=0.8) ; extra == 'dev'",
         "Requires-Dist: Some_Pkg @ git+https://example.invalid/x",
+        "Requires-Dist: Zope.Dotted__Name>=1",
         "Provides-Extra: dev",
         "",
         "Requires-Dist: in-the-readme-body",
     ])
-    assert requires_dist_names(metadata) == {"numpy", "pydicom", "pytest", "ruff", "some-pkg"}
+    assert requires_dist_names(metadata) == {"numpy", "pydicom", "pytest", "ruff", "some-pkg", "zope-dotted-name"}
 
 
 @pytest.mark.skipif(UV is None, reason="uv is not on PATH")

@@ -6,6 +6,24 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.1.8] - 2026-12-08
+
+Test-only fixes: the import isolation check no longer fails when Pillow is installed, plus two test-helper nits;
+the library is unchanged.
+
+### Fixed
+- `test_isolation::test_importing_loads_only_allowed_top_level_packages` preloads numpy and pydicom before
+  `import rt_dvh` and checks only the packages rt_dvh itself adds, so pydicom's optional Pillow import no longer
+  fails it (#13). A stub-package regression test covers this without Pillow. The full suite now runs with the
+  `crosscheck` group installed, and the "run only the cross-check file" workaround is gone from README and CLAUDE.md.
+- `tests/test_packaging.py` `requires_dist_names` applies full PEP 503 normalisation (`.` folds too) (#14).
+- `tests/test_crosscheck_util.py` drops its synthetic `*_xq` packages from `sys.modules` after each test, with a
+  test that checks none survive (#14).
+
+### Numeric changes
+- None.
+- No golden file changed.
+
 ## [0.1.7] - 2026-12-08
 
 Test-only cross-check against dicompyler-core and a documented end-cap rule; the library is unchanged.
