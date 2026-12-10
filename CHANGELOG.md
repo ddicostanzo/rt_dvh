@@ -17,7 +17,7 @@ none it says "None". Golden corpus entries may only be added or changed in a rel
   `ValueError` before the `contours` type check and before any skip. The message is fixed and names the keyword and
   its allowed values only. No new export: the public API is unchanged.
 - Streaming design: at most a few planes' masks and the signed distances of the current gap pair are held, plus one
-  sub-slab's samples, so memory does not grow with the number of planes.
+  plane pair's lattice samples and their dose-frame corners, so memory does not grow with the number of planes.
 - Tests: analytic z-tent cylinder (four plane phases), constant cross-section in all four modes, sphere volume, two
   taper geometries, unlinked gaps, grid ends, brute-force band exactness, an opt-in benchmark (`DVH_BENCH=1`) and
   memory bounds, and a cross-check in two modes.
@@ -25,10 +25,10 @@ none it says "None". Golden corpus entries may only be added or changed in a rel
   `z_sampling="plane", shape="extrude"`. Frozen: never regenerated.
 
 ### Changed
-- Dose is sampled at the centre of each of n = max(1, ceil(t / `sample_mm`)) sub-slabs of every plane's slab (t mm
-  thick), not only at the contour plane. The shape of each sub-slab is a signed-distance blend between a plane and
-  its linked neighbour, not the plane's own contour. README Conventions describe both rules, the taper behaviour,
-  the cost of `sample_mm`, and the Eclipse end-extension difference.
+- Dose is sampled at the centre of each of n = max(1, ceil(t / `sample_mm` - 1e-9)) sub-slabs of every plane's slab
+  (t mm thick), not only at the contour plane. Between linked planes, the shape of each sub-slab is a signed-distance
+  blend between a plane and its linked neighbour, not the plane's own contour. README Conventions describe both
+  rules, the taper behaviour, the cost of `sample_mm`, and the Eclipse end-extension difference.
 - `tests/test_golden_split.py` is deleted (the v0.1.4 restructure check; this release regenerates a golden file).
   AGENTS.md no longer asks to keep it.
 - The 67-plane streaming test, the cross-check and several existing tests run in both modes or in the default mode.
@@ -41,7 +41,8 @@ none it says "None". Golden corpus entries may only be added or changed in a rel
   with `plane_tol_mm`), but `in_grid_fraction` and volumes can change where the blended shape differs from the
   plane's mask. Analytic check, cylinder r = 5 mm, 20 planes 2 mm apart, dose Dmax - 100 cGy/mm |z - zp|: v0.1.9's
   plane sampling gives D0.03cc about +19 cGy with planes on dose frames and about -81 cGy with planes midway;
-  the new default is within 25 cGy (g x (t / n) / 2) of the closed form at every phase. Results for `sample_mm`
+  the new default is within 25 cGy (g x (t / n) / 2) of the closed form at the four tested phases (planes on
+  frames, midway, 0.3 and 0.7 mm). Results for `sample_mm`
   other than the default change too, because n depends on it.
 - Shape interpolation (`shape="interpolate"`, new default). Between linked planes (gap at most 1.5 x the median
   spacing, and both planes have an edge of non-zero length, so a plane of point contours is not linked), each
@@ -63,7 +64,8 @@ none it says "None". Golden corpus entries may only be added or changed in a rel
   `DVH_GOLDEN_EXACT=1`:
   - `tests/fixtures/dvh_golden/compute_slot.json` regenerated (built with the new defaults): 27 of its 36 cases
     change. Twelve change materially (the gradient-field, uneven-spacing, tapered, flipped-grid and
-    plane-grouping cases, e.g. the two 0.01 mm plane-grouping cases read 3.74 cc instead of 3.90 cc total volume, a piece present on only one plane now tapering) and
+    plane-grouping cases, e.g. the two 0.01 mm plane-grouping cases read 3.74 cc instead of 3.90 cc total volume,
+    a piece present on only one plane now tapering) and
     15 only in the last bits (uniform dose in a constant cross-section: sums in a different order, a stdev of
     about 1e-13 cGy). Nine cases are unchanged: skips, no-contour and parse-error cases.
   - `tests/fixtures/dvh_golden/compute_slot_legacy.json` added: byte-identical to v0.1.9's
@@ -73,9 +75,10 @@ none it says "None". Golden corpus entries may only be added or changed in a rel
   2 % D95, 2 % D2cc, 4 percentage points V at the median) and its measurements. Default mode has its own bands,
   1.25 x the worst case measured over the six cases: volume 0.13 % (measured 0.1053 %, sphere), mean 0.39 % (0.3119 %),
   D95 1.98 % (1.5806 %), D2cc 0.67 % (0.5332 %), V at the median 3.45 pp (2.7618 pp). Every default band is
-  narrower than the matching legacy band. The volume band is the only one above its legacy measurement (0.00 %
-  in legacy): dicompyler-core extrudes each plane and samples at the plane, which is the legacy rule, so the
-  default (interpolated sphere) deviates from it by 0.11 %. The default bands describe the measured agreement of a
+  narrower than the matching legacy band. Volume is the only quantity whose measured deviation moved materially
+  (0.11 % against 0.00 % in legacy); the other worst cases equal the legacy measurements to within 0.03 percentage
+  points. dicompyler-core extrudes each plane and samples at the plane, which is the legacy rule, so the default
+  (interpolated sphere) deviates from it in volume. The default bands describe the measured agreement of a
   deliberately different rule, not a claim that either tool is wrong. The sphere's analytic volume error is 0.0763 %
   in default mode (legacy 0.0289 %), inside the unchanged 0.5 % tolerance.
 - Speed (not a number change): in default mode a roughly 160 cc structure on 2 mm planes takes about 3.5-3.8 x as
