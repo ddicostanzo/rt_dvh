@@ -36,6 +36,7 @@ from rt_dvh.testing.phantoms import (
     ring_contours,
     sphere_contours,
 )
+from tests.test_shape_interp import piece_volume_mm3
 
 D_METRICS = ["D100%[cGy]", "D95%[cGy]", "D50%[cGy]", "D5%[cGy]", "D1cc[cGy]", "D0.03cc[cGy]", "DMean[cGy]", "DMedian[cGy]"]
 RESULT_FIELDS = ["min_dose_cgy", "max_dose_cgy", "mean_dose_cgy", "stdev_dose_cgy", "median_dose_cgy",
@@ -61,8 +62,11 @@ def _polys(specs):
     return [c.points for c in specs]
 
 
-def _run(contours, grid, objectives=()):
-    return compute_dvh(contours, grid, list(objectives))
+LEGACY = {"z_sampling": "plane", "shape": "extrude"}  # the v0.1.9 conventions: dose at the plane z, one slab per plane
+
+
+def _run(contours, grid, objectives=(), **kw):
+    return compute_dvh(contours, grid, list(objectives), **kw)
 
 
 @pytest.fixture
@@ -180,8 +184,10 @@ class TestParameters:
         with pytest.raises(ValueError, match="sample_mm"):
             compute_dvh(cube, grid, sample_mm=sample_mm)
 
-    def test_sample_mm_at_the_lower_bound_is_accepted(self, grid, cube):
-        assert isinstance(compute_dvh(cube, grid, sample_mm=0.05), DVHResult)
+    def test_sample_mm_at_the_lower_bound_is_accepted(self, grid):
+        # a 4 mm cube: the default mode takes ceil(3 / 0.05) = 60 sub-slabs per plane, so the 30 mm cube would take minutes
+        small = [c.points for c in box_contours((0, 0, 15), (4, 4, 6), 3.0)]
+        assert isinstance(compute_dvh(small, grid, sample_mm=0.05), DVHResult)
 
     @pytest.mark.parametrize("contours", [SimpleNamespace(contours="not a list"), 5, "abc", {"PTV": np.zeros((3, 3))}])
     def test_contours_that_are_not_a_contour_set_or_sequence_raise_a_type_error(self, grid, contours):
@@ -389,6 +395,17 @@ class TestGradients:
         assert res.metrics["DMean[cGy]"] == pytest.approx(1000 + 30 - 40, abs=1.0)
 
 
+def _merged_stack_cc(mode):
+    """Planes at z = 7, 10, 13 (3 mm slabs): a 20 x 20 mm square on all three plus a 5 x 20 mm piece (x 11.5 .. 16.5, 1.5 mm
+    from the square) on the middle plane only.
+
+    Legacy: every plane extruded, 400 + 500 + 400 mm2 x 3 mm. Default: the piece tapers toward the square-only planes; its
+    volume is the blend rule summed over the sub-slab centres, closed form (``piece_volume_mm3``, sample_mm 0.5)."""
+    if mode == "legacy":
+        return (400 * 3 + 500 * 3 + 400 * 3) / 1000
+    return (400 * 3 * 3 + piece_volume_mm3(11.5, 16.5, 10.0, edge=10.0, gap=3.0)) / 1000
+
+
 class TestSlabs:
     def test_two_cubes_separated_by_a_gap_add_no_phantom_volume(self, tmp_path):
         grid = _uniform(tmp_path, _axis(-20, 20, 2.5), _axis(-20, 20, 2.5), _axis(-3, 93, 3))
@@ -420,14 +437,15 @@ class TestSlabs:
         res = _run([box_contours((0, 0, 15), (20, 20, 3), z_planes=[15.0])[0].points], grid)
         assert res.in_grid_volume_cc == pytest.approx(20 * 20 * 3 / 1000, rel=0.01)
 
-    def test_planes_within_0p01_mm_are_one_plane(self, tmp_path):
+    @pytest.mark.parametrize("mode", ["legacy", "default"])
+    def test_planes_within_0p01_mm_are_one_plane(self, tmp_path, mode):
         grid = _uniform(tmp_path, _axis(-20, 20, 2.5), _axis(-20, 20, 2.5), _axis(-3, 33, 3))
         big = polygon_contour(rect_xy((0, 0), (20, 20)), 10.001).points
         small = polygon_contour(rect_xy((14, 0), (5, 20)), 10.004).points
         top = polygon_contour(rect_xy((0, 0), (20, 20)), 13.0).points
         bottom = polygon_contour(rect_xy((0, 0), (20, 20)), 7.0).points
-        res = _run([bottom, big, small, top], grid)
-        assert res.in_grid_volume_cc == pytest.approx((400 * 3 + 500 * 3 + 400 * 3) / 1000, rel=0.005)
+        res = _run([bottom, big, small, top], grid, **(LEGACY if mode == "legacy" else {}))
+        assert res.in_grid_volume_cc == pytest.approx(_merged_stack_cc(mode), rel=0.005)
 
 
 class TestPlaneTolerance:
@@ -443,16 +461,20 @@ class TestPlaneTolerance:
         bottom = polygon_contour(rect_xy((0, 0), (20, 20)), 7.0).points
         return [bottom, big, small, top]
 
-    def test_planes_straddling_a_0p01_mm_bin_are_one_plane(self, tmp_path):
+    @pytest.mark.parametrize("mode", ["legacy", "default"])
+    def test_planes_straddling_a_0p01_mm_bin_are_one_plane(self, tmp_path, mode):
         grid = _uniform(tmp_path, *self.GRID)
-        res = _run(self._stack(10.004, 10.006), grid)  # round(z*100) put these in two bins with sliver slabs
-        assert res.in_grid_volume_cc == pytest.approx((400 * 3 + 500 * 3 + 400 * 3) / 1000, rel=0.005)
+        kw = LEGACY if mode == "legacy" else {}
+        res = _run(self._stack(10.004, 10.006), grid, **kw)  # round(z*100) put these in two bins with sliver slabs
+        assert res.in_grid_volume_cc == pytest.approx(_merged_stack_cc(mode), rel=0.005)
 
-    def test_tolerance_keyword_groups_planes_0p04_mm_apart(self, tmp_path):
+    @pytest.mark.parametrize("mode", ["legacy", "default"])
+    def test_tolerance_keyword_groups_planes_0p04_mm_apart(self, tmp_path, mode):
         grid = _uniform(tmp_path, *self.GRID)
-        one = compute_dvh(self._stack(10.0, 10.04), grid, plane_tol_mm=0.05)
-        two = compute_dvh(self._stack(10.0, 10.04), grid, plane_tol_mm=0.01)
-        assert one.in_grid_volume_cc == pytest.approx((400 * 3 + 500 * 3 + 400 * 3) / 1000, rel=0.005)
+        kw = LEGACY if mode == "legacy" else {}
+        one = compute_dvh(self._stack(10.0, 10.04), grid, plane_tol_mm=0.05, **kw)
+        two = compute_dvh(self._stack(10.0, 10.04), grid, plane_tol_mm=0.01, **kw)
+        assert one.in_grid_volume_cc == pytest.approx(_merged_stack_cc(mode), rel=0.005)
         assert two.in_grid_volume_cc != pytest.approx(one.in_grid_volume_cc, rel=0.005)
 
     def test_plane_span_is_bounded_by_the_tolerance(self):
@@ -620,21 +642,26 @@ class TestOffCenterAsymmetric:
     def field_cgy(cls, x, y, z):
         return cls.OFFSET + 100 + 10 * x + 20 * y + 30 * z
 
-    def test_mean_and_extremes(self, tmp_path):
+    @pytest.mark.parametrize("mode", ["legacy", "default"])
+    def test_mean_and_extremes(self, tmp_path, mode):
+        kw = LEGACY if mode == "legacy" else {}
         grid = _grid(tmp_path, lambda X, Y, Z: self.field_cgy(X, Y, Z) / 100, _axis(3, 27, 1), _axis(-42, -8, 1), _axis(13, 57, 1))
         assert grid.dose_cgy.min() > 0
         box = box_contours((15, -25, 35), (20, 30, 40), plane_spacing=4.0)
-        res = _run(_polys(box), grid, ["DMean[cGy]", "D100%[cGy]"])
+        res = _run(_polys(box), grid, ["DMean[cGy]", "D100%[cGy]"], **kw)
         assert res.in_grid_fraction == 1.0
         # analytic, independent of the rasterizer: the field is linear and the sample lattice and planes are
         # symmetric about the box center, so the mean is the field at the center
         mean = self.field_cgy(15, -25, 35)
         assert res.metrics["DMean[cGy]"] == pytest.approx(mean, abs=0.005 * 800)  # original criterion: 0.5% of 800 cGy
         assert res.mean_dose_cgy == pytest.approx(mean, rel=0.005)
-        # extremes occur at the first/last sample centers: 0.25 mm inside the box in x and y, on the outer planes in z
+        # extremes occur at the first/last sample centers: 0.25 mm inside the box in x and y; in z on the outer planes
+        # in the legacy mode (dose at the plane z), at the first/last sub-slab centre (0.25 mm inside the 4 mm
+        # slabs, n = 8) in the default mode
         zs = np.array(plane_centers(15, 55, 4.0))
-        lo = self.field_cgy(5.25, -39.75, zs[0])
-        hi = self.field_cgy(24.75, -10.25, zs[-1])
+        z_lo, z_hi = (zs[0], zs[-1]) if mode == "legacy" else (15.0 + 0.25, 55.0 - 0.25)
+        lo = self.field_cgy(5.25, -39.75, z_lo)
+        hi = self.field_cgy(24.75, -10.25, z_hi)
         assert res.min_dose_cgy == pytest.approx(lo, abs=1.0)
         assert res.max_dose_cgy == pytest.approx(hi, abs=1.0)
         # corners of the box itself, +-1% of the original field's Dmax (18 cGy): the lattice sits half a slab

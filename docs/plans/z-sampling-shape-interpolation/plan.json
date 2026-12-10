@@ -1,0 +1,180 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "task-01",
+      "title": "compute_dvh keywords, sub-slab streaming and z dose sampling (shape='extrude' only); legacy golden pin",
+      "depends_on": [],
+      "files": [
+        "src/rt_dvh/compute.py",
+        "tests/test_compute.py",
+        "tests/test_zsampling.py",
+        "tests/golden_core.py",
+        "tests/test_golden_core.py",
+        "tests/fixtures/dvh_golden/compute_slot_legacy.json"
+      ],
+      "file_ops": {
+        "src/rt_dvh/compute.py": "modify",
+        "tests/test_compute.py": "modify",
+        "tests/test_zsampling.py": "create",
+        "tests/golden_core.py": "modify",
+        "tests/test_golden_core.py": "modify",
+        "tests/fixtures/dvh_golden/compute_slot_legacy.json": "create"
+      },
+      "test_approach": "TDD in tests/test_zsampling.py: keyword validation, the z tent cylinder at four plane offsets against the closed form and the sub-slab-rule mean, plane-mode bias, grid-end clamping and coverage. Legacy fixture created as a byte copy of v0.1.9 compute_slot.json and pinned by a golden builder run with z_sampling='plane', shape='extrude'. Spec: docs/specs/2026-12-10-z-sampling-shape-interpolation.md (Design 1-4, 7). Until task-02 the default shape is 'extrude'; the default z_sampling is 'auto'.",
+      "criteria": [
+        "compute_dvh accepts keyword-only z_sampling in ('auto','plane') (default 'auto') and shape in ('interpolate','extrude'); both are checked after plane_tol_mm and before DoseAccumulator(...) (so before the contours type check and any skip), by membership in a tuple, raising ValueError with the fixed text \"z_sampling must be 'auto' or 'plane'\" / \"shape must be 'interpolate' or 'extrude'\"; z_sampling is checked before shape (a test passes both invalid and gets the z_sampling message); a non-str value is rejected via isinstance(x, str) before the tuple membership test, so it raises the same fixed ValueError",
+        "Legacy mode (z_sampling='plane', shape='extrude') keeps v0.1.9 arithmetic: one sub-slab, weight sample_mm*sample_mm*t/1000, one accumulator add per plane",
+        "tests/fixtures/dvh_golden/compute_slot_legacy.json is byte-identical to `git show v0.1.9:tests/fixtures/dvh_golden/compute_slot.json` (verified at creation); the legacy builder is not in BUILDERS, regeneration never writes it, it is covered by the LF-only check, and a dedicated test compares the legacy builder's output with it byte for byte when DVH_GOLDEN_EXACT=1, otherwise within 64 ULP; its LF-only check is a separate test or parameter list, not CORE_FILES",
+        "Until task-05, the compute_slot golden builder passes z_sampling='plane', shape='extrude' explicitly, so compute_slot.json is unchanged and the golden suite passes at every commit",
+        "Sub-slab count n = max(1, ceil(t / sample_mm - 1e-9)) with centres z - lo + (j + 0.5) t / n; 'auto' samples dose at the sub-slab centre, 'plane' at the plane z",
+        "In-grid decision per lattice sample is unchanged (x, y and the plane's z through DoseGrid.contains with z_tol_mm=plane_tol_mm); for samples that pass, the dose height is clamped to [first frame, last frame] before sampling",
+        "z tent (cylinder r=5 mm 720-gon, 20 planes 2 mm apart at z=1+off..39+off, dose 5000 - 100|z - 20| cGy, frames every even z from -2 to 44 mm, 0.5 mm lattice): for off in {0, 0.3, 0.7, 1.0} mm, default mode gives D0.01, D0.03, D0.1, D0.5 and D1 cc within 25 cGy of 5000 - 100 V / (2 A_lat) with A_lat = total_volume_cc*1000/40, and the mean within 0.01 cGy of the mean expected under the sub-slab rule over [off, 40+off]",
+        "z tent with z_sampling='plane' at off = 1.0 mm gives D0.03cc at least 10 cGy above the closed form",
+        "A structure whose end plane is on the last dose frame has in_grid_fraction exactly 1.0 and no PARTIAL_GRID_COVERAGE warning in default mode; existing coverage tests pass",
+        "Accumulation streams one sub-slab at a time (no per-structure sample buffer)",
+        "Full suite and ruff pass",
+        "Existing assertions that encode a v0.1.9-convention value are kept in a legacy-mode copy (z_sampling='plane', shape='extrude') and the default-mode test gets an analytically re-derived expectation; no tolerance is loosened; every changed assertion is listed in the commit body; tests/test_crosscheck_dicompyler.py is excluded here (not in the local suite) and is handled by task-04",
+        "New test geometry lives in the test files; rt_dvh.testing.phantoms is unchanged",
+        "compute_dvh docstring documents z_sampling and shape; the module docstring describes sub-slabs and the dose height rule"
+      ]
+    },
+    {
+      "id": "task-02",
+      "title": "Shape interpolation between linked planes (exact signed distance on the disagreement band); default shape='interpolate'",
+      "depends_on": [
+        "task-01"
+      ],
+      "files": [
+        "src/rt_dvh/compute.py",
+        "tests/test_shape_interp.py",
+        "tests/test_compute.py"
+      ],
+      "file_ops": {
+        "src/rt_dvh/compute.py": "modify",
+        "tests/test_shape_interp.py": "create",
+        "tests/test_compute.py": "modify"
+      },
+      "test_approach": "TDD in tests/test_shape_interp.py: brute-force signed-distance reference on a star-with-hole blended with a shifted scaled copy; constant-section shapes across all four keyword combinations; sphere against a frustum-based expected value; two pinned taper geometries against values computed from the blend rule; unlinked gaps. Spec Design 5-7.",
+      "criteria": [
+        "sd_k(p) = -dist if _fill_mask marks p inside on plane k else +dist, dist = Euclidean distance to the nearest edge of any contour of plane k (holes and islands included), zero-length edges skipped; p is inside at z_j when (1-u) sd_k + u sd_other < 0 strictly",
+        "Planes are linked when their gap is at most 1.5 x the median gap; upper part u = (z_j - z_k)/gap_k blends with k+1, lower part u = (z_k - z_j)/gap_(k-1) blends with k-1, a centre exactly at z_k uses plane k's mask; parts facing unlinked gaps and the outer halves of the first and last planes use the plane's own mask",
+        "Exact distances are computed only for lattice points inside exactly one of the two masks, in bounded chunks; at most three planes' masks and the current gap pair's distances are held",
+        "Interpolate-mode masks equal a brute-force evaluation (signed distance at every lattice point, mask-derived signs) on a star-with-hole shape blended with a shifted, scaled copy, at several u",
+        "Box, cylinder and ring (with hole) under a z-invariant dose give the same total volume (relative 1e-9) and every D metric within 0.2 cGy across all four keyword combinations",
+        "Sphere r = 10 mm on 2 mm slab-centre planes: shape='interpolate' volume within 0.3 % of the expected value from the rule (frusta between linked planes with linear radius in the inner halves, extruded outer halves of the end planes), and its error versus 4/3 pi r^3 at most half the 'extrude' error",
+        "Taper, 10 x 10 mm square on planes 1-5 (2 mm apart) plus a square only on plane 3: far piece (4 x 4 mm, 20 mm away) total within 0.5 % of the blend-rule value (essentially zero piece volume beyond its plane); near piece (8 x 8 mm, 3 mm away) surviving volume above zero and total within 0.5 % of the blend-rule value",
+        "Two cubes separated by a gap above 1.5 x the median spacing add no volume in the gap in every mode",
+        "Default shape is 'interpolate'; full suite and ruff pass",
+        "Existing assertions that encode a v0.1.9-convention value are kept in a legacy-mode copy (z_sampling='plane', shape='extrude') and the default-mode test gets an analytically re-derived expectation; no tolerance is loosened; every changed assertion is listed in the commit body; tests/test_crosscheck_dicompyler.py is excluded here (not in the local suite) and is handled by task-04",
+        "New test geometry lives in the test files; rt_dvh.testing.phantoms is unchanged",
+        "The empty-own-mask shortcut does not apply to blended parts: a plane whose contour encloses no lattice sample, linked to a non-empty neighbour, contributes blended volume equal to the brute-force reference; only extruded parts of an empty-mask plane contribute nothing",
+        "Expected values for the brute-force, taper and sphere tests come from an independent computation in the test file (closed-form signed distance for axis-aligned squares and circles, or numpy brute force), not from compute.py helpers",
+        "compute_dvh and module docstrings describe the shape interpolation rule, linking and the taper behaviour"
+      ]
+    },
+    {
+      "id": "task-03",
+      "title": "Opt-in benchmark and memory bounds for the new defaults",
+      "depends_on": [
+        "task-02"
+      ],
+      "files": [
+        "tests/test_perf_memory.py",
+        "src/rt_dvh/compute.py"
+      ],
+      "file_ops": {
+        "tests/test_perf_memory.py": "create",
+        "src/rt_dvh/compute.py": "modify"
+      },
+      "test_approach": "Opt-in DVH_BENCH=1 timing test (best of 3, same process) on a named synthetic irregular ~160 cc builder on 2 mm planes; tracemalloc tests with few-vertex large-area contours at 20 and 40 planes; measure the default/legacy peak ratio and pin it at 1.5x the measurement. Optimise compute.py only if a bound fails.",
+      "criteria": [
+        "Any compute.py optimisation is bit-identical: z-tent, sphere, taper and the 67-plane box results compare equal (==) before and after; the 67-plane test runtime is recorded for the PR",
+        "With DVH_BENCH=1, default mode takes at most 5 x legacy mode on the named synthetic ~160 cc irregular structure on 2 mm planes (best of 3, same process); the test is skipped without DVH_BENCH=1 and the measured ratio is recorded for the PR",
+        "tracemalloc peak in default mode grows by at most 20 % from 20 to 40 planes of the same few-vertex, large-area cross-section",
+        "Default/legacy tracemalloc peak ratio at 20 planes is pinned at 1.5 x the measured value, with the measurement in the test docstring",
+        "The existing large streaming memory test passes in default mode",
+        "Full suite and ruff pass"
+      ]
+    },
+    {
+      "id": "task-04",
+      "title": "dicompyler-core cross-check in legacy and default modes",
+      "depends_on": [
+        "task-02"
+      ],
+      "files": [
+        "tests/test_crosscheck_dicompyler.py"
+      ],
+      "file_ops": {
+        "tests/test_crosscheck_dicompyler.py": "modify"
+      },
+      "test_approach": "Install the crosscheck group locally (uv sync --extra dev --group crosscheck), run the six cases in legacy mode with the existing bands, measure default-mode worst cases, set default-mode bands to 1.25 x measured, record measurements in the docstring, re-check the sphere analytic-volume tolerance in default mode; restore the dev environment afterwards.",
+      "criteria": [
+        "The cross-check runs in legacy mode (z_sampling='plane', shape='extrude') with the current band values unchanged and passes",
+        "The cross-check also runs in default mode with bands set to 1.25 x the measured worst case per quantity, the measurements recorded in the test docstring, and passes; a quantity measured as 0 gets a floor of one accumulator bin (0.1 cGy) or 0.01 % / 0.01 pp as appropriate",
+        "The sphere's analytic-volume tolerance is kept if default mode passes it; otherwise set to 1.25 x the measured error (measured value rounded up to two decimals first), recorded in the docstring",
+        "DVH_CROSSCHECK=1 run of the cross-check file passes; isolation tests still pass",
+        "Follows [[dicompyler-core-dvh-crosscheck-pydicom3-and-voxel-edge-traps]]: phantoms stay offset 0.25 mm from voxel centres, dicompyler-core runs non-interpolated, the cross-check file runs on its own (not the full suite with the group installed), and the importlib.util workaround stays"
+      ]
+    },
+    {
+      "id": "task-05",
+      "title": "Release 0.2.0: README Conventions, CHANGELOG, golden regeneration, golden split removal",
+      "depends_on": [
+        "task-03",
+        "task-04"
+      ],
+      "files": [
+        "src/rt_dvh/__init__.py",
+        "README.md",
+        "CHANGELOG.md",
+        "tests/fixtures/dvh_golden/compute_slot.json",
+        "tests/test_golden_split.py",
+        "AGENTS.md",
+        "tests/golden_core.py"
+      ],
+      "file_ops": {
+        "src/rt_dvh/__init__.py": "modify",
+        "README.md": "modify",
+        "CHANGELOG.md": "modify",
+        "tests/fixtures/dvh_golden/compute_slot.json": "modify",
+        "tests/test_golden_split.py": "delete",
+        "AGENTS.md": "modify",
+        "tests/golden_core.py": "modify"
+      },
+      "test_approach": "Regenerate the golden corpus with DVH_GOLDEN_REGEN=1 uv run -p 3.13 pytest tests/test_golden_core.py, verify DVH_GOLDEN_EXACT=1, confirm compute_slot_legacy.json is unchanged byte for byte, run the full suite and ruff; docs reviewed against the spec.",
+      "criteria": [
+        "__version__ is '0.2.0' and the README install line says 0.2.0",
+        "CHANGELOG has a 0.2.0 entry whose Numeric changes section lists z dose sampling, shape interpolation, the golden regeneration and every changed or added fixture file",
+        "The compute_slot golden builder uses the defaults (no legacy keywords) and compute_slot.json is regenerated from it",
+        "Golden corpus regenerated on Python 3.13 with the locked numpy; DVH_GOLDEN_EXACT=1 passes; compute_slot_legacy.json is byte-identical to v0.1.9's compute_slot.json",
+        "tests/test_golden_split.py is deleted and AGENTS.md no longer instructs keeping it",
+        "README Conventions describe the new rules, the four keyword combinations, the taper behaviour including the zero-volume case, the z-cost of sample_mm and the Eclipse end-extension difference in one unit",
+        "README and CHANGELOG state that z_sampling='plane', shape='extrude' reproduces v0.1.9 bit for bit; AGENTS.md Golden corpus says compute_slot_legacy.json is frozen and never regenerated",
+        "The golden regeneration and the deletion of tests/test_golden_split.py land in the same commit",
+        "Full suite and ruff pass"
+      ]
+    }
+  ],
+  "groups": [
+    [
+      "task-01"
+    ],
+    [
+      "task-02"
+    ],
+    [
+      "task-03",
+      "task-04"
+    ],
+    [
+      "task-05"
+    ]
+  ],
+  "metadata": {
+    "created": "2026-12-10",
+    "spec": "docs/specs/2026-12-10-z-sampling-shape-interpolation.md",
+    "profile": "project-profile.yml"
+  }
+}

@@ -19,7 +19,9 @@ from tests import golden_core
 from tests.golden_core import (
     BUILDERS,
     GOLDEN_EXACT,
+    LEGACY_NAME,
     REGEN_ENV,
+    build_compute_slot_legacy,
     dumps,
     golden_equal,
     golden_path,
@@ -100,6 +102,29 @@ def test_golden_corpus_is_reproduced_exactly(name, tmp_path, corpus_mtimes_uncha
     _check_corpus(name, tmp_path)
 
 
+def test_legacy_fixture_is_frozen_and_outside_the_regenerated_corpus():
+    """``compute_slot_legacy.json`` is a byte copy of v0.1.9's ``compute_slot.json``: kept out of ``BUILDERS`` (a
+    regeneration never writes it) and out of ``CORE_FILES``."""
+    assert LEGACY_NAME == "compute_slot_legacy"
+    assert LEGACY_NAME not in BUILDERS and LEGACY_NAME not in CORE_FILES
+    assert golden_path(LEGACY_NAME).is_file()
+
+
+def test_legacy_golden_is_reproduced_by_the_legacy_keywords(tmp_path, corpus_mtimes_unchanged):
+    """The legacy builder (``z_sampling="plane", shape="extrude"``) reproduces the frozen v0.1.9 output: byte for byte
+    with ``DVH_GOLDEN_EXACT=1``, otherwise within the 64-ULP golden comparison. It never writes, even under
+    ``DVH_GOLDEN_REGEN=1``."""
+    got = build_compute_slot_legacy(tmp_path)
+    want_text = load_golden_text(LEGACY_NAME)
+    if GOLDEN_EXACT:
+        assert dumps(got) == want_text, f"{LEGACY_NAME}: golden text differs"
+        return
+    want = json.loads(want_text)
+    assert list(got) == list(want), f"{LEGACY_NAME}: golden case list or order changed"
+    for case in want:
+        assert golden_equal(got[case], want[case]), f"{LEGACY_NAME}: case {case!r} differs from the golden output"
+
+
 def test_regen_flag_is_read_from_the_environment(monkeypatch):
     monkeypatch.delenv(REGEN_ENV, raising=False)
     assert golden_core.regen_requested() is False
@@ -120,6 +145,10 @@ def test_writer_emits_lf_only(monkeypatch, tmp_path):
 @pytest.mark.parametrize("name", CORE_FILES)
 def test_committed_golden_files_are_lf_only(name):
     assert b"\r" not in golden_path(name).read_bytes()
+
+
+def test_legacy_golden_file_is_lf_only():
+    assert b"\r" not in golden_path(LEGACY_NAME).read_bytes()
 
 
 def test_regeneration_cannot_write_an_unguarded_corpus(monkeypatch, tmp_path):

@@ -3,9 +3,35 @@
 ``compute_dvh(contours, grid, objectives)`` -> ``DVHResult`` or ``DVHSkip``.
 
 Each plane is filled on a ``sample_mm`` (default 0.5 mm) in-plane lattice (sample points at cell centers, anchored at
-the structure bounding-box minimum). A sample stands for ``sample_mm^2 x slab thickness``. Dose comes from
-``DoseGrid.sample`` (trilinear: bilinear in plane, linear in z between frames). Planes stream one at a time into a
-``DoseAccumulator``, so memory is bounded by one plane's samples.
+the structure bounding-box minimum). Each plane owns a slab ``[z - lo, z + hi]`` (thickness ``t = lo + hi``, see
+``_slab_halves``). Unless ``z_sampling="plane"`` and ``shape="extrude"`` (the legacy mode, v0.1.9 arithmetic), the slab
+is split into ``n = max(1, ceil(t / sample_mm - 1e-9))`` sub-slabs of thickness ``t / n`` with centres
+``z - lo + (j + 0.5) t / n``; a lattice sample stands for ``sample_mm^2 x t / n`` in each sub-slab (``sample_mm^2 x t``
+in the legacy mode, one sub-slab).
+
+Dose height: ``z_sampling="auto"`` samples dose at the sub-slab centre, ``"plane"`` at the plane z. A lattice sample is
+in the grid when its x, y and its plane's z pass ``DoseGrid.contains`` (``z_tol_mm = plane_tol_mm``); for samples that
+pass, the dose height is clamped to [first frame, last frame] before ``DoseGrid.sample`` (trilinear: bilinear in plane,
+linear in z between frames), a constant extrapolation of the end frame. Sub-slabs stream one at a time into a
+``DoseAccumulator``.
+
+Shape: ``shape="extrude"`` uses a plane's own mask for its whole slab. ``shape="interpolate"`` blends linked planes
+by signed distance in the plane. For plane k, ``sd_k(p)`` at a lattice point p is ``-dist`` when ``_fill_mask`` marks p
+inside on plane k and ``+dist`` otherwise, ``dist`` being the Euclidean distance to the nearest edge of any contour of
+plane k (outer contours, holes and islands alike; zero-length edges skipped). Planes k and k+1 are linked when their gap
+is at most 1.5 x the median gap and both planes have an edge of non-zero length (a plane of point contours only has
+no signed distance, so it is not linked). In the part of plane k's slab above k (sub-slab centre ``z_j > z_k``)
+facing a linked plane k+1, ``u = (z_j - z_k) / gap_k`` and p is inside when ``(1 - u) sd_k(p) + u sd_(k+1)(p) < 0`` (strictly); below k
+the same with ``u = (z_k - z_j) / gap_(k-1)`` and plane k-1. A centre exactly at ``z_k`` uses plane k's own mask, as do
+parts facing an unlinked gap and the outer halves of the first and last planes (extrusion). Points inside both masks are
+inside and points outside both are outside by definition, so exact distances are computed only for lattice points
+inside exactly one of the two masks, in bounded chunks (``_seg_distance``); a pair of linked planes is processed with
+only its two masks and its band distances in memory.
+
+A piece present on plane k and absent on a linked plane tapers inside the gap at a rate set by its distance to the other
+contours of that plane; a small piece on a single plane, far from the other contours of its neighbours, vanishes before
+the first sub-slab centre and contributes zero volume and no DVH samples. A plane whose own mask holds no lattice sample
+still contributes the blended parts facing a non-empty linked neighbour; only its extruded parts contribute nothing.
 
 Nothing here logs: warnings are returned as ``DVHWarning`` values whose text holds counts and fractions only, never
 an ROI name, label or DICOM value.
@@ -187,6 +213,105 @@ def _slab_thickness(zs: np.ndarray, frame_spacing: float | None) -> np.ndarray |
     return t
 
 
+def _slab_halves(zs: np.ndarray, frame_spacing: float | None) -> tuple[np.ndarray, np.ndarray] | None:
+    """Half-slab extents (below, above) in mm for ascending plane positions ``zs``; their sum is ``_slab_thickness``.
+
+    Same rule as ``_slab_thickness``: each half-gap is capped at half the median plane spacing, an end plane takes
+    its single neighbor's half-gap on both sides, and a single plane uses half the ``frame_spacing`` on each side
+    (None when that is unknown).
+    """
+    if len(zs) == 1:
+        return None if frame_spacing is None else (np.array([frame_spacing / 2]), np.array([frame_spacing / 2]))
+    gaps = np.diff(zs)
+    half = np.minimum(gaps, np.median(gaps)) / 2
+    return np.concatenate([[half[0]], half]), np.concatenate([half, [half[-1]]])
+
+
+_DIST_BLOCK = 1 << 16  # elements of one (points x edges) block in ``_seg_distance``; sized to stay in the CPU cache (4x faster than 2**20)
+
+
+def _seg_distance(px: np.ndarray, py: np.ndarray, polys: list[np.ndarray]) -> np.ndarray:
+    """Euclidean distance from each point ``(px[i], py[i])`` to the nearest edge of any polygon in ``polys``.
+
+    Every polygon is closed (its last vertex joins its first); zero-length edges are skipped; ``inf`` when no edge is left.
+    Points are processed in blocks so a block holds about ``_DIST_BLOCK`` (points x edges) elements, however many points.
+    """
+    a = np.concatenate([np.asarray(q, dtype=float) for q in polys])
+    b = np.concatenate([np.roll(np.asarray(q, dtype=float), -1, axis=0) for q in polys])
+    ab = b - a
+    l2 = ab[:, 0] * ab[:, 0] + ab[:, 1] * ab[:, 1]
+    keep = l2 > 0.0
+    ax, ay, abx, aby, l2 = a[keep, 0], a[keep, 1], ab[keep, 0], ab[keep, 1], l2[keep]
+    out = np.full(len(px), np.inf)
+    if not len(ax):
+        return out
+    step = max(1, _DIST_BLOCK // len(ax))
+    for s in range(0, len(px), step):
+        dx = px[s:s + step, None] - ax
+        dy = py[s:s + step, None] - ay
+        t = dx * abx
+        t += dy * aby
+        t /= l2
+        np.clip(t, 0.0, 1.0, out=t)
+        dx -= t * abx
+        dy -= t * aby
+        dx *= dx
+        dy *= dy
+        dx += dy
+        out[s:s + step] = np.sqrt(dx.min(axis=1))
+    return out
+
+
+class _ColumnSampler:
+    """``DoseGrid.sample`` for fixed lattice points ``(x, y)`` at many heights, bit-identical to ``grid.sample``.
+
+    Only z changes between the sub-slabs of a plane, so the x/y location (index, fraction) and the gather of the
+    four in-plane corner doses of a dose frame are done once and reused for every height. ``at(height)`` then forms the
+    same eight terms ``wz * wy * wx * d`` and adds them in the same order as ``DoseGrid.sample``, so the doses are
+    equal bit for bit. The points must lie in the grid (x, y and height within the axes); ``DoseGrid.contains`` decides.
+    """
+
+    def __init__(self, grid: DoseGrid, x: np.ndarray, y: np.ndarray, z_tol_mm: float) -> None:
+        self._grid, self._z_tol = grid, z_tol_mm
+        ix, tx, _ = grid._locate(grid.x, x)
+        iy, ty, _ = grid._locate(grid.y, y)
+        jx, jy = np.minimum(ix + 1, len(grid.x) - 1), np.minimum(iy + 1, len(grid.y) - 1)
+        nx = len(grid.x)
+        self._flat = (iy * nx + ix, iy * nx + jx, jy * nx + ix, jy * nx + jx)  # corner (y, x): (i, i), (i, j), (j, i), (j, j)
+        self._wy = (1 - ty, ty)
+        self._wx = (1 - tx, tx)
+        self._frames: dict[int, tuple[np.ndarray, ...]] = {}
+        self.size = len(x)
+
+    def _corners(self, kz: int) -> tuple[np.ndarray, ...]:
+        if kz not in self._frames:
+            plane = self._grid.dose_cgy[kz].ravel()
+            self._frames[kz] = tuple(plane.take(f) for f in self._flat)
+        return self._frames[kz]
+
+    def at(self, height: float) -> np.ndarray:
+        """Trilinear dose (cGy) of every point at patient z ``height`` (clamped like ``DoseGrid.sample``)."""
+        grid = self._grid
+        iz, tz, _ = grid._locate(grid.z, np.array([height]), self._z_tol)
+        iz, tz = int(iz[0]), tz[0]
+        jz = min(iz + 1, len(grid.z) - 1)
+        for kz in [k for k in self._frames if k != iz and k != jz]:  # hold only the bracketing frames' corners
+            del self._frames[kz]
+        out = np.zeros(self.size)
+        term = np.empty(self.size)
+        for kz, wz in ((iz, 1 - tz), (jz, tz)):
+            corners = self._corners(kz)
+            c = 0
+            for wy in self._wy:
+                wzy = wz * wy
+                for wx in self._wx:
+                    np.multiply(wzy, wx, out=term)
+                    term *= corners[c]
+                    out += term
+                    c += 1
+        return out
+
+
 def _group_planes(contours: list[np.ndarray], tol_mm: float) -> list[list[np.ndarray]]:
     """Group contours into planes, in ascending z.
 
@@ -204,6 +329,119 @@ def _group_planes(contours: list[np.ndarray], tol_mm: float) -> list[list[np.nda
     return [[contours[i] for i in sorted(g)] for g in groups]
 
 
+def _accumulate_interpolated(
+    acc: DoseAccumulator, grid: DoseGrid, planes: list[list[np.ndarray]], zs: np.ndarray, thickness: np.ndarray,
+    below: np.ndarray, *, x0: float, y0: float, nx: int, ny: int, sample_mm: float, plane_tol_mm: float, z_sampling: str,
+) -> tuple[float, float, int]:
+    """Stream every sub-slab of every plane into ``acc`` with the shape blended between linked planes.
+
+    Returns ``(total_cc, in_grid_cc, excluded)``: volume of all lattice samples, volume of those in the grid, and the
+    number of excluded samples (sub-slab by sub-slab). The in-grid decision of a sample uses its x, y and its plane's z,
+    exactly as in the extrusion path.
+
+    Planes are visited in z order. Plane k's own-mask sub-slabs (centre at ``z_k``, facing an unlinked gap, or in the outer
+    half of an end plane) are handled with plane k's mask; the blended sub-slabs of a linked pair (k, k+1) are handled
+    together once both masks and the pair's band distances exist: the upper part of k with ``u = (z_j - z_k) / gap`` and
+    the lower part of k+1 with ``u = (z_(k+1) - z_j) / gap``. Held at any time: two masks, and one pair's band distances.
+    """
+    z_first, z_last = float(grid.z[0]), float(grid.z[-1])
+    count = len(planes)
+    gaps = np.diff(zs)
+    polys = [[c[:, :2] for c in plane] for plane in planes]
+    # A plane with no edge of non-zero length has no signed distance (it would be +inf everywhere and erase the facing
+    # halves of its neighbours), so the gaps on both sides of it are not linked.
+    has_edge = np.array([any(bool(np.any(np.diff(np.vstack([q, q[:1]]), axis=0))) for q in plane) for plane in polys])
+    linked = (gaps <= 1.5 * np.median(gaps)) & has_edge[:-1] & has_edge[1:] if count > 1 else np.zeros(0, dtype=bool)
+    totals = [0.0, 0.0, 0]  # total_cc, in-grid cc, excluded samples
+
+    def sub_slabs(k: int) -> tuple[float, list[tuple[float, str]]]:
+        z, t, lo = zs[k], thickness[k], below[k]
+        n = max(1, math.ceil(float(t) / sample_mm - 1e-9))
+        kinds = []
+        for j in range(n):
+            zc = float(z - lo + (j + 0.5) * t / n)
+            if zc > z and k < count - 1 and linked[k]:
+                kinds.append((zc, "up"))
+            elif zc < z and k > 0 and linked[k - 1]:
+                kinds.append((zc, "down"))
+            else:
+                kinds.append((zc, "own"))
+        return sample_mm * sample_mm * (float(t) / n) / 1000.0, kinds
+
+    def stream(rows: np.ndarray, cols: np.ndarray, ok: np.ndarray, k: int, w: float,
+               parts: Iterable[tuple[float, np.ndarray | None]]) -> None:
+        """Hand the sub-slabs ``parts`` = ``(centre z, inside mask or None for every point)`` of plane k to ``acc``.
+
+        ``rows``/``cols`` are the lattice points the masks refer to, ``ok`` their in-grid decision. One ``_ColumnSampler``
+        serves all parts, so the x/y location and the corner gathers are done once; the doses are those of ``grid.sample``.
+        """
+        okidx = np.flatnonzero(ok)
+        sampler = None
+        for zc, inside in parts:
+            n_all = rows.size if inside is None else int(inside.sum())
+            n_in = okidx.size if inside is None else int((inside & ok).sum())
+            totals[0] += n_all * w
+            totals[1] += n_in * w
+            totals[2] += n_all - n_in
+            if n_in:
+                if sampler is None:
+                    sampler = _ColumnSampler(grid, x0 + (cols[okidx] + 0.5) * sample_mm, y0 + (rows[okidx] + 0.5) * sample_mm,
+                                             plane_tol_mm)
+                height = min(max(zc, z_first), z_last) if z_sampling == "auto" else float(zs[k])
+                doses = sampler.at(height)
+                acc.add(doses if inside is None else doses[inside[okidx]], np.full(n_in, w))
+
+    def in_grid(rows: np.ndarray, cols: np.ndarray, z: float) -> np.ndarray:
+        pts = np.column_stack([x0 + (cols + 0.5) * sample_mm, y0 + (rows + 0.5) * sample_mm, np.full(rows.size, z)])
+        return grid.contains(pts, z_tol_mm=plane_tol_mm)
+
+    def blended(zcs, side: str, both: np.ndarray, band: np.ndarray, sd_a: np.ndarray, sd_b: np.ndarray,
+                z_a: float, z_b: float, gap: float):
+        """Yield ``(centre, inside mask)`` for each sub-slab centre of one side of a pair, one mask at a time."""
+        for zc in zcs:
+            inside = both.copy()
+            if side == "up":
+                u = (zc - z_a) / gap
+                inside[band] = (1 - u) * sd_a + u * sd_b < 0
+            else:
+                u = (z_b - zc) / gap
+                inside[band] = (1 - u) * sd_b + u * sd_a < 0
+            yield zc, inside
+
+    def fill(k: int) -> np.ndarray:
+        return _fill_mask(polys[k], x0, y0, nx, ny, sample_mm)
+
+    cur = fill(0)
+    for k in range(count):
+        w_k, kinds_k = sub_slabs(k)
+        own = [zc for zc, kind in kinds_k if kind == "own"]
+        if own:  # an empty own mask contributes nothing to its own (extruded) parts
+            rows, cols = np.nonzero(cur)
+            if rows.size:
+                stream(rows, cols, in_grid(rows, cols, float(zs[k])), k, w_k, [(zc, None) for zc in own])
+        nxt = fill(k + 1) if k < count - 1 else None
+        if nxt is not None and linked[k]:
+            up = [zc for zc, kind in kinds_k if kind == "up"]
+            w_n, kinds_n = sub_slabs(k + 1)
+            down = [zc for zc, kind in kinds_n if kind == "down"]
+            rows, cols = np.nonzero(cur | nxt)  # the union: the lattice samples of every blended mask of this pair
+            if rows.size and (up or down):
+                in_a, in_b = cur[rows, cols], nxt[rows, cols]
+                band = np.nonzero(in_a != in_b)[0]  # only these need exact distances
+                px, py = x0 + (cols[band] + 0.5) * sample_mm, y0 + (rows[band] + 0.5) * sample_mm
+                dist_a, dist_b = _seg_distance(px, py, polys[k]), _seg_distance(px, py, polys[k + 1])
+                sd_a, sd_b = np.where(in_a[band], -dist_a, dist_a), np.where(in_b[band], -dist_b, dist_b)
+                del dist_a, dist_b, px, py
+                both = in_a & in_b
+                for plane_idx, zcs, w, side in ((k, up, w_k, "up"), (k + 1, down, w_n, "down")):
+                    if not zcs:
+                        continue
+                    stream(rows, cols, in_grid(rows, cols, float(zs[plane_idx])), plane_idx, w,
+                           blended(zcs, side, both, band, sd_a, sd_b, float(zs[k]), float(zs[k + 1]), float(gaps[k])))
+        cur = nxt
+    return totals[0], totals[1], totals[2]
+
+
 def compute_dvh(
     contours: Sequence[np.ndarray],
     grid: DoseGrid,
@@ -213,6 +451,8 @@ def compute_dvh(
     plane_tol_mm: float = PLANE_TOL_MM,
     bin_width_cgy: float = DEFAULT_BIN_WIDTH_CGY,
     max_dose_cgy: float = MAX_DOSE_CGY,
+    z_sampling: str = "auto",
+    shape: str = "interpolate",
 ) -> DVHResult | DVHSkip:
     """Compute one structure's DVH against ``grid``.
 
@@ -237,6 +477,26 @@ def compute_dvh(
         Histogram bin width in cGy (``DoseAccumulator``).
     max_dose_cgy : float, optional
         Largest accepted dose in cGy (``DoseAccumulator``).
+    z_sampling : {"auto", "plane"}, optional
+        Dose height (keyword only). ``"auto"`` (default) samples dose at the centre of each sub-slab of the plane's
+        slab; ``"plane"`` samples dose at the contour plane's z for every sub-slab (v0.1.9 behaviour). Either way a
+        dose height beyond the first or last frame is clamped to that frame.
+    shape : {"interpolate", "extrude"}, optional
+        Contour shape between planes (keyword only). ``"interpolate"`` (default) blends linked planes by signed
+        distance in the plane: for plane k, ``sd_k(p)`` is ``-dist`` inside the plane's contours (even-odd fill) and ``+dist``
+        outside, ``dist`` the distance to the nearest edge of any contour of that plane (holes and islands included).
+        Planes are linked when their gap is at most 1.5 x the median gap and both planes have an edge of non-zero
+        length. In the part of a slab above plane k facing the
+        linked plane k+1, ``u = (z_j - z_k) / gap`` (z_j the sub-slab centre) and a lattice point is inside when
+        ``(1 - u) sd_k + u sd_(k+1) < 0`` (strictly); below plane k the same with plane k-1. A centre exactly at ``z_k``
+        uses plane k's own contour, as do slab parts facing an unlinked gap and the outer halves of the first and last
+        planes (extrusion). Exact distances are computed only where the two planes' masks disagree. A piece present on
+        plane k and absent on a linked plane tapers inside the gap at a rate set by its distance to the other contours of
+        that plane, so a small piece on a single plane, far from the other contours of its neighbours, can contribute zero
+        volume and zero DVH samples. ``"extrude"`` uses each plane's own contour for its whole slab.
+        ``z_sampling="plane"`` with ``shape="extrude"`` is the legacy mode: one sub-slab per plane and bit-identical to
+        v0.1.9. Any other combination splits each slab into ``max(1, ceil(t / sample_mm - 1e-9))`` sub-slabs, so a smaller
+        ``sample_mm`` also costs more in z.
 
     Returns
     -------
@@ -245,8 +505,8 @@ def compute_dvh(
     Raises
     ------
     ValueError
-        On an invalid parameter (checked before any contour is read), contours spanning more than
-        ``_MAX_EXTENT_MM`` (1000 mm) in x or y or with non-finite coordinates, or a sampled dose above
+        On an invalid parameter (checked before any contour is read; ``z_sampling`` before ``shape``), contours
+        spanning more than ``_MAX_EXTENT_MM`` (1000 mm) in x or y or with non-finite coordinates, or a sampled dose above
         ``max_dose_cgy``.
     TypeError
         When ``contours`` is neither a ``ContourSet`` nor a non-mapping iterable of arrays.
@@ -258,6 +518,10 @@ def compute_dvh(
         raise ValueError(f"sample_mm must be finite and at least {_MIN_SAMPLE_MM} mm")
     if not (math.isfinite(plane_tol_mm) and plane_tol_mm >= 0):
         raise ValueError("plane_tol_mm must be finite and non-negative")
+    if not isinstance(z_sampling, str) or z_sampling not in ("auto", "plane"):
+        raise ValueError("z_sampling must be 'auto' or 'plane'")
+    if not isinstance(shape, str) or shape not in ("interpolate", "extrude"):
+        raise ValueError("shape must be 'interpolate' or 'extrude'")
     acc = DoseAccumulator(bin_width_cgy=bin_width_cgy, max_dose_cgy=max_dose_cgy)  # validates both up front
     from rt_dvh.contours import ContourSet  # imported here: contours.py imports this module
 
@@ -273,8 +537,12 @@ def compute_dvh(
     zs = np.array([np.mean([c[:, 2].mean() for c in plane]) for plane in planes])
     frame_spacing = float(np.median(np.diff(grid.z))) if len(grid.z) > 1 else None
     thickness = _slab_thickness(zs, frame_spacing)
-    if thickness is None:
+    halves = _slab_halves(zs, frame_spacing)
+    if thickness is None or halves is None:
         return DVHSkip(SkipReason.NO_SLAB_THICKNESS)
+    below = halves[0]  # slab extent below each plane; the extent above is ``thickness - below``
+    legacy = z_sampling == "plane" and shape == "extrude"
+    z_first, z_last = float(grid.z[0]), float(grid.z[-1])
 
     allxy = np.concatenate([c[:, :2] for c in contours])
     x0, y0 = allxy.min(axis=0)
@@ -287,19 +555,35 @@ def compute_dvh(
     ny = max(1, math.ceil(extent[1] / sample_mm - 1e-9))
     total_cc = in_cc = 0.0
     excluded = 0
-    for plane, z, t in zip(planes, zs, thickness, strict=True):
-        rows, cols = np.nonzero(_fill_mask([c[:, :2] for c in plane], x0, y0, nx, ny, sample_mm))
-        if rows.size == 0:
-            continue
-        w = sample_mm * sample_mm * float(t) / 1000.0  # cc per sample
-        pts = np.column_stack([x0 + (cols + 0.5) * sample_mm, y0 + (rows + 0.5) * sample_mm, np.full(rows.size, z)])
-        inside = grid.contains(pts, z_tol_mm=plane_tol_mm)
-        n_in = int(inside.sum())
-        excluded += rows.size - n_in
-        total_cc += rows.size * w
-        in_cc += n_in * w
-        if n_in:
-            acc.add(grid.sample(pts[inside], z_tol_mm=plane_tol_mm), np.full(n_in, w))
+    if shape == "interpolate":
+        total_cc, in_cc, excluded = _accumulate_interpolated(
+            acc, grid, planes, zs, thickness, below, x0=x0, y0=y0, nx=nx, ny=ny, sample_mm=sample_mm,
+            plane_tol_mm=plane_tol_mm, z_sampling=z_sampling,
+        )
+    else:
+        for plane, z, t, lo in zip(planes, zs, thickness, below, strict=True):
+            rows, cols = np.nonzero(_fill_mask([c[:, :2] for c in plane], x0, y0, nx, ny, sample_mm))
+            if rows.size == 0:
+                continue
+            pts = np.column_stack([x0 + (cols + 0.5) * sample_mm, y0 + (rows + 0.5) * sample_mm, np.full(rows.size, z)])
+            inside = grid.contains(pts, z_tol_mm=plane_tol_mm)  # in-grid decision: x, y and the plane's z
+            n_in = int(inside.sum())
+            pts_in = pts[inside]
+            n_sub = 1 if legacy else max(1, math.ceil(float(t) / sample_mm - 1e-9))
+            w = sample_mm * sample_mm * (float(t) / n_sub) / 1000.0  # cc per sample and sub-slab
+            # only z differs between the sub-slabs: locate x/y and gather the corner doses once (same doses as grid.sample)
+            sampler = _ColumnSampler(grid, pts_in[:, 0], pts_in[:, 1], plane_tol_mm) if n_in and n_sub > 1 and z_sampling == "auto" else None
+            for j in range(n_sub):
+                excluded += rows.size - n_in
+                total_cc += rows.size * w
+                in_cc += n_in * w
+                if n_in:
+                    if z_sampling == "auto":  # dose at the sub-slab centre, clamped to the frame range
+                        height = min(max(float(z - lo + (j + 0.5) * t / n_sub), z_first), z_last)
+                        if sampler is None:
+                            pts_in[:, 2] = height
+                    doses = sampler.at(height) if sampler is not None else grid.sample(pts_in, z_tol_mm=plane_tol_mm)
+                    acc.add(doses, np.full(n_in, w))
     if total_cc == 0:  # contours enclose no lattice sample (slivers, tiny structures)
         return DVHSkip(SkipReason.NO_SAMPLES)
     if acc.empty:
