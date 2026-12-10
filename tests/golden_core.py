@@ -598,7 +598,7 @@ LEGACY_KEYWORDS = {"z_sampling": "plane", "shape": "extrude"}
 LEGACY_NAME = "compute_slot_legacy"
 
 
-def _slot_case(contours, grid, objectives, keywords=LEGACY_KEYWORDS) -> dict:
+def _slot_case(contours, grid, objectives, keywords: dict) -> dict:  # keywords required: no silent legacy pin
     res = compute_dvh(contours, grid, list(objectives), **keywords)
     if isinstance(res, DVHSkip):
         result = {"skip": res.reason.name}

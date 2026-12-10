@@ -6,8 +6,9 @@
 
 ## Background
 - A clinical comparison against Eclipse 18 (H&N plan, 2 mm CT, 2 mm dose grid, contour planes on dose frames)
-  found rt_dvh near-max metrics 10-28 cGy high and volumes 0.4-3.3 % high. The full evidence chain is in
-  `docs/handoffs/eclipse-dvh-geometry-findings.md` (main tree, untracked) and its scripts.
+  found rt_dvh near-max metrics 10-28 cGy high and volumes 0.4-3.3 % high. The evidence chain (clinical scripts and
+  their output) is kept outside the repository because it was produced on patient data; the results that matter
+  are summarised in this section.
 - Ruled out by measurement: in-plane lattice noise, an in-plane boundary shift, voxel-based dose, slab-averaged dose.
 - A model with dose sampled through each slab and the shape interpolated between planes reproduces Eclipse within
   2-6 cGy and 0.25 % for five of seven structures.
