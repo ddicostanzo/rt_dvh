@@ -295,6 +295,8 @@ class _ColumnSampler:
         iz, tz, _ = grid._locate(grid.z, np.array([height]), self._z_tol)
         iz, tz = int(iz[0]), tz[0]
         jz = min(iz + 1, len(grid.z) - 1)
+        for kz in [k for k in self._frames if k != iz and k != jz]:  # hold only the bracketing frames' corners
+            del self._frames[kz]
         out = np.zeros(self.size)
         term = np.empty(self.size)
         for kz, wz in ((iz, 1 - tz), (jz, tz)):

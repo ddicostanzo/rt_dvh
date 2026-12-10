@@ -128,6 +128,20 @@ def test_column_sampler_equals_grid_sample_on_a_single_frame_and_non_contiguous_
             assert np.array_equal(dvh_compute._ColumnSampler(grid, x, y, 0.05).at(height), want)
 
 
+def test_column_sampler_holds_only_the_bracketing_frames():
+    """Sweeping many (non-uniform) dose frames keeps at most two frames' corners cached, and doses stay exact."""
+    frames = np.concatenate([np.arange(-50.0, 0.0, 1.0), np.arange(0.0, 50.1, 2.5)])
+    grid = smooth_grid(frames)
+    rng = np.random.default_rng(10)
+    x, y = rng.uniform(-60.0, 60.0, 400), rng.uniform(-60.0, 60.0, 400)
+    sampler = dvh_compute._ColumnSampler(grid, x, y, 0.05)
+    heights = np.linspace(-50.0, 50.0, 157)
+    for height in np.concatenate([heights, heights[::-1], heights[::7]]):  # up, down and in jumps
+        want = grid.sample(np.column_stack([x, y, np.full(len(x), height)]), z_tol_mm=0.05)
+        assert np.array_equal(sampler.at(float(height)), want), height
+        assert len(sampler._frames) <= 2
+
+
 def test_distance_blocking_does_not_change_a_distance(monkeypatch):
     poly = irregular_structure()[12][:, :2]
     rng = np.random.default_rng(9)
