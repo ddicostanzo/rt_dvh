@@ -36,6 +36,7 @@ from rt_dvh.testing.phantoms import (
     ring_contours,
     sphere_contours,
 )
+from tests.test_shape_interp import piece_volume_mm3
 
 D_METRICS = ["D100%[cGy]", "D95%[cGy]", "D50%[cGy]", "D5%[cGy]", "D1cc[cGy]", "D0.03cc[cGy]", "DMean[cGy]", "DMedian[cGy]"]
 RESULT_FIELDS = ["min_dose_cgy", "max_dose_cgy", "mean_dose_cgy", "stdev_dose_cgy", "median_dose_cgy",
@@ -394,6 +395,17 @@ class TestGradients:
         assert res.metrics["DMean[cGy]"] == pytest.approx(1000 + 30 - 40, abs=1.0)
 
 
+def _merged_stack_cc(mode):
+    """Planes at z = 7, 10, 13 (3 mm slabs): a 20 x 20 mm square on all three plus a 5 x 20 mm piece (x 11.5 .. 16.5, 1.5 mm
+    from the square) on the middle plane only.
+
+    Legacy: every plane extruded, 400 + 500 + 400 mm2 x 3 mm. Default: the piece tapers toward the square-only planes; its
+    volume is the blend rule summed over the sub-slab centres, closed form (``piece_volume_mm3``, sample_mm 0.5)."""
+    if mode == "legacy":
+        return (400 * 3 + 500 * 3 + 400 * 3) / 1000
+    return (400 * 3 * 3 + piece_volume_mm3(11.5, 16.5, 10.0, edge=10.0, gap=3.0)) / 1000
+
+
 class TestSlabs:
     def test_two_cubes_separated_by_a_gap_add_no_phantom_volume(self, tmp_path):
         grid = _uniform(tmp_path, _axis(-20, 20, 2.5), _axis(-20, 20, 2.5), _axis(-3, 93, 3))
@@ -425,14 +437,15 @@ class TestSlabs:
         res = _run([box_contours((0, 0, 15), (20, 20, 3), z_planes=[15.0])[0].points], grid)
         assert res.in_grid_volume_cc == pytest.approx(20 * 20 * 3 / 1000, rel=0.01)
 
-    def test_planes_within_0p01_mm_are_one_plane(self, tmp_path):
+    @pytest.mark.parametrize("mode", ["legacy", "default"])
+    def test_planes_within_0p01_mm_are_one_plane(self, tmp_path, mode):
         grid = _uniform(tmp_path, _axis(-20, 20, 2.5), _axis(-20, 20, 2.5), _axis(-3, 33, 3))
         big = polygon_contour(rect_xy((0, 0), (20, 20)), 10.001).points
         small = polygon_contour(rect_xy((14, 0), (5, 20)), 10.004).points
         top = polygon_contour(rect_xy((0, 0), (20, 20)), 13.0).points
         bottom = polygon_contour(rect_xy((0, 0), (20, 20)), 7.0).points
-        res = _run([bottom, big, small, top], grid)
-        assert res.in_grid_volume_cc == pytest.approx((400 * 3 + 500 * 3 + 400 * 3) / 1000, rel=0.005)
+        res = _run([bottom, big, small, top], grid, **(LEGACY if mode == "legacy" else {}))
+        assert res.in_grid_volume_cc == pytest.approx(_merged_stack_cc(mode), rel=0.005)
 
 
 class TestPlaneTolerance:
@@ -448,16 +461,20 @@ class TestPlaneTolerance:
         bottom = polygon_contour(rect_xy((0, 0), (20, 20)), 7.0).points
         return [bottom, big, small, top]
 
-    def test_planes_straddling_a_0p01_mm_bin_are_one_plane(self, tmp_path):
+    @pytest.mark.parametrize("mode", ["legacy", "default"])
+    def test_planes_straddling_a_0p01_mm_bin_are_one_plane(self, tmp_path, mode):
         grid = _uniform(tmp_path, *self.GRID)
-        res = _run(self._stack(10.004, 10.006), grid)  # round(z*100) put these in two bins with sliver slabs
-        assert res.in_grid_volume_cc == pytest.approx((400 * 3 + 500 * 3 + 400 * 3) / 1000, rel=0.005)
+        kw = LEGACY if mode == "legacy" else {}
+        res = _run(self._stack(10.004, 10.006), grid, **kw)  # round(z*100) put these in two bins with sliver slabs
+        assert res.in_grid_volume_cc == pytest.approx(_merged_stack_cc(mode), rel=0.005)
 
-    def test_tolerance_keyword_groups_planes_0p04_mm_apart(self, tmp_path):
+    @pytest.mark.parametrize("mode", ["legacy", "default"])
+    def test_tolerance_keyword_groups_planes_0p04_mm_apart(self, tmp_path, mode):
         grid = _uniform(tmp_path, *self.GRID)
-        one = compute_dvh(self._stack(10.0, 10.04), grid, plane_tol_mm=0.05)
-        two = compute_dvh(self._stack(10.0, 10.04), grid, plane_tol_mm=0.01)
-        assert one.in_grid_volume_cc == pytest.approx((400 * 3 + 500 * 3 + 400 * 3) / 1000, rel=0.005)
+        kw = LEGACY if mode == "legacy" else {}
+        one = compute_dvh(self._stack(10.0, 10.04), grid, plane_tol_mm=0.05, **kw)
+        two = compute_dvh(self._stack(10.0, 10.04), grid, plane_tol_mm=0.01, **kw)
+        assert one.in_grid_volume_cc == pytest.approx(_merged_stack_cc(mode), rel=0.005)
         assert two.in_grid_volume_cc != pytest.approx(one.in_grid_volume_cc, rel=0.005)
 
     def test_plane_span_is_bounded_by_the_tolerance(self):

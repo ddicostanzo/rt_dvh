@@ -6,10 +6,12 @@ a cylinder (regular 720-gon, r = 5 mm) along z, 20 contour planes 2 mm apart at 
 constant, so only the z dose sampling is tested. The hot volume above D is ``A_lat * 2 (DMAX - D) / G`` per the lattice
 area ``A_lat = total_volume_cc * 1000 / 40``, i.e. ``D(V) = DMAX - G V / (2 A_lat)``.
 
-Until the shape interpolation lands (task-02) ``shape="interpolate"`` is accepted and treated like ``"extrude"``.
+The shape is constant in every geometry here, so ``shape="interpolate"`` and ``"extrude"`` give the same masks; the
+interpolation itself is tested in tests/test_shape_interp.py.
 """
 from __future__ import annotations
 
+import inspect
 import math
 
 import numpy as np
@@ -96,6 +98,9 @@ class TestKeywordValidation:
         contours, grid = setup
         with pytest.raises(TypeError):
             compute_dvh(contours, grid, (), 0.5, 0.05, 0.1, 5e5, "auto", "extrude")  # type: ignore[misc]
+        params = inspect.signature(compute_dvh).parameters
+        assert params["z_sampling"].kind is inspect.Parameter.KEYWORD_ONLY
+        assert params["shape"].kind is inspect.Parameter.KEYWORD_ONLY
 
     @pytest.mark.parametrize("bad", BAD_Z, ids=repr)
     def test_bad_z_sampling_raises_the_fixed_text(self, setup, bad):
@@ -145,10 +150,12 @@ class TestKeywordValidation:
         res = compute_dvh(contours, grid, ["DMean[cGy]"], z_sampling=z_sampling, shape=shape)
         assert not isinstance(res, DVHSkip)
 
-    def test_defaults_are_auto_and_extrude_until_task_02(self, setup):
+    def test_defaults_are_auto_and_interpolate(self, setup):
         contours, grid = setup
+        assert compute_dvh.__kwdefaults__["z_sampling"] == "auto"
+        assert compute_dvh.__kwdefaults__["shape"] == "interpolate"
         a = compute_dvh(contours, grid, _tent_metrics())
-        b = compute_dvh(contours, grid, _tent_metrics(), z_sampling="auto", shape="extrude")
+        b = compute_dvh(contours, grid, _tent_metrics(), z_sampling="auto", shape="interpolate")
         assert a.metrics == b.metrics and a.total_volume_cc == b.total_volume_cc
 
 
