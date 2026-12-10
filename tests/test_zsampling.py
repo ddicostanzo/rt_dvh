@@ -62,7 +62,7 @@ def _ramp_grid(frames):
 
 
 class _Spy:
-    """Records what compute_dvh hands to ``DoseAccumulator.add`` and ``DoseGrid.sample``."""
+    """Records what compute_dvh hands to ``DoseAccumulator.add``, ``DoseGrid.sample`` and ``_ColumnSampler.at``."""
 
     def __init__(self, monkeypatch, grid):
         self.adds: list[tuple[int, float]] = []  # (samples, weight)
@@ -81,6 +81,14 @@ class _Spy:
             return real_sample(points, **kw)
 
         monkeypatch.setattr(grid, "sample", sample)
+        # the per-plane sampler (same doses as grid.sample, x/y located once) is the other place a height is used
+        real_at = dvh_compute._ColumnSampler.at
+
+        def at(sampler, height):
+            self.heights.append(np.unique(np.array([height])))
+            return real_at(sampler, height)
+
+        monkeypatch.setattr(dvh_compute._ColumnSampler, "at", at)
 
 
 # --- keyword validation ----------------------------------------------------------------------------------------
