@@ -19,8 +19,9 @@ Shape: ``shape="extrude"`` uses a plane's own mask for its whole slab. ``shape="
 by signed distance in the plane. For plane k, ``sd_k(p)`` at a lattice point p is ``-dist`` when ``_fill_mask`` marks p
 inside on plane k and ``+dist`` otherwise, ``dist`` being the Euclidean distance to the nearest edge of any contour of
 plane k (outer contours, holes and islands alike; zero-length edges skipped). Planes k and k+1 are linked when their gap
-is at most 1.5 x the median gap. In the part of plane k's slab above k (sub-slab centre ``z_j > z_k``) facing a linked
-plane k+1, ``u = (z_j - z_k) / gap_k`` and p is inside when ``(1 - u) sd_k(p) + u sd_(k+1)(p) < 0`` (strictly); below k
+is at most 1.5 x the median gap and both planes have an edge of non-zero length (a plane of point contours only has
+no signed distance, so it is not linked). In the part of plane k's slab above k (sub-slab centre ``z_j > z_k``)
+facing a linked plane k+1, ``u = (z_j - z_k) / gap_k`` and p is inside when ``(1 - u) sd_k(p) + u sd_(k+1)(p) < 0`` (strictly); below k
 the same with ``u = (z_k - z_j) / gap_(k-1)`` and plane k-1. A centre exactly at ``z_k`` uses plane k's own mask, as do
 parts facing an unlinked gap and the outer halves of the first and last planes (extrusion). Points inside both masks are
 inside and points outside both are outside by definition, so exact distances are computed only for lattice points
@@ -296,8 +297,11 @@ def _accumulate_interpolated(
     z_first, z_last = float(grid.z[0]), float(grid.z[-1])
     count = len(planes)
     gaps = np.diff(zs)
-    linked = gaps <= 1.5 * np.median(gaps) if count > 1 else np.zeros(0, dtype=bool)
     polys = [[c[:, :2] for c in plane] for plane in planes]
+    # A plane with no edge of non-zero length has no signed distance (it would be +inf everywhere and erase the facing
+    # halves of its neighbours), so the gaps on both sides of it are not linked.
+    has_edge = np.array([any(bool(np.any(np.diff(np.vstack([q, q[:1]]), axis=0))) for q in plane) for plane in polys])
+    linked = (gaps <= 1.5 * np.median(gaps)) & has_edge[:-1] & has_edge[1:] if count > 1 else np.zeros(0, dtype=bool)
     totals = [0.0, 0.0, 0]  # total_cc, in-grid cc, excluded samples
 
     def sub_slabs(k: int) -> tuple[float, list[tuple[float, str]]]:
@@ -417,7 +421,8 @@ def compute_dvh(
         Contour shape between planes (keyword only). ``"interpolate"`` (default) blends linked planes by signed
         distance in the plane: for plane k, ``sd_k(p)`` is ``-dist`` inside the plane's contours (even-odd fill) and ``+dist``
         outside, ``dist`` the distance to the nearest edge of any contour of that plane (holes and islands included).
-        Planes are linked when their gap is at most 1.5 x the median gap. In the part of a slab above plane k facing the
+        Planes are linked when their gap is at most 1.5 x the median gap and both planes have an edge of non-zero
+        length. In the part of a slab above plane k facing the
         linked plane k+1, ``u = (z_j - z_k) / gap`` (z_j the sub-slab centre) and a lattice point is inside when
         ``(1 - u) sd_k + u sd_(k+1) < 0`` (strictly); below plane k the same with plane k-1. A centre exactly at ``z_k``
         uses plane k's own contour, as do slab parts facing an unlinked gap and the outer halves of the first and last

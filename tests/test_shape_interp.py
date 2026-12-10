@@ -109,7 +109,8 @@ def _reference_slabs(planes, d, *, interpolate=True):
     med = float(np.median(gaps))
     half = np.minimum(gaps, med) / 2
     below, above = np.concatenate([[half[0]], half]), np.concatenate([half, [half[-1]]])
-    linked = gaps <= 1.5 * med
+    has_edge = np.array([any(np.any(p != np.roll(p, -1, axis=0)) for p in polys) for _, polys in planes])
+    linked = (gaps <= 1.5 * med) & has_edge[:-1] & has_edge[1:]
     out = []
     for k in range(len(zs)):
         t = below[k] + above[k]
@@ -436,6 +437,18 @@ class TestUnlinked:
         res = compute_dvh(_contours(planes), grid, z_sampling=z_sampling, shape=shape)
         assert res.total_volume_cc * 1000.0 == pytest.approx(4 * 2 * 100.0 + 4 * 2 * 36.0, rel=1e-9)  # 1088 mm3: the gap (8 mm) is empty
         assert res.in_grid_fraction == 1.0
+
+    @pytest.mark.parametrize("z_sampling,shape", MODES)
+    def test_a_plane_of_point_contours_is_not_linked(self, monkeypatch, z_sampling, shape):
+        # A point contour has no edge of non-zero length, so no signed distance: its neighbours keep their own masks
+        # (extrusion) on the side facing it instead of losing that half slab to an infinite distance.
+        point = np.array([[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]])
+        planes = [(0.0, [_square(0, 0, 10)]), (2.0, [point]), (4.0, [_square(0, 0, 10)])]
+        grid = _grid_from_fn(lambda x, y, z: np.full_like(x, 4000.0), np.arange(-2.0, 6.01, 2.0), half=10.0)
+        res = compute_dvh(_contours(planes), grid, z_sampling=z_sampling, shape=shape)
+        assert res.total_volume_cc * 1000.0 == pytest.approx(2 * 2 * 100.0, rel=1e-9)  # two full 2 mm slabs of 100 mm2
+        if shape == "interpolate":
+            _check_against_reference(monkeypatch, planes, 0.5)
 
 
 # --- criterion 12: empty own mask --------------------------------------------------------------------------------

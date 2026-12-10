@@ -77,7 +77,9 @@ be sized in advance.
    - For plane k, sd_k(p) at lattice point p = -dist_k(p) if `_fill_mask` (half-open even-odd, cell centres) marks
      p inside on plane k, else +dist_k(p). dist_k is the Euclidean distance to the nearest edge of any contour of
      plane k (outer contours, holes and islands alike), skipping zero-length edges.
-   - Planes k and k+1 are linked when their gap is at most 1.5 x the median gap.
+   - Planes k and k+1 are linked when their gap is at most 1.5 x the median gap and both planes have an edge of
+     non-zero length. (Added after the group-2 wave review, W1: a plane of point contours only has no signed distance,
+     +inf everywhere, which would erase the facing halves of its neighbours.)
    - Upper part of plane k's slab (z_j > z_k), linked to k+1: u = (z_j - z_k) / gap_k; lower part (z_j < z_k), linked
      to k-1: u = (z_k - z_j) / gap_k-1, blending with plane k-1. A sub-slab centre exactly at z_k uses plane k's
      own mask. Because half-gaps are capped at half the median, u <= 0.5 always (u <= 1/3 for a gap of 1.5 x the
