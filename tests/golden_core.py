@@ -592,8 +592,14 @@ def _warnings(items) -> list[dict]:
     return [{"code": w.code.name, "message": w.message} for w in items]
 
 
-def _slot_case(contours, grid, objectives) -> dict:
-    res = compute_dvh(contours, grid, list(objectives))
+# The v0.1.9 conventions. ``compute_slot.json`` stays pinned to them until the 0.2.0 regeneration (task-05);
+# ``compute_slot_legacy.json`` (a byte copy of v0.1.9's file) is pinned to them for good.
+LEGACY_KEYWORDS = {"z_sampling": "plane", "shape": "extrude"}
+LEGACY_NAME = "compute_slot_legacy"
+
+
+def _slot_case(contours, grid, objectives, keywords=LEGACY_KEYWORDS) -> dict:
+    res = compute_dvh(contours, grid, list(objectives), **keywords)
     if isinstance(res, DVHSkip):
         result = {"skip": res.reason.name}
     else:
@@ -602,17 +608,17 @@ def _slot_case(contours, grid, objectives) -> dict:
     return {"objectives": list(objectives), "result": result, "warnings": _warnings(res.warnings)}
 
 
-def build_compute_slot(tmp: Path) -> dict:
-    """compute_dvh (and read_contours) on the synthetic phantoms of ``compute_cases``."""
+def _build_compute_slot(tmp: Path, keywords) -> dict:
+    """compute_dvh (and read_contours) on the synthetic phantoms of ``compute_cases``, with ``keywords``."""
     out: dict[str, dict] = {}
     for kind, label, *args in compute_cases(tmp):
         if kind == "slot":
             contours, grid, objectives, _ref = args
-            out[label] = _slot_case(contours, grid, objectives)
+            out[label] = _slot_case(contours, grid, objectives, keywords)
         elif kind == "parse_error":
             contours, grid, objectives, _ref = args
             try:
-                compute_dvh(contours, grid, list(objectives))
+                compute_dvh(contours, grid, list(objectives), **keywords)
             except MetricParseError as exc:
                 out[label] = {"error": type(exc).__name__, "message": str(exc)}
             else:
@@ -622,8 +628,18 @@ def build_compute_slot(tmp: Path) -> dict:
             contour_set = read_contours(ds, number)
             out[label] = {"roi_number": number, "contours": enc(list(contour_set.contours)),
                           "warnings": _warnings(contour_set.warnings),
-                          "compute": _slot_case(contour_set, grid, objectives)}
+                          "compute": _slot_case(contour_set, grid, objectives, keywords)}
     return out
+
+
+def build_compute_slot(tmp: Path) -> dict:
+    """The compute_slot corpus. Pinned to the legacy keywords until the 0.2.0 regeneration (task-05)."""
+    return _build_compute_slot(tmp, LEGACY_KEYWORDS)
+
+
+def build_compute_slot_legacy(tmp: Path) -> dict:
+    """The frozen legacy corpus: always ``z_sampling="plane", shape="extrude"``. Not in ``BUILDERS``: never regenerated."""
+    return _build_compute_slot(tmp, LEGACY_KEYWORDS)
 
 
 def build_accumulator(tmp: Path | None = None) -> dict:  # noqa: ARG001 - same signature as the other builders

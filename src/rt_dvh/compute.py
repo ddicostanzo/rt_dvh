@@ -3,9 +3,17 @@
 ``compute_dvh(contours, grid, objectives)`` -> ``DVHResult`` or ``DVHSkip``.
 
 Each plane is filled on a ``sample_mm`` (default 0.5 mm) in-plane lattice (sample points at cell centers, anchored at
-the structure bounding-box minimum). A sample stands for ``sample_mm^2 x slab thickness``. Dose comes from
-``DoseGrid.sample`` (trilinear: bilinear in plane, linear in z between frames). Planes stream one at a time into a
-``DoseAccumulator``, so memory is bounded by one plane's samples.
+the structure bounding-box minimum). Each plane owns a slab ``[z - lo, z + hi]`` (thickness ``t = lo + hi``, see
+``_slab_halves``). Unless ``z_sampling="plane"`` and ``shape="extrude"`` (the legacy mode, v0.1.9 arithmetic), the slab
+is split into ``n = max(1, ceil(t / sample_mm - 1e-9))`` sub-slabs of thickness ``t / n`` with centres
+``z - lo + (j + 0.5) t / n``; a lattice sample stands for ``sample_mm^2 x t / n`` in each sub-slab (``sample_mm^2 x t``
+in the legacy mode, one sub-slab).
+
+Dose height: ``z_sampling="auto"`` samples dose at the sub-slab centre, ``"plane"`` at the plane z. A lattice sample is
+in the grid when its x, y and its plane's z pass ``DoseGrid.contains`` (``z_tol_mm = plane_tol_mm``); for samples that
+pass, the dose height is clamped to [first frame, last frame] before ``DoseGrid.sample`` (trilinear: bilinear in plane,
+linear in z between frames), a constant extrapolation of the end frame. Sub-slabs stream one at a time into a
+``DoseAccumulator``, so memory is bounded by one sub-slab's samples.
 
 Nothing here logs: warnings are returned as ``DVHWarning`` values whose text holds counts and fractions only, never
 an ROI name, label or DICOM value.
@@ -187,6 +195,20 @@ def _slab_thickness(zs: np.ndarray, frame_spacing: float | None) -> np.ndarray |
     return t
 
 
+def _slab_halves(zs: np.ndarray, frame_spacing: float | None) -> tuple[np.ndarray, np.ndarray] | None:
+    """Half-slab extents (below, above) in mm for ascending plane positions ``zs``; their sum is ``_slab_thickness``.
+
+    Same rule as ``_slab_thickness``: each half-gap is capped at half the median plane spacing, an end plane takes
+    its single neighbor's half-gap on both sides, and a single plane uses half the ``frame_spacing`` on each side
+    (None when that is unknown).
+    """
+    if len(zs) == 1:
+        return None if frame_spacing is None else (np.array([frame_spacing / 2]), np.array([frame_spacing / 2]))
+    gaps = np.diff(zs)
+    half = np.minimum(gaps, np.median(gaps)) / 2
+    return np.concatenate([[half[0]], half]), np.concatenate([half, [half[-1]]])
+
+
 def _group_planes(contours: list[np.ndarray], tol_mm: float) -> list[list[np.ndarray]]:
     """Group contours into planes, in ascending z.
 
@@ -213,6 +235,8 @@ def compute_dvh(
     plane_tol_mm: float = PLANE_TOL_MM,
     bin_width_cgy: float = DEFAULT_BIN_WIDTH_CGY,
     max_dose_cgy: float = MAX_DOSE_CGY,
+    z_sampling: str = "auto",
+    shape: str = "extrude",
 ) -> DVHResult | DVHSkip:
     """Compute one structure's DVH against ``grid``.
 
@@ -237,6 +261,16 @@ def compute_dvh(
         Histogram bin width in cGy (``DoseAccumulator``).
     max_dose_cgy : float, optional
         Largest accepted dose in cGy (``DoseAccumulator``).
+    z_sampling : {"auto", "plane"}, optional
+        Dose height (keyword only). ``"auto"`` (default) samples dose at the centre of each sub-slab of the plane's
+        slab; ``"plane"`` samples dose at the contour plane's z for every sub-slab (v0.1.9 behaviour). Either way a
+        dose height beyond the first or last frame is clamped to that frame.
+    shape : {"interpolate", "extrude"}, optional
+        Contour shape between planes (keyword only). ``"extrude"`` (default for now) uses each plane's own contour
+        for its whole slab. ``"interpolate"`` is accepted and, until the shape interpolation lands, treated like
+        ``"extrude"``. ``z_sampling="plane"`` with ``shape="extrude"`` is the legacy mode: one sub-slab per plane and
+        bit-identical to v0.1.9. Any other combination splits each slab into ``max(1, ceil(t / sample_mm - 1e-9))``
+        sub-slabs, so a smaller ``sample_mm`` also costs more in z.
 
     Returns
     -------
@@ -245,8 +279,8 @@ def compute_dvh(
     Raises
     ------
     ValueError
-        On an invalid parameter (checked before any contour is read), contours spanning more than
-        ``_MAX_EXTENT_MM`` (1000 mm) in x or y or with non-finite coordinates, or a sampled dose above
+        On an invalid parameter (checked before any contour is read; ``z_sampling`` before ``shape``), contours
+        spanning more than ``_MAX_EXTENT_MM`` (1000 mm) in x or y or with non-finite coordinates, or a sampled dose above
         ``max_dose_cgy``.
     TypeError
         When ``contours`` is neither a ``ContourSet`` nor a non-mapping iterable of arrays.
@@ -258,6 +292,10 @@ def compute_dvh(
         raise ValueError(f"sample_mm must be finite and at least {_MIN_SAMPLE_MM} mm")
     if not (math.isfinite(plane_tol_mm) and plane_tol_mm >= 0):
         raise ValueError("plane_tol_mm must be finite and non-negative")
+    if not isinstance(z_sampling, str) or z_sampling not in ("auto", "plane"):
+        raise ValueError("z_sampling must be 'auto' or 'plane'")
+    if not isinstance(shape, str) or shape not in ("interpolate", "extrude"):
+        raise ValueError("shape must be 'interpolate' or 'extrude'")
     acc = DoseAccumulator(bin_width_cgy=bin_width_cgy, max_dose_cgy=max_dose_cgy)  # validates both up front
     from rt_dvh.contours import ContourSet  # imported here: contours.py imports this module
 
@@ -273,8 +311,12 @@ def compute_dvh(
     zs = np.array([np.mean([c[:, 2].mean() for c in plane]) for plane in planes])
     frame_spacing = float(np.median(np.diff(grid.z))) if len(grid.z) > 1 else None
     thickness = _slab_thickness(zs, frame_spacing)
-    if thickness is None:
+    halves = _slab_halves(zs, frame_spacing)
+    if thickness is None or halves is None:
         return DVHSkip(SkipReason.NO_SLAB_THICKNESS)
+    below = halves[0]  # slab extent below each plane; the extent above is ``thickness - below``
+    legacy = z_sampling == "plane" and shape == "extrude"
+    z_first, z_last = float(grid.z[0]), float(grid.z[-1])
 
     allxy = np.concatenate([c[:, :2] for c in contours])
     x0, y0 = allxy.min(axis=0)
@@ -287,19 +329,24 @@ def compute_dvh(
     ny = max(1, math.ceil(extent[1] / sample_mm - 1e-9))
     total_cc = in_cc = 0.0
     excluded = 0
-    for plane, z, t in zip(planes, zs, thickness, strict=True):
+    for plane, z, t, lo in zip(planes, zs, thickness, below, strict=True):
         rows, cols = np.nonzero(_fill_mask([c[:, :2] for c in plane], x0, y0, nx, ny, sample_mm))
         if rows.size == 0:
             continue
-        w = sample_mm * sample_mm * float(t) / 1000.0  # cc per sample
         pts = np.column_stack([x0 + (cols + 0.5) * sample_mm, y0 + (rows + 0.5) * sample_mm, np.full(rows.size, z)])
-        inside = grid.contains(pts, z_tol_mm=plane_tol_mm)
+        inside = grid.contains(pts, z_tol_mm=plane_tol_mm)  # in-grid decision: x, y and the plane's z
         n_in = int(inside.sum())
-        excluded += rows.size - n_in
-        total_cc += rows.size * w
-        in_cc += n_in * w
-        if n_in:
-            acc.add(grid.sample(pts[inside], z_tol_mm=plane_tol_mm), np.full(n_in, w))
+        pts_in = pts[inside]
+        n_sub = 1 if legacy else max(1, math.ceil(float(t) / sample_mm - 1e-9))
+        w = sample_mm * sample_mm * (float(t) / n_sub) / 1000.0  # cc per sample and sub-slab
+        for j in range(n_sub):
+            excluded += rows.size - n_in
+            total_cc += rows.size * w
+            in_cc += n_in * w
+            if n_in:
+                if z_sampling == "auto":  # dose at the sub-slab centre, clamped to the frame range
+                    pts_in[:, 2] = min(max(float(z - lo + (j + 0.5) * t / n_sub), z_first), z_last)
+                acc.add(grid.sample(pts_in, z_tol_mm=plane_tol_mm), np.full(n_in, w))
     if total_cc == 0:  # contours enclose no lattice sample (slivers, tiny structures)
         return DVHSkip(SkipReason.NO_SAMPLES)
     if acc.empty:

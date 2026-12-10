@@ -61,8 +61,11 @@ def _polys(specs):
     return [c.points for c in specs]
 
 
-def _run(contours, grid, objectives=()):
-    return compute_dvh(contours, grid, list(objectives))
+LEGACY = {"z_sampling": "plane", "shape": "extrude"}  # the v0.1.9 conventions: dose at the plane z, one slab per plane
+
+
+def _run(contours, grid, objectives=(), **kw):
+    return compute_dvh(contours, grid, list(objectives), **kw)
 
 
 @pytest.fixture
@@ -180,8 +183,10 @@ class TestParameters:
         with pytest.raises(ValueError, match="sample_mm"):
             compute_dvh(cube, grid, sample_mm=sample_mm)
 
-    def test_sample_mm_at_the_lower_bound_is_accepted(self, grid, cube):
-        assert isinstance(compute_dvh(cube, grid, sample_mm=0.05), DVHResult)
+    def test_sample_mm_at_the_lower_bound_is_accepted(self, grid):
+        # a 4 mm cube: the default mode takes ceil(3 / 0.05) = 60 sub-slabs per plane, so the 30 mm cube would take minutes
+        small = [c.points for c in box_contours((0, 0, 15), (4, 4, 6), 3.0)]
+        assert isinstance(compute_dvh(small, grid, sample_mm=0.05), DVHResult)
 
     @pytest.mark.parametrize("contours", [SimpleNamespace(contours="not a list"), 5, "abc", {"PTV": np.zeros((3, 3))}])
     def test_contours_that_are_not_a_contour_set_or_sequence_raise_a_type_error(self, grid, contours):
@@ -620,21 +625,26 @@ class TestOffCenterAsymmetric:
     def field_cgy(cls, x, y, z):
         return cls.OFFSET + 100 + 10 * x + 20 * y + 30 * z
 
-    def test_mean_and_extremes(self, tmp_path):
+    @pytest.mark.parametrize("mode", ["legacy", "default"])
+    def test_mean_and_extremes(self, tmp_path, mode):
+        kw = LEGACY if mode == "legacy" else {}
         grid = _grid(tmp_path, lambda X, Y, Z: self.field_cgy(X, Y, Z) / 100, _axis(3, 27, 1), _axis(-42, -8, 1), _axis(13, 57, 1))
         assert grid.dose_cgy.min() > 0
         box = box_contours((15, -25, 35), (20, 30, 40), plane_spacing=4.0)
-        res = _run(_polys(box), grid, ["DMean[cGy]", "D100%[cGy]"])
+        res = _run(_polys(box), grid, ["DMean[cGy]", "D100%[cGy]"], **kw)
         assert res.in_grid_fraction == 1.0
         # analytic, independent of the rasterizer: the field is linear and the sample lattice and planes are
         # symmetric about the box center, so the mean is the field at the center
         mean = self.field_cgy(15, -25, 35)
         assert res.metrics["DMean[cGy]"] == pytest.approx(mean, abs=0.005 * 800)  # original criterion: 0.5% of 800 cGy
         assert res.mean_dose_cgy == pytest.approx(mean, rel=0.005)
-        # extremes occur at the first/last sample centers: 0.25 mm inside the box in x and y, on the outer planes in z
+        # extremes occur at the first/last sample centers: 0.25 mm inside the box in x and y; in z on the outer planes
+        # in the legacy mode (dose at the plane z), at the first/last sub-slab centre (0.25 mm inside the 4 mm
+        # slabs, n = 8) in the default mode
         zs = np.array(plane_centers(15, 55, 4.0))
-        lo = self.field_cgy(5.25, -39.75, zs[0])
-        hi = self.field_cgy(24.75, -10.25, zs[-1])
+        z_lo, z_hi = (zs[0], zs[-1]) if mode == "legacy" else (15.0 + 0.25, 55.0 - 0.25)
+        lo = self.field_cgy(5.25, -39.75, z_lo)
+        hi = self.field_cgy(24.75, -10.25, z_hi)
         assert res.min_dose_cgy == pytest.approx(lo, abs=1.0)
         assert res.max_dose_cgy == pytest.approx(hi, abs=1.0)
         # corners of the box itself, +-1% of the original field's Dmax (18 cGy): the lattice sits half a slab
