@@ -6,6 +6,82 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.2.0] - 2026-12-10
+
+`compute_dvh` samples the dose through each plane's slab and interpolates the shape between planes, both by default.
+`z_sampling="plane", shape="extrude"` reproduces v0.1.9 bit for bit.
+
+### Added
+- `compute_dvh(..., z_sampling="auto", shape="interpolate")`, both keyword-only. `z_sampling` is `"auto"` or
+  `"plane"`; `shape` is `"interpolate"` or `"extrude"`; the four combinations are independent. Any other value raises
+  `ValueError` before the `contours` type check and before any skip. The message is fixed and names the keyword and
+  its allowed values only. No new export: the public API is unchanged.
+- Streaming design: at most a few planes' masks and the signed distances of the current gap pair are held, plus one
+  sub-slab's samples, so memory does not grow with the number of planes.
+- Tests: analytic z-tent cylinder (four plane phases), constant cross-section in all four modes, sphere volume, two
+  taper geometries, unlinked gaps, grid ends, brute-force band exactness, an opt-in benchmark (`DVH_BENCH=1`) and
+  memory bounds, and a cross-check in two modes.
+- `tests/fixtures/dvh_golden/compute_slot_legacy.json`: a byte copy of v0.1.9's `compute_slot.json`, built with
+  `z_sampling="plane", shape="extrude"`. Frozen: never regenerated.
+
+### Changed
+- Dose is sampled at the centre of each of n = max(1, ceil(t / `sample_mm`)) sub-slabs of every plane's slab (t mm
+  thick), not only at the contour plane. The shape of each sub-slab is a signed-distance blend between a plane and
+  its linked neighbour, not the plane's own contour. README Conventions describe both rules, the taper behaviour,
+  the cost of `sample_mm`, and the Eclipse end-extension difference.
+- `tests/test_golden_split.py` is deleted (the v0.1.4 restructure check; this release regenerates a golden file).
+  AGENTS.md no longer asks to keep it.
+- The 67-plane streaming test, the cross-check and several existing tests run in both modes or in the default mode.
+
+### Numeric changes
+- Dose sampling in z (`z_sampling="auto"`, new default). Each plane's slab is split into n sub-slabs of t / n mm,
+  with n = max(1, ceil(t / `sample_mm` - 1e-9)) (n = 4 for a 2 mm slab at 0.5 mm), and the dose is sampled at each
+  centre, weighted by the sub-slab thickness. The dose height is clamped to the first and last dose frame, so up to
+  half a slab beyond an end frame takes that frame's dose. The in-grid rule is unchanged (x, y and the plane's z
+  with `plane_tol_mm`), but `in_grid_fraction` and volumes can change where the blended shape differs from the
+  plane's mask. Analytic check, cylinder r = 5 mm, 20 planes 2 mm apart, dose Dmax - 100 cGy/mm |z - zp|: v0.1.9's
+  plane sampling gives D0.03cc about +19 cGy with planes on dose frames and about -81 cGy with planes midway;
+  the new default is within 25 cGy (g x (t / n) / 2) of the closed form at every phase. Results for `sample_mm`
+  other than the default change too, because n depends on it.
+- Shape interpolation (`shape="interpolate"`, new default). Between linked planes (gap at most 1.5 x the median
+  spacing, and both planes have an edge of non-zero length, so a plane of point contours is not linked), each
+  sub-slab uses the signed-distance blend (1 - u) sd_k + u sd_neighbour < 0. Unlinked gaps, the outer halves of the
+  first and last planes, and sub-slabs centred exactly on a plane keep the plane's own mask. Volumes of shapes that
+  change between planes move toward the true shape: sphere r = 10 mm on 2 mm planes reads 4184.75 mm3 (truth
+  4188.79, extruded 4209.0), so the error falls from 20.2 mm3 to 4.0 mm3. Constant cross-sections (box, cylinder,
+  ring) keep their volume. Taper: a piece present on one plane and absent from a linked neighbour shrinks inside the
+  gap at a rate set by its distance to the other contours; a small piece that is on a single plane and far from the
+  other contours (4 x 4 mm, 20 mm away from a 10 x 10 mm square) contributes zero volume and zero dose samples,
+  because it vanishes before the nearest sub-slab centre. An 8 x 8 mm piece 3 mm away keeps a small volume (37.5
+  mm3 in the pinned geometry).
+- End extension unchanged: the full half-gap at each end of the structure. It was compared with Eclipse 18 (see
+  README Slab thickness): Eclipse extends about 0-0.25 mm on a head-and-neck plan (2 mm planes) and about 0.35 mm
+  on a phantom (1.2 mm CT), rt_dvh 1 mm and 0.6 mm. Kept by decision.
+- `z_sampling="plane", shape="extrude"` reproduces v0.1.9 bit for bit (same one-sample-set-per-plane arithmetic,
+  weights and accumulator order). `("plane", "interpolate")` and `("auto", "extrude")` are new mixed modes.
+- Golden corpus regenerated on Python 3.13.4 with numpy 2.5.5 (the locked version) and checked with
+  `DVH_GOLDEN_EXACT=1`:
+  - `tests/fixtures/dvh_golden/compute_slot.json` regenerated (built with the new defaults): 27 of its 36 cases
+    change. Twelve change materially (the gradient-field, uneven-spacing, tapered, flipped-grid and
+    plane-grouping cases, e.g. the two 0.01 mm plane-grouping cases read 3.74 cc instead of 3.90 cc total volume, a piece present on only one plane now tapering) and
+    15 only in the last bits (uniform dose in a constant cross-section: sums in a different order, a stdev of
+    about 1e-13 cGy). Nine cases are unchanged: skips, no-contour and parse-error cases.
+  - `tests/fixtures/dvh_golden/compute_slot_legacy.json` added: byte-identical to v0.1.9's
+    `compute_slot.json` (checked with `git show v0.1.9:... | cmp`).
+  - `accumulator.json`, `dose_grid.json` and `eclipse_parser.json` are unchanged.
+- Cross-check against dicompyler-core (test-only). Legacy mode keeps the original bands (0.5 % volume, 0.5 % mean,
+  2 % D95, 2 % D2cc, 4 percentage points V at the median) and its measurements. Default mode has its own bands,
+  1.25 x the worst case measured over the six cases: volume 0.13 % (measured 0.1053 %, sphere), mean 0.39 % (0.3119 %),
+  D95 1.98 % (1.5806 %), D2cc 0.67 % (0.5332 %), V at the median 3.45 pp (2.7618 pp). Every default band is
+  narrower than the matching legacy band. The volume band is the only one above its legacy measurement (0.00 %
+  in legacy): dicompyler-core extrudes each plane and samples at the plane, which is the legacy rule, so the
+  default (interpolated sphere) deviates from it by 0.11 %. The default bands describe the measured agreement of a
+  deliberately different rule, not a claim that either tool is wrong. The sphere's analytic volume error is 0.0763 %
+  in default mode (legacy 0.0289 %), inside the unchanged 0.5 % tolerance.
+- Speed (not a number change): in default mode a roughly 160 cc structure on 2 mm planes takes about 3.5-3.8 x as
+  long as legacy mode (measured on one machine). The memory peak at 20 planes is about 1.27-1.35 x legacy and does
+  not grow with the number of planes.
+
 ## [0.1.9] - 2026-12-08
 
 Docs only: the end-cap rule is kept after a measured comparison with Eclipse 18; the library is unchanged.

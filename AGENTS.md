@@ -45,8 +45,9 @@ Releases up to v0.1.3 were mirrored from py_o3 (see `git log`).
 - The schema is core-only: only what rt_dvh's API produces (no curve, script, ref or py_o3 adapter text).
 - Never edit by hand or as part of an unrelated change. Golden changes are allowed only in a release whose
   CHANGELOG lists them.
-- tests/test_golden_split.py proves the v0.1.4 restructure kept every value from v0.1.3. Delete it in the next
-  release whose CHANGELOG lists a golden change.
+- `compute_slot_legacy.json` is frozen and never regenerated: it is a byte copy of v0.1.9's `compute_slot.json`
+  (`z_sampling="plane", shape="extrude"`, which reproduces v0.1.9 bit for bit). It is not in `BUILDERS`;
+  `compute_slot.json` is built with `compute_dvh`'s defaults and is the one that regenerates.
 - Floats are stored as `float.hex()`. The files are `-text` in .gitattributes, so keep LF and never reformat them.
 
 ## Hard constraints (enforced by tests/test_isolation.py)

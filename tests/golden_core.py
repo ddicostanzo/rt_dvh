@@ -592,8 +592,8 @@ def _warnings(items) -> list[dict]:
     return [{"code": w.code.name, "message": w.message} for w in items]
 
 
-# The v0.1.9 conventions. ``compute_slot.json`` stays pinned to them until the 0.2.0 regeneration (task-05);
-# ``compute_slot_legacy.json`` (a byte copy of v0.1.9's file) is pinned to them for good.
+# The v0.1.9 conventions. ``compute_slot_legacy.json`` (a byte copy of v0.1.9's ``compute_slot.json``) is pinned to
+# them for good; ``compute_slot.json`` is built with ``compute_dvh``'s defaults (regenerated for 0.2.0).
 LEGACY_KEYWORDS = {"z_sampling": "plane", "shape": "extrude"}
 LEGACY_NAME = "compute_slot_legacy"
 
@@ -633,8 +633,8 @@ def _build_compute_slot(tmp: Path, keywords) -> dict:
 
 
 def build_compute_slot(tmp: Path) -> dict:
-    """The compute_slot corpus. Pinned to the legacy keywords until the 0.2.0 regeneration (task-05)."""
-    return _build_compute_slot(tmp, LEGACY_KEYWORDS)
+    """The compute_slot corpus: ``compute_dvh`` with its default keywords (auto z sampling, interpolated shape)."""
+    return _build_compute_slot(tmp, {})
 
 
 def build_compute_slot_legacy(tmp: Path) -> dict:

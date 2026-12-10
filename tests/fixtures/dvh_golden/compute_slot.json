@@ -17,27 +17,27 @@
    "V750cGy[cc]"
   ],
   "result": {
-   "min_dose": "0x1.76fffffff6399p+9",
-   "max_dose": "0x1.76fffffff639bp+9",
+   "min_dose": "0x1.76fffffff6398p+9",
+   "max_dose": "0x1.76fffffff639cp+9",
    "mean_dose": "0x1.76fffffff639ap+9",
-   "stdev_dose": "0x1.41375c126516cp-44",
-   "median_dose": "0x1.76fffffff639bp+9",
+   "stdev_dose": "0x1.7459c7ec830d8p-44",
+   "median_dose": "0x1.76fffffff639cp+9",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.affffffffffffp+4",
-   "volume_cc": "0x1.affffffffffffp+4",
+   "total_volume_cc": "0x1.afffffffffff8p+4",
+   "volume_cc": "0x1.afffffffffff9p+4",
    "metrics": {
-    "D100%[cGy]": "0x1.76fffffff6399p+9",
-    "D95%[cGy]": "0x1.76fffffff639bp+9",
-    "D50%[cGy]": "0x1.76fffffff639bp+9",
-    "D5%[cGy]": "0x1.76fffffff639bp+9",
-    "D1cc[cGy]": "0x1.76fffffff639bp+9",
-    "D0.03cc[cGy]": "0x1.76fffffff639bp+9",
+    "D100%[cGy]": "0x1.76fffffff6398p+9",
+    "D95%[cGy]": "0x1.76fffffff639cp+9",
+    "D50%[cGy]": "0x1.76fffffff639cp+9",
+    "D5%[cGy]": "0x1.76fffffff639cp+9",
+    "D1cc[cGy]": "0x1.76fffffff639cp+9",
+    "D0.03cc[cGy]": "0x1.76fffffff639cp+9",
     "DMean[cGy]": "0x1.76fffffff639ap+9",
-    "DMedian[cGy]": "0x1.76fffffff639bp+9",
+    "DMedian[cGy]": "0x1.76fffffff639cp+9",
     "V300cGy[%]": "0x1.9000000000000p+6",
-    "V300cGy[cc]": "0x1.affffffffffffp+4",
+    "V300cGy[cc]": "0x1.afffffffffff9p+4",
     "V500cGy[%]": "0x1.9000000000000p+6",
-    "V500cGy[cc]": "0x1.affffffffffffp+4",
+    "V500cGy[cc]": "0x1.afffffffffff9p+4",
     "V750cGy[%]": "0x0.0p+0",
     "V750cGy[cc]": "0x0.0p+0"
    }
@@ -50,17 +50,17 @@
    "D95%[cGy]"
   ],
   "result": {
-   "min_dose": "0x1.76fffffff6399p+9",
-   "max_dose": "0x1.76fffffff639bp+9",
+   "min_dose": "0x1.76fffffff6398p+9",
+   "max_dose": "0x1.76fffffff639cp+9",
    "mean_dose": "0x1.76fffffff639ap+9",
-   "stdev_dose": "0x1.41375c126516ep-44",
-   "median_dose": "0x1.76fffffff639bp+9",
+   "stdev_dose": "0x1.7459c7ec830d8p-44",
+   "median_dose": "0x1.76fffffff639cp+9",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.7ffffffffffffp+4",
-   "volume_cc": "0x1.7ffffffffffffp+4",
+   "total_volume_cc": "0x1.7fffffffffffap+4",
+   "volume_cc": "0x1.7fffffffffffbp+4",
    "metrics": {
     "DMean[cGy]": "0x1.76fffffff639ap+9",
-    "D95%[cGy]": "0x1.76fffffff639bp+9"
+    "D95%[cGy]": "0x1.76fffffff639cp+9"
    }
   },
   "warnings": []
@@ -70,14 +70,14 @@
    "DMean[cGy]"
   ],
   "result": {
-   "min_dose": "0x1.76fffffff6399p+9",
-   "max_dose": "0x1.76fffffff639bp+9",
+   "min_dose": "0x1.76fffffff6398p+9",
+   "max_dose": "0x1.76fffffff639cp+9",
    "mean_dose": "0x1.76fffffff639ap+9",
-   "stdev_dose": "0x1.425aeba15243fp-44",
-   "median_dose": "0x1.76fffffff639bp+9",
+   "stdev_dose": "0x1.75caac88d7acep-44",
+   "median_dose": "0x1.76fffffff639cp+9",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.0eb851eb851ebp+4",
-   "volume_cc": "0x1.0eb851eb851ebp+4",
+   "total_volume_cc": "0x1.0eb851eb851ecp+4",
+   "volume_cc": "0x1.0eb851eb851ecp+4",
    "metrics": {
     "DMean[cGy]": "0x1.76fffffff639ap+9"
    }
@@ -118,18 +118,18 @@
    "D95%[cGy]"
   ],
   "result": {
-   "min_dose": "0x1.76fffffff6399p+9",
-   "max_dose": "0x1.76fffffff639bp+9",
+   "min_dose": "0x1.76fffffff6398p+9",
+   "max_dose": "0x1.76fffffff639cp+9",
    "mean_dose": "0x1.76fffffff639ap+9",
-   "stdev_dose": "0x1.41375c126516cp-44",
-   "median_dose": "0x1.76fffffff639bp+9",
+   "stdev_dose": "0x1.7459c7ec830d8p-44",
+   "median_dose": "0x1.76fffffff639cp+9",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.affffffffffffp+4",
-   "volume_cc": "0x1.affffffffffffp+4",
+   "total_volume_cc": "0x1.afffffffffff8p+4",
+   "volume_cc": "0x1.afffffffffff9p+4",
    "metrics": {
     "D100cc[cGy]": null,
     "D30cc[cGy]": null,
-    "D95%[cGy]": "0x1.76fffffff639bp+9"
+    "D95%[cGy]": "0x1.76fffffff639cp+9"
    }
   },
   "warnings": [
@@ -151,16 +151,16 @@
    "DMedian[cGy]"
   ],
   "result": {
-   "min_dose": "0x1.76fffffff6399p+9",
+   "min_dose": "0x1.76fffffff6398p+9",
    "max_dose": "0x1.76fffffff639cp+9",
    "mean_dose": "0x1.76fffffff639ap+9",
-   "stdev_dose": "0x1.07ddc89593daep-44",
+   "stdev_dose": "0x1.7459c7ec830d2p-44",
    "median_dose": "0x1.76fffffff639cp+9",
    "in_grid_fraction": "0x1.0000000000000p+0",
    "total_volume_cc": "0x1.3333333333333p+0",
-   "volume_cc": "0x1.3333333333333p+0",
+   "volume_cc": "0x1.3333333333336p+0",
    "metrics": {
-    "D100%[cGy]": "0x1.76fffffff6399p+9",
+    "D100%[cGy]": "0x1.76fffffff6398p+9",
     "D95%[cGy]": "0x1.76fffffff639cp+9",
     "D50%[cGy]": "0x1.76fffffff639cp+9",
     "D5%[cGy]": "0x1.76fffffff639cp+9",
@@ -177,14 +177,14 @@
    "DMean[cGy]"
   ],
   "result": {
-   "min_dose": "0x1.76fffffff6399p+9",
+   "min_dose": "0x1.76fffffff6398p+9",
    "max_dose": "0x1.76fffffff639cp+9",
    "mean_dose": "0x1.76fffffff639ap+9",
-   "stdev_dose": "0x1.bca63b4f5c405p-44",
+   "stdev_dose": "0x1.937845482fa43p-44",
    "median_dose": "0x1.76fffffff639cp+9",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.f2fdf3b645a1dp+1",
-   "volume_cc": "0x1.f2fdf3b645a1ep+1",
+   "total_volume_cc": "0x1.de8d71f36262dp+1",
+   "volume_cc": "0x1.de8d71f36262fp+1",
    "metrics": {
     "DMean[cGy]": "0x1.76fffffff639ap+9"
    }
@@ -196,14 +196,14 @@
    "DMean[cGy]"
   ],
   "result": {
-   "min_dose": "0x1.76fffffff6399p+9",
-   "max_dose": "0x1.76fffffff639bp+9",
+   "min_dose": "0x1.76fffffff6398p+9",
+   "max_dose": "0x1.76fffffff639cp+9",
    "mean_dose": "0x1.76fffffff639ap+9",
-   "stdev_dose": "0x1.41375c1265173p-44",
-   "median_dose": "0x1.76fffffff639bp+9",
+   "stdev_dose": "0x1.7459c7ec830d8p-44",
+   "median_dose": "0x1.76fffffff639cp+9",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.7ffffffffffffp+2",
-   "volume_cc": "0x1.7ffffffffffffp+2",
+   "total_volume_cc": "0x1.7fffffffffffap+2",
+   "volume_cc": "0x1.7fffffffffffbp+2",
    "metrics": {
     "DMean[cGy]": "0x1.76fffffff639ap+9"
    }
@@ -333,14 +333,14 @@
    "V910cGy[cc]"
   ],
   "result": {
-   "min_dose": "0x1.4500000477d19p+7",
+   "min_dose": "0x1.4500000477d18p+7",
    "max_dose": "0x1.d717ffff6df2ep+12",
-   "mean_dose": "0x1.e13fffffede1ap+11",
-   "stdev_dose": "0x1.0e9868bccb0f9p+11",
+   "mean_dose": "0x1.e13fffffede27p+11",
+   "stdev_dose": "0x1.0e9868bccb0dbp+11",
    "median_dose": "0x1.e90cccccccccdp+11",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.affffffffffffp+4",
-   "volume_cc": "0x1.affffffffffffp+4",
+   "total_volume_cc": "0x1.afffffffffff8p+4",
+   "volume_cc": "0x1.afffffffffff9p+4",
    "metrics": {
     "D0.01cc[cGy]": "0x1.d717f6e5d4c3bp+12",
     "D0.035cc[cGy]": "0x1.d717e02468acep+12",
@@ -348,7 +348,7 @@
     "D0.1cc[cGy]": "0x1.d717a4fa4fa50p+12",
     "D0.5cc[cGy]": "0x1.cf47d27d27d28p+12",
     "D10%[cGy]": "0x1.b008000000000p+12",
-    "D100%[cGy]": "0x1.4500000477d19p+7",
+    "D100%[cGy]": "0x1.4500000477d18p+7",
     "D10cc[cGy]": "0x1.2b37a4fa4fa50p+12",
     "D1cc[cGy]": "0x1.c777a4fa4fa50p+12",
     "D20%[cGy]": "0x1.8128000000000p+12",
@@ -364,19 +364,19 @@
     "D80%[cGy]": "0x1.9fa0000000000p+10",
     "D90%[cGy]": "0x1.c833333333333p+9",
     "D95%[cGy]": "0x1.0cb3333333333p+9",
-    "D98%[cGy]": "0x1.1f851eb851eb8p+8",
+    "D98%[cGy]": "0x1.1f851eb851eb9p+8",
     "D99%[cGy]": "0x1.451eb851eb852p+7",
-    "DMean[cGy]": "0x1.e13fffffede1ap+11",
+    "DMean[cGy]": "0x1.e13fffffede27p+11",
     "DMedian[cGy]": "0x1.e90cccccccccdp+11",
-    "V1000cGy[%]": "0x1.6155555555559p+6",
+    "V1000cGy[%]": "0x1.615555555555ep+6",
     "V1000cGy[cc]": "0x1.7d9999999999dp+4",
     "V1050cGy[cc]": "0x1.766666666666ap+4",
-    "V1060cGy[%]": "0x1.5aaaaaaaaaaafp+6",
+    "V1060cGy[%]": "0x1.5aaaaaaaaaab3p+6",
     "V1120cGy[cc]": "0x1.766666666666ap+4",
     "V1140cGy[cc]": "0x1.766666666666ap+4",
     "V1160cGy[cc]": "0x1.766666666666ap+4",
     "V1190cGy[cc]": "0x1.6f33333333337p+4",
-    "V1200cGy[%]": "0x1.5400000000005p+6",
+    "V1200cGy[%]": "0x1.5400000000009p+6",
     "V1200cGy[cc]": "0x1.6f33333333337p+4",
     "V1230cGy[cc]": "0x1.6f33333333337p+4",
     "V1240cGy[cc]": "0x1.6f33333333337p+4",
@@ -389,7 +389,7 @@
     "V1450cGy[cc]": "0x1.60cccccccccd1p+4",
     "V1500cGy[cc]": "0x1.60cccccccccd1p+4",
     "V1530cGy[cc]": "0x1.60cccccccccd1p+4",
-    "V1600cGy[%]": "0x1.4000000000005p+6",
+    "V1600cGy[%]": "0x1.4000000000009p+6",
     "V1600cGy[cc]": "0x1.599999999999ep+4",
     "V1650cGy[cc]": "0x1.599999999999ep+4",
     "V1680cGy[cc]": "0x1.526666666666bp+4",
@@ -397,66 +397,66 @@
     "V1740cGy[cc]": "0x1.526666666666bp+4",
     "V1750cGy[cc]": "0x1.526666666666bp+4",
     "V1770cGy[cc]": "0x1.526666666666bp+4",
-    "V1800cGy[%]": "0x1.32aaaaaaaaab0p+6",
+    "V1800cGy[%]": "0x1.32aaaaaaaaab4p+6",
     "V1800cGy[cc]": "0x1.4b33333333338p+4",
     "V1830cGy[cc]": "0x1.4b33333333338p+4",
-    "V1860cGy[%]": "0x1.32aaaaaaaaab0p+6",
-    "V186cGy[%]": "0x1.8955555555558p+6",
+    "V1860cGy[%]": "0x1.32aaaaaaaaab4p+6",
+    "V186cGy[%]": "0x1.895555555555ep+6",
     "V1920cGy[cc]": "0x1.4400000000005p+4",
     "V1950cGy[cc]": "0x1.4400000000005p+4",
-    "V2000cGy[%]": "0x1.2c00000000005p+6",
+    "V2000cGy[%]": "0x1.2c00000000009p+6",
     "V2000cGy[cc]": "0x1.4400000000005p+4",
     "V2040cGy[cc]": "0x1.3ccccccccccd2p+4",
     "V2100cGy[cc]": "0x1.3ccccccccccd2p+4",
     "V2190cGy[cc]": "0x1.359999999999fp+4",
     "V2200cGy[cc]": "0x1.359999999999fp+4",
     "V2250cGy[cc]": "0x1.359999999999fp+4",
-    "V2300cGy[%]": "0x1.1800000000006p+6",
+    "V2300cGy[%]": "0x1.180000000000ap+6",
     "V2300cGy[cc]": "0x1.2e6666666666cp+4",
     "V2400cGy[cc]": "0x1.2e6666666666cp+4",
-    "V240cGy[%]": "0x1.8955555555558p+6",
-    "V2500cGy[%]": "0x1.115555555555cp+6",
+    "V240cGy[%]": "0x1.895555555555ep+6",
+    "V2500cGy[%]": "0x1.115555555555fp+6",
     "V2500cGy[cc]": "0x1.2733333333339p+4",
     "V2700cGy[cc]": "0x1.18cccccccccd3p+4",
-    "V2800cGy[%]": "0x1.faaaaaaaaaab8p+5",
+    "V2800cGy[%]": "0x1.faaaaaaaaaabfp+5",
     "V2880cGy[cc]": "0x1.11999999999a0p+4",
-    "V3000cGy[%]": "0x1.ed55555555562p+5",
+    "V3000cGy[%]": "0x1.ed5555555556ap+5",
     "V3000cGy[cc]": "0x1.0a6666666666dp+4",
     "V3100cGy[cc]": "0x1.033333333333ap+4",
-    "V310cGy[%]": "0x1.82aaaaaaaaaaep+6",
+    "V310cGy[%]": "0x1.82aaaaaaaaab3p+6",
     "V3200cGy[cc]": "0x1.f80000000000dp+3",
-    "V3500cGy[%]": "0x1.b80000000000cp+5",
+    "V3500cGy[%]": "0x1.b800000000012p+5",
     "V3500cGy[cc]": "0x1.db3333333333fp+3",
     "V3650cGy[cc]": "0x1.cccccccccccd8p+3",
     "V3900cGy[cc]": "0x1.b00000000000ap+3",
-    "V4000cGy[%]": "0x1.82aaaaaaaaab4p+5",
+    "V4000cGy[%]": "0x1.82aaaaaaaaabap+5",
     "V4000cGy[cc]": "0x1.a1999999999a3p+3",
-    "V400cGy[%]": "0x1.82aaaaaaaaaaep+6",
-    "V4400cGy[%]": "0x1.5aaaaaaaaaab3p+5",
-    "V4500cGy[%]": "0x1.4d5555555555dp+5",
+    "V400cGy[%]": "0x1.82aaaaaaaaab3p+6",
+    "V4400cGy[%]": "0x1.5aaaaaaaaaab7p+5",
+    "V4500cGy[%]": "0x1.4d55555555561p+5",
     "V4500cGy[cc]": "0x1.6800000000007p+3",
     "V4700cGy[cc]": "0x1.4b33333333339p+3",
-    "V5000cGy[%]": "0x1.1800000000005p+5",
+    "V5000cGy[%]": "0x1.1800000000009p+5",
     "V5000cGy[cc]": "0x1.2e6666666666bp+3",
-    "V500cGy[%]": "0x1.7c00000000004p+6",
-    "V5400cGy[%]": "0x1.e000000000006p+4",
-    "V5900cGy[%]": "0x1.7555555555559p+4",
-    "V6000cGy[%]": "0x1.5aaaaaaaaaaafp+4",
-    "V6400cGy[%]": "0x1.0aaaaaaaaaaaep+4",
-    "V6500cGy[%]": "0x1.e000000000006p+3",
+    "V500cGy[%]": "0x1.7c00000000008p+6",
+    "V5400cGy[%]": "0x1.e00000000000cp+4",
+    "V5900cGy[%]": "0x1.755555555555fp+4",
+    "V6000cGy[%]": "0x1.5aaaaaaaaaab3p+4",
+    "V6400cGy[%]": "0x1.0aaaaaaaaaab1p+4",
+    "V6500cGy[%]": "0x1.e00000000000cp+3",
     "V6600cGy[cc]": "0x1.cccccccccccd2p+1",
-    "V6900cGy[%]": "0x1.4000000000005p+3",
-    "V7000cGy[%]": "0x1.0aaaaaaaaaaafp+3",
+    "V6900cGy[%]": "0x1.4000000000009p+3",
+    "V7000cGy[%]": "0x1.0aaaaaaaaaab3p+3",
     "V7000cGy[cc]": "0x1.2000000000004p+1",
     "V700cGy[cc]": "0x1.8c00000000003p+4",
-    "V7400cGy[%]": "0x1.aaaaaaaaaaab1p+1",
+    "V7400cGy[%]": "0x1.aaaaaaaaaaab7p+1",
     "V7400cGy[cc]": "0x1.cccccccccccd3p-1",
     "V740cGy[cc]": "0x1.8c00000000003p+4",
-    "V7500cGy[%]": "0x1.aaaaaaaaaaab1p+0",
+    "V7500cGy[%]": "0x1.aaaaaaaaaaab7p+0",
     "V7500cGy[cc]": "0x1.cccccccccccd3p-2",
     "V7900cGy[%]": "0x0.0p+0",
     "V8000cGy[%]": "0x0.0p+0",
-    "V800cGy[%]": "0x1.6800000000004p+6",
+    "V800cGy[%]": "0x1.6800000000009p+6",
     "V800cGy[cc]": "0x1.84cccccccccd0p+4",
     "V840cGy[cc]": "0x1.84cccccccccd0p+4",
     "V900cGy[cc]": "0x1.84cccccccccd0p+4",
@@ -483,22 +483,22 @@
   ],
   "result": {
    "min_dose": "0x1.cd77a7fcf5af4p+9",
-   "max_dose": "0x1.a8def50020b7ep+12",
-   "mean_dose": "0x1.e1404e32dee60p+11",
-   "stdev_dose": "0x1.4ed21f412b248p+10",
-   "median_dose": "0x1.dabfbbbbbbbbbp+11",
+   "max_dose": "0x1.a8def50020b7fp+12",
+   "mean_dose": "0x1.e149ec31a24dfp+11",
+   "stdev_dose": "0x1.4d4361a075edep+10",
+   "median_dose": "0x1.dabfbd4f79b83p+11",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.d10624dd2f1aap+2",
-   "volume_cc": "0x1.d10624dd2f1adp+2",
+   "total_volume_cc": "0x1.ce6e978d4fdf5p+2",
+   "volume_cc": "0x1.ce6e978d4fdf7p+2",
    "metrics": {
     "D100%[cGy]": "0x1.cd77a7fcf5af4p+9",
-    "D95%[cGy]": "0x1.a23c276a12295p+10",
-    "D50%[cGy]": "0x1.dabfbbbbbbbbbp+11",
-    "D5%[cGy]": "0x1.79ff1a633fcdap+12",
-    "D1cc[cGy]": "0x1.52ef8b5378b53p+12",
-    "D0.03cc[cGy]": "0x1.a10eb240795cep+12",
-    "DMean[cGy]": "0x1.e1404e32dee60p+11",
-    "DMedian[cGy]": "0x1.dabfbbbbbbbbbp+11"
+    "D95%[cGy]": "0x1.a23caa14debeap+10",
+    "D50%[cGy]": "0x1.dabfbd4f79b83p+11",
+    "D5%[cGy]": "0x1.79fefbe248af2p+12",
+    "D1cc[cGy]": "0x1.52ef5be7d4c02p+12",
+    "D0.03cc[cGy]": "0x1.a10e86d7f3d56p+12",
+    "DMean[cGy]": "0x1.e149ec31a24dfp+11",
+    "DMedian[cGy]": "0x1.dabfbd4f79b83p+11"
    }
   },
   "warnings": []
@@ -511,18 +511,18 @@
    "D20cc[cGy]"
   ],
   "result": {
-   "min_dose": "0x1.76fffffff6399p+9",
-   "max_dose": "0x1.76fffffff639bp+9",
+   "min_dose": "0x1.76fffffff6398p+9",
+   "max_dose": "0x1.76fffffff639cp+9",
    "mean_dose": "0x1.76fffffff639ap+9",
-   "stdev_dose": "0x1.41375c126516cp-44",
-   "median_dose": "0x1.76fffffff639bp+9",
+   "stdev_dose": "0x1.7459c7ec830d8p-44",
+   "median_dose": "0x1.76fffffff639cp+9",
    "in_grid_fraction": "0x1.0000000000000p-1",
-   "total_volume_cc": "0x1.affffffffffffp+4",
-   "volume_cc": "0x1.affffffffffffp+3",
+   "total_volume_cc": "0x1.afffffffffff8p+4",
+   "volume_cc": "0x1.afffffffffff9p+3",
    "metrics": {
     "V500cGy[%]": "0x1.9000000000000p+6",
-    "V500cGy[cc]": "0x1.affffffffffffp+3",
-    "D95%[cGy]": "0x1.76fffffff639bp+9",
+    "V500cGy[cc]": "0x1.afffffffffff9p+3",
+    "D95%[cGy]": "0x1.76fffffff639cp+9",
     "D20cc[cGy]": null
    }
   },
@@ -542,14 +542,14 @@
    "DMean[cGy]"
   ],
   "result": {
-   "min_dose": "0x1.76fffffff6399p+9",
-   "max_dose": "0x1.76fffffff639bp+9",
+   "min_dose": "0x1.76fffffff6398p+9",
+   "max_dose": "0x1.76fffffff639cp+9",
    "mean_dose": "0x1.76fffffff639ap+9",
-   "stdev_dose": "0x1.41375c126516cp-44",
-   "median_dose": "0x1.76fffffff639bp+9",
-   "in_grid_fraction": "0x1.0000000000001p-1",
-   "total_volume_cc": "0x1.affffffffffffp+4",
-   "volume_cc": "0x1.b000000000000p+3",
+   "stdev_dose": "0x1.7459c7ec830d5p-44",
+   "median_dose": "0x1.76fffffff639cp+9",
+   "in_grid_fraction": "0x1.0000000000002p-1",
+   "total_volume_cc": "0x1.afffffffffff8p+4",
+   "volume_cc": "0x1.afffffffffffep+3",
    "metrics": {
     "DMean[cGy]": "0x1.76fffffff639ap+9"
    }
@@ -569,11 +569,11 @@
    "min_dose": "0x1.76fffffff6399p+9",
    "max_dose": "0x1.76fffffff639cp+9",
    "mean_dose": "0x1.76fffffff639ap+9",
-   "stdev_dose": "0x1.07ddc89593d9ap-44",
+   "stdev_dose": "0x1.07ddc89593daep-44",
    "median_dose": "0x1.76fffffff639cp+9",
-   "in_grid_fraction": "0x1.999999999999bp-4",
-   "total_volume_cc": "0x1.affffffffffffp+4",
-   "volume_cc": "0x1.599999999999ap+1",
+   "in_grid_fraction": "0x1.99999999999a2p-4",
+   "total_volume_cc": "0x1.afffffffffff8p+4",
+   "volume_cc": "0x1.599999999999cp+1",
    "metrics": {
     "DMean[cGy]": "0x1.76fffffff639ap+9"
    }
@@ -606,23 +606,23 @@
    "DMedian[cGy]"
   ],
   "result": {
-   "min_dose": "0x1.900000007f760p+7",
-   "max_dose": "0x1.180000009b392p+8",
-   "mean_dose": "0x1.e471c71d1ad06p+7",
-   "stdev_dose": "0x1.148eac74c0579p+5",
-   "median_dose": "0x1.b82aaaaaaaaabp+7",
+   "min_dose": "0x1.81000000ac2e6p+7",
+   "max_dose": "0x1.29800000670cbp+8",
+   "mean_dose": "0x1.e7c71c71f8359p+7",
+   "stdev_dose": "0x1.16fbea89f416ep+5",
+   "median_dose": "0x1.d133333333332p+7",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.ccccccccccccdp+1",
-   "volume_cc": "0x1.ccccccccccccep+1",
+   "total_volume_cc": "0x1.ccccccccccccfp+1",
+   "volume_cc": "0x1.cccccccccccd3p+1",
    "metrics": {
-    "D100%[cGy]": "0x1.900000007f760p+7",
-    "D95%[cGy]": "0x1.900b851eb851ep+7",
-    "D50%[cGy]": "0x1.b82aaaaaaaaabp+7",
-    "D5%[cGy]": "0x1.180000009b392p+8",
-    "D1cc[cGy]": "0x1.180000009b392p+8",
-    "D0.03cc[cGy]": "0x1.180000009b392p+8",
-    "DMean[cGy]": "0x1.e471c71d1ad06p+7",
-    "DMedian[cGy]": "0x1.b82aaaaaaaaabp+7"
+    "D100%[cGy]": "0x1.81000000ac2e6p+7",
+    "D95%[cGy]": "0x1.812e147ae1478p+7",
+    "D50%[cGy]": "0x1.d133333333332p+7",
+    "D5%[cGy]": "0x1.29800000670cbp+8",
+    "D1cc[cGy]": "0x1.109999999999ap+8",
+    "D0.03cc[cGy]": "0x1.29800000670cbp+8",
+    "DMean[cGy]": "0x1.e7c71c71f8359p+7",
+    "DMedian[cGy]": "0x1.d133333333332p+7"
    }
   },
   "warnings": []
@@ -638,22 +638,22 @@
    "V390cGy[cc]"
   ],
   "result": {
-   "min_dose": "0x1.239fffff73b76p+8",
-   "max_dose": "0x1.f85fffff98ebep+8",
-   "mean_dose": "0x1.8dfffffffb4a9p+8",
-   "stdev_dose": "0x1.551f866ce8899p+5",
-   "median_dose": "0x1.8de6666666665p+8",
+   "min_dose": "0x1.1920000080cacp+8",
+   "max_dose": "0x1.01700000042e4p+9",
+   "mean_dose": "0x1.8dfffffffba56p+8",
+   "stdev_dose": "0x1.5986f238f2f03p+5",
+   "median_dose": "0x1.8de6666666666p+8",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.999999999999ap+2",
-   "volume_cc": "0x1.999999999999bp+2",
+   "total_volume_cc": "0x1.999999999999dp+2",
+   "volume_cc": "0x1.999999999999fp+2",
    "metrics": {
-    "DMean[cGy]": "0x1.8dfffffffb4a9p+8",
-    "DMedian[cGy]": "0x1.8de6666666665p+8",
-    "D95%[cGy]": "0x1.47a666666665cp+8",
-    "D5%[cGy]": "0x1.d45999999999ap+8",
-    "D100%[cGy]": "0x1.239fffff73b76p+8",
-    "V390cGy[%]": "0x1.c5fffffffffdbp+5",
-    "V390cGy[cc]": "0x1.d0e5604189350p+1"
+    "DMean[cGy]": "0x1.8dfffffffba56p+8",
+    "DMedian[cGy]": "0x1.8de6666666666p+8",
+    "D95%[cGy]": "0x1.46ceeeeeeeeeep+8",
+    "D5%[cGy]": "0x1.d531111111112p+8",
+    "D100%[cGy]": "0x1.1920000080cacp+8",
+    "V390cGy[%]": "0x1.c52c000000006p+5",
+    "V390cGy[cc]": "0x1.d00c49ba5e35fp+1"
    }
   },
   "warnings": []
@@ -669,22 +669,22 @@
    "V390cGy[cc]"
   ],
   "result": {
-   "min_dose": "0x1.239fffff73b76p+8",
-   "max_dose": "0x1.f85fffff98ebep+8",
-   "mean_dose": "0x1.8dfffffffb4a9p+8",
-   "stdev_dose": "0x1.551f866ce8899p+5",
-   "median_dose": "0x1.8de6666666665p+8",
+   "min_dose": "0x1.1920000080cacp+8",
+   "max_dose": "0x1.01700000042e4p+9",
+   "mean_dose": "0x1.8dfffffffba56p+8",
+   "stdev_dose": "0x1.5986f238f2f03p+5",
+   "median_dose": "0x1.8de6666666666p+8",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.999999999999ap+2",
-   "volume_cc": "0x1.999999999999bp+2",
+   "total_volume_cc": "0x1.999999999999dp+2",
+   "volume_cc": "0x1.999999999999fp+2",
    "metrics": {
-    "DMean[cGy]": "0x1.8dfffffffb4a9p+8",
-    "DMedian[cGy]": "0x1.8de6666666665p+8",
-    "D95%[cGy]": "0x1.47a666666665cp+8",
-    "D5%[cGy]": "0x1.d45999999999ap+8",
-    "D100%[cGy]": "0x1.239fffff73b76p+8",
-    "V390cGy[%]": "0x1.c5fffffffffdbp+5",
-    "V390cGy[cc]": "0x1.d0e5604189350p+1"
+    "DMean[cGy]": "0x1.8dfffffffba56p+8",
+    "DMedian[cGy]": "0x1.8de6666666666p+8",
+    "D95%[cGy]": "0x1.46ceeeeeeeeeep+8",
+    "D5%[cGy]": "0x1.d531111111112p+8",
+    "D100%[cGy]": "0x1.1920000080cacp+8",
+    "V390cGy[%]": "0x1.c52c000000006p+5",
+    "V390cGy[cc]": "0x1.d00c49ba5e35fp+1"
    }
   },
   "warnings": []
@@ -700,22 +700,22 @@
    "V390cGy[cc]"
   ],
   "result": {
-   "min_dose": "0x1.239fffff73b76p+8",
-   "max_dose": "0x1.f85fffff98ebep+8",
-   "mean_dose": "0x1.8dfffffffb4a9p+8",
-   "stdev_dose": "0x1.551f866ce8899p+5",
-   "median_dose": "0x1.8de6666666665p+8",
+   "min_dose": "0x1.1920000080cacp+8",
+   "max_dose": "0x1.01700000042e4p+9",
+   "mean_dose": "0x1.8dfffffffba56p+8",
+   "stdev_dose": "0x1.5986f238f2f03p+5",
+   "median_dose": "0x1.8de6666666666p+8",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.999999999999ap+2",
-   "volume_cc": "0x1.999999999999bp+2",
+   "total_volume_cc": "0x1.999999999999dp+2",
+   "volume_cc": "0x1.999999999999fp+2",
    "metrics": {
-    "DMean[cGy]": "0x1.8dfffffffb4a9p+8",
-    "DMedian[cGy]": "0x1.8de6666666665p+8",
-    "D95%[cGy]": "0x1.47a666666665cp+8",
-    "D5%[cGy]": "0x1.d45999999999ap+8",
-    "D100%[cGy]": "0x1.239fffff73b76p+8",
-    "V390cGy[%]": "0x1.c5fffffffffdbp+5",
-    "V390cGy[cc]": "0x1.d0e5604189350p+1"
+    "DMean[cGy]": "0x1.8dfffffffba56p+8",
+    "DMedian[cGy]": "0x1.8de6666666666p+8",
+    "D95%[cGy]": "0x1.46ceeeeeeeeeep+8",
+    "D5%[cGy]": "0x1.d531111111112p+8",
+    "D100%[cGy]": "0x1.1920000080cacp+8",
+    "V390cGy[%]": "0x1.c52c000000006p+5",
+    "V390cGy[cc]": "0x1.d00c49ba5e35fp+1"
    }
   },
   "warnings": []
@@ -731,22 +731,22 @@
    "V390cGy[cc]"
   ],
   "result": {
-   "min_dose": "0x1.239fffff73b76p+8",
-   "max_dose": "0x1.f85fffff98ebep+8",
-   "mean_dose": "0x1.8dfffffffb4a9p+8",
-   "stdev_dose": "0x1.551f866ce8899p+5",
-   "median_dose": "0x1.8de6666666665p+8",
+   "min_dose": "0x1.1920000080cacp+8",
+   "max_dose": "0x1.01700000042e4p+9",
+   "mean_dose": "0x1.8dfffffffba56p+8",
+   "stdev_dose": "0x1.5986f238f2f03p+5",
+   "median_dose": "0x1.8de6666666666p+8",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.999999999999ap+2",
-   "volume_cc": "0x1.999999999999bp+2",
+   "total_volume_cc": "0x1.999999999999dp+2",
+   "volume_cc": "0x1.999999999999fp+2",
    "metrics": {
-    "DMean[cGy]": "0x1.8dfffffffb4a9p+8",
-    "DMedian[cGy]": "0x1.8de6666666665p+8",
-    "D95%[cGy]": "0x1.47a666666665cp+8",
-    "D5%[cGy]": "0x1.d45999999999ap+8",
-    "D100%[cGy]": "0x1.239fffff73b76p+8",
-    "V390cGy[%]": "0x1.c5fffffffffdbp+5",
-    "V390cGy[cc]": "0x1.d0e5604189350p+1"
+    "DMean[cGy]": "0x1.8dfffffffba56p+8",
+    "DMedian[cGy]": "0x1.8de6666666666p+8",
+    "D95%[cGy]": "0x1.46ceeeeeeeeeep+8",
+    "D5%[cGy]": "0x1.d531111111112p+8",
+    "D100%[cGy]": "0x1.1920000080cacp+8",
+    "V390cGy[%]": "0x1.c52c000000006p+5",
+    "V390cGy[cc]": "0x1.d00c49ba5e35fp+1"
    }
   },
   "warnings": []
@@ -762,22 +762,22 @@
    "V390cGy[cc]"
   ],
   "result": {
-   "min_dose": "0x1.239fffff73b76p+8",
-   "max_dose": "0x1.f85fffff98ebep+8",
-   "mean_dose": "0x1.8dfffffffb4a9p+8",
-   "stdev_dose": "0x1.551f866ce8899p+5",
-   "median_dose": "0x1.8de6666666665p+8",
+   "min_dose": "0x1.1920000080cacp+8",
+   "max_dose": "0x1.01700000042e4p+9",
+   "mean_dose": "0x1.8dfffffffba56p+8",
+   "stdev_dose": "0x1.5986f238f2f03p+5",
+   "median_dose": "0x1.8de6666666666p+8",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.999999999999ap+2",
-   "volume_cc": "0x1.999999999999bp+2",
+   "total_volume_cc": "0x1.999999999999dp+2",
+   "volume_cc": "0x1.999999999999fp+2",
    "metrics": {
-    "DMean[cGy]": "0x1.8dfffffffb4a9p+8",
-    "DMedian[cGy]": "0x1.8de6666666665p+8",
-    "D95%[cGy]": "0x1.47a666666665cp+8",
-    "D5%[cGy]": "0x1.d45999999999ap+8",
-    "D100%[cGy]": "0x1.239fffff73b76p+8",
-    "V390cGy[%]": "0x1.c5fffffffffdbp+5",
-    "V390cGy[cc]": "0x1.d0e5604189350p+1"
+    "DMean[cGy]": "0x1.8dfffffffba56p+8",
+    "DMedian[cGy]": "0x1.8de6666666666p+8",
+    "D95%[cGy]": "0x1.46ceeeeeeeeeep+8",
+    "D5%[cGy]": "0x1.d531111111112p+8",
+    "D100%[cGy]": "0x1.1920000080cacp+8",
+    "V390cGy[%]": "0x1.c52c000000006p+5",
+    "V390cGy[cc]": "0x1.d00c49ba5e35fp+1"
    }
   },
   "warnings": []
@@ -793,22 +793,22 @@
    "V390cGy[cc]"
   ],
   "result": {
-   "min_dose": "0x1.239fffff73b76p+8",
-   "max_dose": "0x1.f85fffff98ebep+8",
-   "mean_dose": "0x1.8dfffffffb4a9p+8",
-   "stdev_dose": "0x1.551f866ce8899p+5",
-   "median_dose": "0x1.8de6666666665p+8",
+   "min_dose": "0x1.1920000080cacp+8",
+   "max_dose": "0x1.01700000042e4p+9",
+   "mean_dose": "0x1.8dfffffffba56p+8",
+   "stdev_dose": "0x1.5986f238f2f03p+5",
+   "median_dose": "0x1.8de6666666666p+8",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.999999999999ap+2",
-   "volume_cc": "0x1.999999999999bp+2",
+   "total_volume_cc": "0x1.999999999999dp+2",
+   "volume_cc": "0x1.999999999999fp+2",
    "metrics": {
-    "DMean[cGy]": "0x1.8dfffffffb4a9p+8",
-    "DMedian[cGy]": "0x1.8de6666666665p+8",
-    "D95%[cGy]": "0x1.47a666666665cp+8",
-    "D5%[cGy]": "0x1.d45999999999ap+8",
-    "D100%[cGy]": "0x1.239fffff73b76p+8",
-    "V390cGy[%]": "0x1.c5fffffffffdbp+5",
-    "V390cGy[cc]": "0x1.d0e5604189350p+1"
+    "DMean[cGy]": "0x1.8dfffffffba56p+8",
+    "DMedian[cGy]": "0x1.8de6666666666p+8",
+    "D95%[cGy]": "0x1.46ceeeeeeeeeep+8",
+    "D5%[cGy]": "0x1.d531111111112p+8",
+    "D100%[cGy]": "0x1.1920000080cacp+8",
+    "V390cGy[%]": "0x1.c52c000000006p+5",
+    "V390cGy[cc]": "0x1.d00c49ba5e35fp+1"
    }
   },
   "warnings": []
@@ -824,22 +824,22 @@
    "V390cGy[cc]"
   ],
   "result": {
-   "min_dose": "0x1.239fffff73b76p+8",
-   "max_dose": "0x1.f85fffff98ebep+8",
-   "mean_dose": "0x1.8dfffffffb4a9p+8",
-   "stdev_dose": "0x1.551f866ce8899p+5",
-   "median_dose": "0x1.8de6666666665p+8",
+   "min_dose": "0x1.1920000080cacp+8",
+   "max_dose": "0x1.01700000042e4p+9",
+   "mean_dose": "0x1.8dfffffffba56p+8",
+   "stdev_dose": "0x1.5986f238f2f03p+5",
+   "median_dose": "0x1.8de6666666666p+8",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.999999999999ap+2",
-   "volume_cc": "0x1.999999999999bp+2",
+   "total_volume_cc": "0x1.999999999999dp+2",
+   "volume_cc": "0x1.999999999999fp+2",
    "metrics": {
-    "DMean[cGy]": "0x1.8dfffffffb4a9p+8",
-    "DMedian[cGy]": "0x1.8de6666666665p+8",
-    "D95%[cGy]": "0x1.47a666666665cp+8",
-    "D5%[cGy]": "0x1.d45999999999ap+8",
-    "D100%[cGy]": "0x1.239fffff73b76p+8",
-    "V390cGy[%]": "0x1.c5fffffffffdbp+5",
-    "V390cGy[cc]": "0x1.d0e5604189350p+1"
+    "DMean[cGy]": "0x1.8dfffffffba56p+8",
+    "DMedian[cGy]": "0x1.8de6666666666p+8",
+    "D95%[cGy]": "0x1.46ceeeeeeeeeep+8",
+    "D5%[cGy]": "0x1.d531111111112p+8",
+    "D100%[cGy]": "0x1.1920000080cacp+8",
+    "V390cGy[%]": "0x1.c52c000000006p+5",
+    "V390cGy[cc]": "0x1.d00c49ba5e35fp+1"
    }
   },
   "warnings": []
@@ -856,23 +856,23 @@
    "DMedian[cGy]"
   ],
   "result": {
-   "min_dose": "0x1.2b0000013edb4p+6",
-   "max_dose": "0x1.a97ffffffb4bbp+7",
-   "mean_dose": "0x1.1160ea0ea3a9cp+7",
-   "stdev_dose": "0x1.ea71d8b2e87aep+4",
-   "median_dose": "0x1.0a7bbbbbbbbbbp+7",
+   "min_dose": "0x1.15ffffff85dddp+6",
+   "max_dose": "0x1.b4000000680a6p+7",
+   "mean_dose": "0x1.115dc9e5c552fp+7",
+   "stdev_dose": "0x1.ed9ce8a6fc8d4p+4",
+   "median_dose": "0x1.0b01158395ee6p+7",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.c000000000001p+2",
-   "volume_cc": "0x1.c000000000002p+2",
+   "total_volume_cc": "0x1.bf353f7ced916p+2",
+   "volume_cc": "0x1.bf353f7ced91ap+2",
    "metrics": {
-    "D100%[cGy]": "0x1.2b0000013edb4p+6",
-    "D95%[cGy]": "0x1.6f08888888888p+6",
-    "D50%[cGy]": "0x1.0a7bbbbbbbbbbp+7",
-    "D5%[cGy]": "0x1.7e69696969696p+7",
-    "D1cc[cGy]": "0x1.5d73333333333p+7",
-    "D0.03cc[cGy]": "0x1.9b80000000000p+7",
-    "DMean[cGy]": "0x1.1160ea0ea3a9cp+7",
-    "DMedian[cGy]": "0x1.0a7bbbbbbbbbbp+7"
+    "D100%[cGy]": "0x1.15ffffff85dddp+6",
+    "D95%[cGy]": "0x1.6e0d693156932p+6",
+    "D50%[cGy]": "0x1.0b01158395ee6p+7",
+    "D5%[cGy]": "0x1.7e2bf9a0e1bc3p+7",
+    "D1cc[cGy]": "0x1.5d2c16c16c16cp+7",
+    "D0.03cc[cGy]": "0x1.9d2e3ec2e3ec3p+7",
+    "DMean[cGy]": "0x1.115dc9e5c552fp+7",
+    "DMedian[cGy]": "0x1.0b01158395ee6p+7"
    }
   },
   "warnings": []
@@ -883,14 +883,14 @@
    "DMean[cGy]"
   ],
   "result": {
-   "min_dose": "0x1.76fffffff6399p+9",
-   "max_dose": "0x1.76fffffff639bp+9",
+   "min_dose": "0x1.76fffffff6398p+9",
+   "max_dose": "0x1.76fffffff639cp+9",
    "mean_dose": "0x1.76fffffff639ap+9",
-   "stdev_dose": "0x1.41375c126516cp-44",
-   "median_dose": "0x1.76fffffff639bp+9",
+   "stdev_dose": "0x1.7459c7ec830d8p-44",
+   "median_dose": "0x1.76fffffff639cp+9",
    "in_grid_fraction": "0x1.0000000000000p-1",
-   "total_volume_cc": "0x1.affffffffffffp+4",
-   "volume_cc": "0x1.affffffffffffp+3",
+   "total_volume_cc": "0x1.afffffffffff8p+4",
+   "volume_cc": "0x1.afffffffffff9p+3",
    "metrics": {
     "D20cc[cGy]": null,
     "DMean[cGy]": "0x1.76fffffff639ap+9"
@@ -912,14 +912,14 @@
    "DMean[cGy]"
   ],
   "result": {
-   "min_dose": "0x1.76fffffff6399p+9",
-   "max_dose": "0x1.76fffffff639bp+9",
+   "min_dose": "0x1.76fffffff6398p+9",
+   "max_dose": "0x1.76fffffff639cp+9",
    "mean_dose": "0x1.76fffffff639ap+9",
-   "stdev_dose": "0x1.41375c126516cp-44",
-   "median_dose": "0x1.76fffffff639bp+9",
+   "stdev_dose": "0x1.7459c7ec830d8p-44",
+   "median_dose": "0x1.76fffffff639cp+9",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.affffffffffffp+4",
-   "volume_cc": "0x1.affffffffffffp+4",
+   "total_volume_cc": "0x1.afffffffffff8p+4",
+   "volume_cc": "0x1.afffffffffff9p+4",
    "metrics": {
     "DMean[cGy]": "0x1.76fffffff639ap+9"
    }
@@ -1043,17 +1043,17 @@
     "D95%[cGy]"
    ],
    "result": {
-    "min_dose": "0x1.76fffffff6399p+9",
-    "max_dose": "0x1.76fffffff639bp+9",
+    "min_dose": "0x1.76fffffff6398p+9",
+    "max_dose": "0x1.76fffffff639cp+9",
     "mean_dose": "0x1.76fffffff639ap+9",
-    "stdev_dose": "0x1.41375c126516cp-44",
-    "median_dose": "0x1.76fffffff639bp+9",
+    "stdev_dose": "0x1.7459c7ec830d2p-44",
+    "median_dose": "0x1.76fffffff639cp+9",
     "in_grid_fraction": "0x1.0000000000000p+0",
-    "total_volume_cc": "0x1.3333333333333p+2",
-    "volume_cc": "0x1.3333333333333p+2",
+    "total_volume_cc": "0x1.3333333333335p+2",
+    "volume_cc": "0x1.3333333333337p+2",
     "metrics": {
      "DMean[cGy]": "0x1.76fffffff639ap+9",
-     "D95%[cGy]": "0x1.76fffffff639bp+9"
+     "D95%[cGy]": "0x1.76fffffff639cp+9"
     }
    },
    "warnings": []
@@ -1159,17 +1159,17 @@
     "D95%[cGy]"
    ],
    "result": {
-    "min_dose": "0x1.76fffffff6399p+9",
-    "max_dose": "0x1.76fffffff639bp+9",
+    "min_dose": "0x1.76fffffff6398p+9",
+    "max_dose": "0x1.76fffffff639cp+9",
     "mean_dose": "0x1.76fffffff639ap+9",
-    "stdev_dose": "0x1.41375c126516cp-44",
-    "median_dose": "0x1.76fffffff639bp+9",
+    "stdev_dose": "0x1.7459c7ec830d2p-44",
+    "median_dose": "0x1.76fffffff639cp+9",
     "in_grid_fraction": "0x1.0000000000000p+0",
-    "total_volume_cc": "0x1.3333333333333p+2",
-    "volume_cc": "0x1.3333333333333p+2",
+    "total_volume_cc": "0x1.3333333333335p+2",
+    "volume_cc": "0x1.3333333333337p+2",
     "metrics": {
      "DMean[cGy]": "0x1.76fffffff639ap+9",
-     "D95%[cGy]": "0x1.76fffffff639bp+9"
+     "D95%[cGy]": "0x1.76fffffff639cp+9"
     }
    },
    "warnings": []
@@ -1215,14 +1215,14 @@
    "DMean[cGy]"
   ],
   "result": {
-   "min_dose": "0x1.76fffffff6397p+9",
+   "min_dose": "0x1.76fffffff6398p+9",
    "max_dose": "0x1.76fffffff639cp+9",
    "mean_dose": "0x1.76fffffff639ap+9",
-   "stdev_dose": "0x1.10f5c9785bfb9p-43",
+   "stdev_dose": "0x1.647f8f5a223f1p-44",
    "median_dose": "0x1.76fffffff639cp+9",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.f2c8b43958108p+1",
-   "volume_cc": "0x1.f2c8b43958108p+1",
+   "total_volume_cc": "0x1.de5a60d4562e4p+1",
+   "volume_cc": "0x1.de5a60d4562e6p+1",
    "metrics": {
     "DMean[cGy]": "0x1.76fffffff639ap+9"
    }
@@ -1237,11 +1237,11 @@
    "min_dose": "0x1.76fffffff6399p+9",
    "max_dose": "0x1.76fffffff639cp+9",
    "mean_dose": "0x1.76fffffff639ap+9",
-   "stdev_dose": "0x1.07ddc89593db5p-44",
+   "stdev_dose": "0x1.07ddc89593da6p-44",
    "median_dose": "0x1.76fffffff639cp+9",
    "in_grid_fraction": "0x1.0000000000000p-1",
-   "total_volume_cc": "0x1.32ca57a786c22p+1",
-   "volume_cc": "0x1.32ca57a786c21p+0",
+   "total_volume_cc": "0x1.32ca57a786c23p+1",
+   "volume_cc": "0x1.32ca57a786c23p+0",
    "metrics": {
     "DMean[cGy]": "0x1.76fffffff639ap+9"
    }
