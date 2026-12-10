@@ -20,7 +20,7 @@ import pytest
 from rt_dvh import compute as dvh_compute
 from rt_dvh.compute import DVHSkip, WarningCode, compute_dvh
 from rt_dvh.dose_grid import DoseGrid
-from rt_dvh.testing.phantoms import box_contours
+from rt_dvh.testing.phantoms import box_contours, sphere_contours
 
 Z_MESSAGE = "z_sampling must be 'auto' or 'plane'"
 SHAPE_MESSAGE = "shape must be 'interpolate' or 'extrude'"
@@ -317,3 +317,47 @@ class TestZTent:
         res = compute_dvh(_cylinder(1.0), _tent_grid(), _tent_metrics(), **LEGACY)
         closed, _ = _tent_expectations(res, 1.0)
         assert res.metrics["D0.03cc[cGy]"] >= closed["D0.03cc[cGy]"] + 10.0
+
+
+class _DuckGrid:
+    """Only the v0.1.x grid contract: ``z``, ``contains`` and ``sample`` (no ``_locate``, ``x``, ``y`` or ``dose_cgy``)."""
+
+    __slots__ = ("_g", "samples")
+
+    def __init__(self, grid):
+        self._g, self.samples = grid, 0
+
+    @property
+    def z(self):
+        return self._g.z
+
+    def contains(self, points, *, z_tol_mm):
+        return self._g.contains(points, z_tol_mm=z_tol_mm)
+
+    def sample(self, points, *, z_tol_mm):
+        self.samples += 1
+        return self._g.sample(points, z_tol_mm=z_tol_mm)
+
+
+class TestDuckTypedGrid:
+    """#28: a grid object that is not a ``DoseGrid`` falls back to ``grid.sample`` with the same doses, bit for bit."""
+
+    @pytest.mark.parametrize("z_sampling", ["auto", "plane"])
+    @pytest.mark.parametrize("shape", ["interpolate", "extrude"])
+    def test_same_result_as_dose_grid(self, z_sampling, shape):
+        ax = np.arange(-12.0, 12.01, 1.5)
+        frames = np.arange(-1.0, 25.01, 2.5)
+        zz, yy, xx = np.meshgrid(frames, ax, ax, indexing="ij")
+        grid = DoseGrid(dose_cgy=4000.0 + 30.0 * xx - 17.0 * yy + 55.0 * zz + 3.0 * xx * zz, x=ax, y=ax, z=frames,
+                        pixel_spacing=(1.5, 1.5))
+        contours = [c.points for c in sphere_contours((0.5, -0.5, 12.0), 8.0, plane_spacing=2.5)]
+        metrics = ["D0.03cc[cGy]", "D95%[cGy]", "V4000cGy[cc]", "DMean[cGy]"]
+        duck = _DuckGrid(grid)
+        a = compute_dvh(contours, grid, metrics, z_sampling=z_sampling, shape=shape)
+        b = compute_dvh(contours, duck, metrics, z_sampling=z_sampling, shape=shape)
+        assert duck.samples > 0
+        for name in ("min_dose_cgy", "max_dose_cgy", "mean_dose_cgy", "stdev_dose_cgy", "median_dose_cgy",
+                     "in_grid_fraction", "total_volume_cc", "in_grid_volume_cc"):
+            assert getattr(a, name) == getattr(b, name), name
+        assert a.metrics == b.metrics
+        assert a.warnings == b.warnings
