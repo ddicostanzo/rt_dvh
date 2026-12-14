@@ -6,6 +6,20 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.2.2] - 2026-12-14
+
+### Fixed
+- `read_dose_grid` rejects an RTDOSE whose `BitsStored` differs from `BitsAllocated`, or whose `HighBit` is not
+  `BitsStored - 1`, with the existing `PIXEL_FORMAT` reason (#19). Before, both were ignored, so non-zero unused high
+  bits were scaled as dose. The RT Dose module requires both equalities. A missing `BitsStored` or `HighBit` is still
+  accepted, as before.
+- Tests: 16- and 32-bit, unsigned and signed, little- and big-endian round trips in `tests/test_dose_grid.py`.
+
+### Numeric changes
+- New skip: an RTDOSE with `BitsStored != BitsAllocated` or `HighBit != BitsStored - 1` now gives
+  `DoseGridResult.reason == PIXEL_FORMAT` instead of a grid. README Conventions (Dose grid) says so. Files that meet
+  the RT Dose module give the same doses as in v0.2.1; the golden corpus is unchanged.
+
 ## [0.2.1] - 2026-12-10
 
 ### Fixed

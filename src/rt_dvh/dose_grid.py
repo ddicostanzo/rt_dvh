@@ -217,8 +217,14 @@ def _parse(ds, policy: DosePolicy) -> DoseGrid:
     # pixels
     spp = int(ds.get("SamplesPerPixel", 1) or 1)
     ts = getattr(getattr(ds, "file_meta", None), "TransferSyntaxUID", None)
-    dtype = _DTYPES.get((int(ds.get("BitsAllocated", 0) or 0), int(ds.get("PixelRepresentation", 0) or 0)))
-    if spp != 1 or dtype is None or (ts is not None and ts.is_compressed):
+    bits = int(ds.get("BitsAllocated", 0) or 0)
+    dtype = _DTYPES.get((bits, int(ds.get("PixelRepresentation", 0) or 0)))
+    # every allocated bit must be stored (RT Dose module): unused high bits would scale as dose; absent tags pass
+    stored = ds.get("BitsStored")
+    stored = bits if stored is None or stored == "" else int(stored)
+    high = ds.get("HighBit")
+    if (spp != 1 or dtype is None or (ts is not None and ts.is_compressed) or stored != bits
+            or (high is not None and high != "" and int(high) != stored - 1)):
         raise _Reject(PIXEL_FORMAT)
     raw = ds.get("PixelData")
     if not isinstance(raw, (bytes, bytearray)):

@@ -77,6 +77,46 @@ class TestDoseValues:
         assert all(type(v) is float for v in res.grid.pixel_spacing)
 
 
+class TestBitDepth:
+    """#19: the RT Dose module requires BitsStored == BitsAllocated and HighBit == BitsStored - 1."""
+
+    @pytest.mark.parametrize("bits", [16, 32])
+    @pytest.mark.parametrize("signed", [False, True])
+    @pytest.mark.parametrize("big_endian", [False, True])
+    def test_round_trip(self, tmp_path, bits, signed, big_endian):
+        from pydicom.uid import ExplicitVRBigEndian
+
+        ds = dcmread(_build(tmp_path, bits_allocated=bits))  # stored pixel = flat index, scaling 0.01 Gy
+        if signed:
+            ds.PixelRepresentation = 1
+        if big_endian:
+            values = np.frombuffer(ds.PixelData, dtype=f"<u{bits // 8}")
+            ds.file_meta.TransferSyntaxUID = ExplicitVRBigEndian
+            ds.PixelData = values.astype(f">u{bits // 8}").tobytes()
+        res = read_dose_grid(ds)
+        assert res.reason is None
+        assert res.grid.dose_cgy.ravel().tolist() == [float(i) for i in range(_cube().size)]
+
+    @pytest.mark.parametrize("bits", [16, 32])
+    def test_bits_stored_below_bits_allocated_rejected(self, tmp_path, bits):
+        ds = dcmread(_build(tmp_path, bits_allocated=bits))
+        ds.BitsStored, ds.HighBit = bits - 4, bits - 5
+        raw = bytearray(ds.PixelData)
+        raw[bits // 8 - 1] |= 0xF0  # garbage in the unused high bits of the first pixel (little endian)
+        ds.PixelData = bytes(raw)
+        assert _rejected(read_dose_grid(ds)) == dose_grid.PIXEL_FORMAT
+
+    def test_high_bit_not_bits_stored_minus_one_rejected(self, tmp_path):
+        ds = dcmread(_build(tmp_path))
+        ds.HighBit = 30
+        assert _rejected(read_dose_grid(ds)) == dose_grid.PIXEL_FORMAT
+
+    def test_missing_bits_stored_and_high_bit_accepted(self, tmp_path):
+        ds = dcmread(_build(tmp_path))
+        del ds.BitsStored, ds.HighBit
+        assert read_dose_grid(ds).reason is None
+
+
 class TestRejections:
     @pytest.mark.parametrize("kw", [
         {"dose_type": "ERROR"},
