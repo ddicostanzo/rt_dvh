@@ -16,7 +16,7 @@ contour reader, a contour rasterizer, a streaming dose histogram, and a small DV
 ## Install
 
 ```bash
-uv add "rt_dvh @ git+https://github.com/ddicostanzo/rt_dvh@v0.2.1"
+uv add "rt_dvh @ git+https://github.com/ddicostanzo/rt_dvh@v0.2.2"
 ```
 
 ## Usage
@@ -50,7 +50,7 @@ These conventions define the numbers. A change to any of them is a numeric chang
 | Topic | Convention |
 |---|---|
 | Units | Coordinates in mm (patient space), dose in cGy, volume in cc. |
-| Dose grid | RTDOSE is accepted only when it is axis-aligned, has `DoseSummationType` PLAN, `DoseType` PHYSICAL or EFFECTIVE, and `DoseUnits` GY. Axes are made ascending, and flipped or descending grids are normalized. Dose is `pixel x DoseGridScaling`, converted to cGy and capped at `MAX_DOSE_CGY` (100,000 cGy). Rejections are `DoseGridResult.reason` strings. |
+| Dose grid | RTDOSE is accepted only when it is axis-aligned, has `DoseSummationType` PLAN, `DoseType` PHYSICAL or EFFECTIVE, and `DoseUnits` GY, with uncompressed pixels whose `BitsStored` equals `BitsAllocated` and `HighBit` is `BitsStored - 1` (each checked when present). Axes are made ascending, and flipped or descending grids are normalized. Dose is `pixel x DoseGridScaling`, converted to cGy and capped at `MAX_DOSE_CGY` (100,000 cGy). Rejections are `DoseGridResult.reason` strings. |
 | Dose sampling | Trilinear: bilinear in plane and linear in z between frames. There is no extrapolation outside the span of voxel centres, apart from the z-end tolerance and the end-frame clamp in z (constant dose for up to half a slab beyond the end frame, see Grid ends in z). In z, `z_sampling="auto"` (default) samples the dose through each plane's slab: the slab (thickness t mm, see Slab thickness) is split into n = max(1, ceil(t / `sample_mm` - 1e-9)) sub-slabs of thickness t / n mm, each sampled at its centre and weighted by its own thickness. `z_sampling="plane"` samples every sub-slab at the contour plane's z (v0.1.9 behaviour). With 2 mm planes and the default `sample_mm` of 0.5 mm, n = 4. Cost: n grows as slab thickness / `sample_mm`, so halving `sample_mm` doubles n and the in-plane sample count grows 4x: about 8x in total. |
 | Contours | Only usable `CLOSED_PLANAR` contours are kept: at least 3 points, finite, and a z spread of at most 0.01 mm. Dropped contours are counted, never named. |
 | Planes | Contours are sorted by z (each contour's mean z). A contour starts a new plane when its z is more than `plane_tol_mm` (0.05 mm) above the first z of the current plane, so no plane spans more than `plane_tol_mm` and a chain of small gaps does not merge into one plane. A plane is sampled at the mean z of its contours. |
