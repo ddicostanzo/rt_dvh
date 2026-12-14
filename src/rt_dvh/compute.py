@@ -269,10 +269,18 @@ class _ColumnSampler:
     four in-plane corner doses of a dose frame are done once and reused for every height. ``at(height)`` then forms the
     same eight terms ``wz * wy * wx * d`` and adds them in the same order as ``DoseGrid.sample``, so the doses are
     equal bit for bit. The points must lie in the grid (x, y and height within the axes); ``DoseGrid.contains`` decides.
+
+    A ``grid`` that is not a ``DoseGrid`` (a duck-typed wrapper with only ``z``, ``contains`` and ``sample``) is served
+    by ``grid.sample`` at every height instead, with the same doses.
     """
 
     def __init__(self, grid: DoseGrid, x: np.ndarray, y: np.ndarray, z_tol_mm: float) -> None:
         self._grid, self._z_tol = grid, z_tol_mm
+        self.size = len(x)
+        if not isinstance(grid, DoseGrid):
+            self._xy: tuple[np.ndarray, np.ndarray] | None = (x, y)
+            return
+        self._xy = None
         ix, tx, _ = grid._locate(grid.x, x)
         iy, ty, _ = grid._locate(grid.y, y)
         jx, jy = np.minimum(ix + 1, len(grid.x) - 1), np.minimum(iy + 1, len(grid.y) - 1)
@@ -281,7 +289,6 @@ class _ColumnSampler:
         self._wy = (1 - ty, ty)
         self._wx = (1 - tx, tx)
         self._frames: dict[int, tuple[np.ndarray, ...]] = {}
-        self.size = len(x)
 
     def _corners(self, kz: int) -> tuple[np.ndarray, ...]:
         if kz not in self._frames:
@@ -292,6 +299,8 @@ class _ColumnSampler:
     def at(self, height: float) -> np.ndarray:
         """Trilinear dose (cGy) of every point at patient z ``height`` (clamped like ``DoseGrid.sample``)."""
         grid = self._grid
+        if self._xy is not None:
+            return grid.sample(np.column_stack([*self._xy, np.full(self.size, height)]), z_tol_mm=self._z_tol)
         iz, tz, _ = grid._locate(grid.z, np.array([height]), self._z_tol)
         iz, tz = int(iz[0]), tz[0]
         jz = min(iz + 1, len(grid.z) - 1)
@@ -462,7 +471,8 @@ def compute_dvh(
         ``(N, 3)`` arrays in mm, normally a ``ContourSet`` from ``read_contours`` (its ``contours`` are used);
         arrays with fewer than 3 points are ignored.
     grid : DoseGrid
-        Accepted dose grid.
+        Accepted dose grid. Another object works if it has ``z`` (ascending frame z, mm) and ``DoseGrid``'s
+        ``contains`` and ``sample``; it is then sampled only through ``sample``, with the same doses (slower).
     objectives : iterable of str, optional
         Metric strings; every one must parse (``MetricParseError`` otherwise, raised only when a DVH is computed).
     sample_mm : float, optional

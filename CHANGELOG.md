@@ -6,6 +6,18 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.2.1] - 2026-12-10
+
+### Fixed
+- `compute_dvh` accepts a duck-typed `grid` again (#28). Since v0.2.0 the sub-slab dose sampler read `DoseGrid`'s
+  private `_locate` and its `x`, `y` and `dose_cgy`, so a wrapper with only `z`, `contains` and `sample` (the v0.1.x
+  contract) raised `AttributeError` with `z_sampling="auto"` or `shape="interpolate"`. A grid that is not a
+  `DoseGrid` is now sampled through its `sample` at every sub-slab height. The `grid` docstring states the contract.
+
+### Numeric changes
+- None. A `DoseGrid` takes the same path as in v0.2.0, and the fallback gives the same doses bit for bit (the sampler
+  was already bit-identical to `DoseGrid.sample`); a test pins this in all four `z_sampling`/`shape` combinations.
+
 ## [0.2.0] - 2026-12-10
 
 `compute_dvh` samples the dose through each plane's slab and interpolates the shape between planes, both by default.
