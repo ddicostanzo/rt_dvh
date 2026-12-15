@@ -22,11 +22,11 @@ v0.1.9 numbers bit for bit.
   Before, both slabs stopped at median / 2, so a linked gap wider than the median was left partly covered by no slab.
   Linking uses the same predicate and tolerance as the slab rule, so a gap up to 0.05 mm above 1.5 x the median is now
   linked, and u stays below 0.5 from each side.
-- README Conventions (Slab thickness, Shape between planes, Keyword combinations) and the `compute_dvh` docstrings
-  describe the new rule, its limits (a 2x spacing change where the thinner spacing is the majority reads as a
-  disconnection; when half or more of the gaps are large the median rises toward them, so a gap between pieces or a
-  missing slice up to 1.5 x that median plus 0.05 mm is filled in full, e.g. planes at 0, 2, 6 mm or at 0, 2, 4, 10,
-  16 mm) and the legacy exception.
+- README Conventions (Slab thickness, Shape between planes, Keyword combinations) describe the new rule, its limits (a
+  2x spacing change where the thinner spacing is the majority reads as a disconnection; when half or more of the gaps
+  are large the median rises toward them, so a gap between pieces or a missing slice up to 1.5 x that median plus
+  0.05 mm is filled in full, e.g. planes at 0, 2, 6 mm or at 0, 2, 4, 10, 16 mm) and the legacy exception. The
+  `compute_dvh` and slab-helper docstrings state the rule, the tolerance and the legacy exception.
 - Tests: analytic mixed-spacing box (exact volume in every mode, exact mean dose on a z-linear field), slab-helper cases
   with hard-coded values (the 1.5 x boundary, the 0.05 mm tolerance, decimal-string, float32 and shifted-plane z, the
   few-plane pin), and the legacy cap pinned.

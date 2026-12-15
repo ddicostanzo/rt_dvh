@@ -260,3 +260,33 @@ numpy 2.5.5:
 No DICOM file was added.
 
 Group 5 has no separate wave review: it is verification only, with no code or doc change beyond this entry.
+
+## review-integration
+
+Step 2.8: there is a single serial chain, so the cross-group seams (code, tests, golden, docs) were covered by the wave
+4 reviewer, who checked the README and CHANGELOG against the code and the decoded golden diff. No separate seams
+remained.
+
+## review-loop-pass-1
+
+One review round: /code-review (high) over the PR #31 diff, and the spec-axis check against plan.json.
+
+- **Spec axis:** no BLOCKING finding; every criterion is met. Three items were deferred and filed in #32: the
+  two-cube test in one mode only, the halves for [0, 2, 8.3] asserted only through thickness, and two docstring lines
+  over 120 columns. Review-2 note 1 (internal slab boundaries in the mean-dose test) is also in #32.
+- **CR-1 (important, treated as BLOCKING because it is clinical-output documentation):** the docs limited the
+  weak-median effect to two gaps. In general, whenever half or more of the gaps are large, the median rises, so a gap
+  between pieces or a missing slice can count as connected. Fixed in 444c1cc. The user's decision (keep np.median and
+  document) stands, so the fix is the README and CHANGELOG wording plus two pinning tests (`weak_median_many_planes`
+  and `weak_median_two_pieces`). The algorithmic options are recorded in #33.
+- **CR-2 (nit, security/privacy):** local venv paths containing the Windows login were in findings.md on a public
+  repo. Fixed in 4bd87a6. They remain in the pushed history of the feature branch until the branch is deleted, and in
+  the PR's commit list.
+
+## review-loop-pass-1-verify
+
+The verification pass, over the fixes only, verified CR-1 and CR-2 (every number recomputed; the new tests pass).
+One wording nit from it was applied: the CHANGELOG claimed the docstrings describe the limits, which only the README
+does.
+
+Result: CLEAN.
