@@ -6,6 +6,69 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.3.0] - 2026-12-15
+
+A structure whose plane spacing changes (for example 2 mm planes with a 3 mm region) no longer loses volume in the
+wider region. The default mode and every other non-legacy mode change; `z_sampling="plane", shape="extrude"` keeps the
+v0.1.9 numbers bit for bit.
+
+### Fixed
+- Slab half-gaps are no longer capped at half the median plane spacing when the gap is connected (#17). A gap is
+  connected when it is at most 1.5 x the median gap plus 0.05 mm (fixed `_GAP_TOL_MM`, not `plane_tol_mm`). A connected
+  gap gives its real half-gap (gap / 2) to each slab; a disconnected gap (separate pieces) still gives half the median,
+  so a z-gap between pieces adds no phantom volume. Before, planes at 0, 2, 8 mm read 3.6 cc where the real stack is
+  4.8 cc (the 6 mm gap counted as 4 mm), silently shifting every volume-weighted metric.
+- In `shape="interpolate"` mode, a linked gap (at most 1.5 x the median) is now covered in full by its two slabs.
+  Before, both slabs stopped at median / 2, so a linked gap wider than the median was left partly covered by no slab.
+  Linking uses the same predicate and tolerance as the slab rule, so a gap up to 0.05 mm above 1.5 x the median is now
+  linked, and u stays below 0.5 from each side.
+- README Conventions (Slab thickness, Shape between planes, Keyword combinations) and the `compute_dvh` docstrings
+  describe the new rule, its limits (a 2x spacing change reads as a disconnection; with two gaps the median is their
+  mean, so planes at 0, 2, 6 mm fill their 4 mm gap) and the legacy exception.
+- Tests: analytic mixed-spacing box (exact volume in every mode, exact mean dose on a z-linear field), slab-helper cases
+  with hard-coded values (the 1.5 x boundary, the 0.05 mm tolerance, decimal-string, float32 and shifted-plane z, the
+  few-plane pin), and the legacy cap pinned.
+
+### Numeric changes
+- Larger volumes for a gap in (median, 1.5 x median + 0.05 mm] in the default and every other non-legacy mode
+  (`("auto", "interpolate")`, `("plane", "interpolate")`, `("auto", "extrude")`): the gap counts in full instead of at
+  the median. For planes at 0, 2, 8 mm the volume rises from 3.6 cc to 4.8 cc. Dx%, Dx cc, Vx, mean, median and the
+  other volume-weighted metrics move with it.
+- Full slab coverage of linked gaps in interpolate mode: the z band between median / 2 and the half-gap of each linked
+  gap, which no slab covered, now adds volume, and the sub-slab blend factor u reaches just below 0.5 from each side
+  (it was at most 1/3 at a gap of 1.5 x the median).
+- The 0.05 mm tolerance applies to the slab rule and to shape linking: a gap up to 0.05 mm above 1.5 x the median
+  counts as connected and linked, and adds a negligible volume.
+- End-plane growth: an end plane next to a wider connected gap extends by that gap's half-gap on both sides (for
+  example 1.5 mm for a 3 mm gap in a 2 mm stack, where it extended 1 mm), so its slab and the structure's volume grow.
+- Near-uniform stacks whose plane z values jitter (for example sub-millimetre jitter, or a plane merge that moves a
+  plane's mean z): a gap slightly above the median is now counted in full instead of being capped. The volume change
+  scales with the jitter (micrometres for jitter of a few micrometres). It can also raise a slab's sub-slab count n by
+  one, which moves the sub-slab centres, so volume and dose metrics can shift at the discretisation level wherever dose
+  is not linear in z. The two golden plane-merge cases went down slightly (3.7387 and 3.7371 cc to 3.73525 cc): that is
+  a discretisation shift, not slab growth.
+- Legacy mode unchanged: `z_sampling="plane", shape="extrude"` keeps `min(gap, median) / 2` with the v0.1.9
+  arithmetic and still reproduces v0.1.9 bit for bit. `compute_slot_legacy.json` is unchanged.
+- Uniform-spacing structures, multi-piece structures whose gap is above 1.5 x the median plus 0.05 mm, a single plane
+  and the skip and warning behaviour are unchanged. The public API is unchanged.
+- Golden corpus: `compute_slot.json` regenerated on Python 3.13 with the locked numpy. Exactly three of its 36 cases
+  change (the other 33 are bit-identical, and the other core files are untouched):
+  - `uneven_plane_spacing` (planes 0, 2, 8 mm): total and structure volume 3.6 cc to 4.8 cc; mean dose 243.89 cGy to
+    250.0 cGy; median dose (also D50% and DMedian) 232.6 to 247.6 cGy; max dose 297.5 to 307.5 cGy; D1cc 272.6 to
+    282.6 cGy; D5% 297.5 to 302.58 cGy; D95% 192.59 to 197.52 cGy; dose standard deviation 34.873 to 34.611 cGy.
+  - `planes_within_0p01_mm`: total volume 3.7387 cc to 3.73525 cc; dose standard deviation moves at the 1e-14 cGy level.
+  - `planes_straddling_0p01_mm_bin`: total volume 3.7371 cc to 3.73525 cc; dose standard deviation moves at the 1e-14
+    cGy level.
+
+### Upgrade note
+- Who is affected: structures with mixed plane spacing or with z-jittered planes, computed in the default mode or any
+  other non-legacy mode. Uniform-spacing structures and multi-piece structures with large gaps give the same numbers.
+  Consumers such as py_o3 will see volumes and volume-weighted metrics move for those structures.
+- Pinning `rt_dvh@v0.2.2` keeps the old numbers.
+- `z_sampling="plane", shape="extrude"` keeps the v0.1.9 cap (bit for bit), whatever the version.
+- Downstream golden or regression fixtures built from mixed-spacing or jittered structures (py_o3's, for example) may
+  need regenerating after the pin moves to v0.3.0.
+
 ## [0.2.2] - 2026-12-14
 
 ### Fixed

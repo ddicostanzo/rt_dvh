@@ -203,3 +203,24 @@ An independent reference that imports nothing from rt_dvh reproduces the new val
 
 The other fixtures are unchanged since 871c8f3. NOTE: the task-03 entry's last line, "Nothing committed.", refers to
 the implementer: the orchestrator committed the regenerated file in 80ff723.
+
+## task-04
+
+Files changed: `README.md`, `CHANGELOG.md`, `src/rt_dvh/__init__.py`, this file. No code logic, test or fixture touched.
+
+- README Conventions: install line is v0.3.0. Slab thickness now states the connected-gap rule (gap <= 1.5 x median + 0.05 mm, fixed tolerance
+  independent of `plane_tol_mm`) with the real half-gap, half the median for a disconnected gap, the legacy `("plane", "extrude")` v0.1.9 cap
+  `min(gap, median) / 2`, the 2x-transition limit, the few-plane limit with the `[0, 2, 6]` example (thickness 2, 3, 4 mm; v0.2.2 filled 3 of 4 mm),
+  and end-plane growth next to a wider connected gap (1.5 mm instead of 1 mm). "Capped at half the median" and "the full gap, capped" are gone; the
+  Eclipse-comparison facts are unchanged. Shape between planes: linking uses the same predicate and tolerance, "at most 1/3" removed, u described as
+  below 0.5. Keyword combinations: keywords still independent in choice, but the slab rule depends on whether the combination is legacy.
+- CHANGELOG: `[0.3.0] - 2026-12-15` with a short intro, Fixed (#17), Numeric changes (all seven items incl. the three golden cases with old -> new
+  values and uneven_plane_spacing mean dose 243.89 -> 250.0 cGy; the two plane-merge cases described as a discretisation shift, down to 3.73525 cc)
+  and an Upgrade note (who is affected, pin v0.2.2 keeps old numbers, legacy keeps the v0.1.9 cap, downstream goldens may need regenerating).
+  All added lines <= 120 columns; LF.
+- `__version__` = "0.3.0". uv.lock needs no change (editable version not recorded).
+- grep: README.md and src/ contain no "1/3" and no text claiming every half-gap is capped outside legacy (remaining "capped" mentions in compute.py
+  docstrings describe the legacy mode only).
+
+Gate (venv `...\venvs\rtdvh17-task-04`, `uv sync --locked --extra dev -p 3.13`): `uv run --no-sync pytest -q --tb=short` 603 passed, 2 skipped
+(incl. test_packaging); `uv run --no-sync ruff check src tests` All checks passed. (A later CHANGELOG-only rewrap did not rerun the suite.) Nothing committed.
