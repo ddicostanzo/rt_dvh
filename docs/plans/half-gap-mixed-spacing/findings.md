@@ -189,3 +189,17 @@ No array field changed (all changes are scalar fields). Values match the task-01
 
 Gate (no deselect): `DVH_GOLDEN_EXACT=1 uv run --no-sync pytest tests/test_golden_core.py` 16 passed; `uv run --no-sync pytest -q --tb=short` 603 passed, 2 skipped
 (2 warnings, pre-existing pytest fixture deprecation); `uv run --no-sync ruff check src tests` All checks passed. Nothing committed.
+
+## review-3
+
+Wave review of task-03 (80ff723): PASS, no BLOCKING or WARNING findings. The reviewer's own structured diff shows 19
+scalar fields changed: 13 in `uneven_plane_spacing` and 3 in each plane-merge case, with no array changes.
+
+An independent reference that imports nothing from rt_dvh reproduces the new values bit for bit:
+
+- `uneven_plane_spacing`: volume 4.8 cc; mean 250; max 307.5; stdev sqrt(100 x 143.75 / 12) = 34.611 cGy. No
+  end-frame clamp applies, since the sub-slab centres lie in -0.75..10.75 and the frames span -3..13.
+- Plane-merge cases: both give 3.73525 cc.
+
+The other fixtures are unchanged since 871c8f3. NOTE: the task-03 entry's last line, "Nothing committed.", refers to
+the implementer: the orchestrator committed the regenerated file in 80ff723.
