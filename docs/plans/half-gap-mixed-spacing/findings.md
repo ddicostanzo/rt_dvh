@@ -120,3 +120,24 @@ Wave review of task-01 (eb219eb): PASS, no BLOCKING findings.
   went *down* (3.7387 and 3.7371 to 3.73525 cc), a discretisation shift (n changes), not growth.
 - Venv: task-01 reused `C:/Users/dico01/AppData/Local/venvs/rt_dvh-task-01`, which belonged to an older worktree. Later
   tasks use run-unique venv names (`rtdvh17-task-NN`).
+
+## task-02
+
+Files: `tests/test_mixed_spacing.py` (new, 7 tests), this file. Nothing else touched; no fixture, no src.
+
+What the tests build: a 20 x 10 mm box (`box_contours((0, 0, 12), (20, 10, 24), z_planes=PLANES)`), planes at z = 1, 3, ..., 11, 13.5, 16.5, 19.5,
+22.5 (identical rectangle each), `sample_mm=0.5` (40 x 20 lattice samples, area 200 mm2 exact). Dose: an in-memory `DoseGrid` (no RTDOSE),
+`1000 + 10 z` cGy, constant in x/y, frames every 3 mm from -3 to 27, x/y -16..16 step 2. Tests: a fixture-sanity test (median 2, max gap
+1.5 x median, frames span -3..27), the volume in three non-legacy modes, the legacy volume, and DMean in both shapes (auto).
+
+Observed (exact reprs): total_volume_cc = 4.799999999999998 for (auto, interpolate), (plane, interpolate) and (auto, extrude) (area x 24 / 1000 =
+4.8); legacy (plane, extrude) 3.9999999999999996 (area x 20 / 1000 = 4.0, the v0.1.9 value, so the test detects the old cap).
+mean_dose_cgy: 1120.0 for (auto, interpolate) and (auto, extrude) (target 1000 + 10 x 12 = 1120, tolerance abs 1e-6 kept).
+Informational only, not asserted: (plane, interpolate) 1119.7396 and legacy 1108.0 (plane sampling uses plane-z dose, not slab centres).
+All in-grid, no warnings.
+
+Gate: `pytest tests/test_mixed_spacing.py` 7 passed. Full suite with the compute_slot deselect: 602 passed, 2 skipped, 1 deselected (task-01 recorded 594;
+the +8 is not reconciled with the 7 new tests and was not investigated). That run preceded one B008 signature edit; afterwards the module plus
+test_isolation re-ran green (62 passed). `ruff check src tests` clean.
+
+Gotchas: ruff B008 forbids an `np.arange` default argument. Underscore helpers are not exported by `import *`. Files are LF.
