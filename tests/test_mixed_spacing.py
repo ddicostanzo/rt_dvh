@@ -66,6 +66,8 @@ def test_volume_fills_the_whole_box_in_every_non_legacy_mode(z_sampling, shape):
 
 def test_legacy_mode_keeps_the_v0_1_9_volume():
     res = compute_dvh(_box(), _linear_grid(), sample_mm=SAMPLE_MM, **LEGACY)
+    assert not isinstance(res, DVHSkip)
+    assert res.in_grid_fraction == 1.0
     assert res.total_volume_cc == pytest.approx(AREA_MM2 * 20.0 / 1000.0, rel=1e-9)  # half-gaps capped at 1 mm
 
 

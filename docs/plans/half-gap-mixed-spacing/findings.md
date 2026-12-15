@@ -141,3 +141,21 @@ the +8 is not reconciled with the 7 new tests and was not investigated). That ru
 test_isolation re-ran green (62 passed). `ruff check src tests` clean.
 
 Gotchas: ruff B008 forbids an `np.arange` default argument. Underscore helpers are not exported by `import *`. Files are LF.
+
+## review-2
+
+Wave review of task-02 (645de1f): PASS, no BLOCKING or WARNING findings. The reviewer confirmed:
+
+- the lattice area is exact (800 samples x 0.25 mm2);
+- a regression to the old cap fails;
+- the mean dose is the exact weighted moment: no clamp, no quantisation;
+- imports are isolated.
+
+Notes:
+
+1. Deferred: the mean-dose test cannot see where the internal slab boundaries sit (any gapless tiling gives z = 12).
+   The helper tests cover that; a per-slab dose-band assertion is an optional follow-up.
+2. The `grid.z` range check is a documentation-only assertion. Kept.
+3. The legacy test lacked the DVHSkip and in_grid_fraction asserts. Added (orchestrator).
+4. The "+8 not reconciled" in the task-02 gate is explained: test_isolation.py parametrizes over TEST_FILES, so the
+   new module adds one isolation test on top of its own 7.
