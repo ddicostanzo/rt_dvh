@@ -224,3 +224,22 @@ Files changed: `README.md`, `CHANGELOG.md`, `src/rt_dvh/__init__.py`, this file.
 
 Gate (venv `...\venvs\rtdvh17-task-04`, `uv sync --locked --extra dev -p 3.13`): `uv run --no-sync pytest -q --tb=short` 603 passed, 2 skipped
 (incl. test_packaging); `uv run --no-sync ruff check src tests` All checks passed. (A later CHANGELOG-only rewrap did not rerun the suite.) Nothing committed.
+
+## review-4
+
+Wave review of task-04 (c415d4a): FAIL, 1 BLOCKING, 4 WARNING, 1 NOTE. All were fixed by the orchestrator in the
+CHANGELOG; the README and src were already accurate.
+
+The reviewer checked the following against the code and the decoded golden diff, and all are correct: the rule and the
+tolerance, the legacy wiring, the 0,2,8 and [0,2,6] examples, the 1.5 vs 1 mm end-plane example, u < 0.5, every quoted
+golden number, the versions, and the README table shape.
+
+- BLOCKING (class: overstated or understated magnitude of a numeric change): "adds a negligible volume" for the
+  tolerance band was false against v0.2.2 (a 3.04 mm gap against a median of 2 grows its slab by about 1 mm). Rewritten.
+  Every other magnitude claim in the entry was swept: the jitter item now speaks of slab thickness (not volume) and
+  says that the merge-case volume shift comes from the shape blend at moved sub-slab centres; max and min dose were
+  added to the metrics that move.
+- W: D0.03cc and DMean are now named as aliases in the golden list.
+- W: "total and structure volume" in the merge cases.
+- W: `in_grid_fraction` and `PARTIAL_GRID_COVERAGE` move with the volumes.
+- W: the 2x limit now says "where the thinner spacing is the majority".
