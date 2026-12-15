@@ -1,0 +1,172 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "task-01",
+      "title": "Shared connected-gap predicate, new slab rule with legacy cap flag, migrated unit tests",
+      "depends_on": [],
+      "files": [
+        "src/rt_dvh/compute.py",
+        "tests/test_compute.py",
+        "tests/test_shape_interp.py",
+        "tests/test_zsampling.py",
+        "docs/plans/half-gap-mixed-spacing/findings.md"
+      ],
+      "file_ops": {
+        "src/rt_dvh/compute.py": "modify",
+        "tests/test_compute.py": "modify",
+        "tests/test_shape_interp.py": "modify",
+        "tests/test_zsampling.py": "modify",
+        "docs/plans/half-gap-mixed-spacing/findings.md": "modify"
+      },
+      "test_approach": "TDD. Spec: docs/specs/2026-12-15-half-gap-mixed-spacing.md (Chosen rule; criteria 1, 2, 5, 6). RED: write and migrate the unit tests first with hard-coded expected values (not derived from the engine's helpers), run them against the current code and confirm they fail for the new-rule cases. GREEN: implement in compute.py. Verify with the full suite minus the one compute_slot golden test (--deselect 'tests/test_golden_core.py::test_golden_corpus_is_reproduced_exactly[compute_slot]'; it stays red until task-03 regenerates it, and its assert stops at the first differing case, so the changed-case list comes from the per-case script in the criteria). Do not regenerate here. Environment: set UV_PROJECT_ENVIRONMENT to a per-worktree directory on local disk (e.g. $LOCALAPPDATA/venvs/rt_dvh-task-01), never a .venv under U: (UNC DLL-load failure), then `uv sync --locked --extra dev -p 3.13` and `uv run --no-sync pytest`.",
+      "criteria": [
+        "compute.py has one private helper that returns the connected-gap mask `gaps <= 1.5 * np.median(gaps) + _GAP_TOL_MM`, with a private module constant `_GAP_TOL_MM = 0.05` (mm) independent of plane_tol_mm; both the slab helpers and the interpolation link rule (`linked = connected & has_edge[:-1] & has_edge[1:]`) use it, and no other `1.5 * np.median` expression remains in src/",
+        "`_slab_thickness` and `_slab_halves` take a keyword-only flag (e.g. `cap_at_median`) whose default is the new rule; compute_dvh computes `legacy` before calling them and passes it, so only z_sampling=\"plane\", shape=\"extrude\" uses the cap",
+        "New rule: connected gaps give half-gap gap/2, disconnected gaps median/2; legacy: min(gap, median)/2 with the v0.1.9 expressions and summation order unchanged; end planes take their single neighbour's half-gap on both sides; a single plane uses the frame spacing (None without one)",
+        "Unit tests (hard-coded values, new rule): [0, 2, 8] -> thickness [2, 4, 6]; [0, 2, 4, 7] -> [2, 2, 2.5, 3]; [0, 2, 4, 7.1] -> [2, 2, 2, 2]; [0, 2, 8.3] -> [2, 3.075, 4.15]; [0, 2, 4, 7.04] -> [2, 2, 2.52, 3.04]; [0, 2, 4, 7.06] -> [2, 2, 2, 2]; few-plane pin [0, 2, 6] -> [2, 3, 4] with a comment that it coincides with legacy [0, 2, 8] (hard-coded values compared with pytest.approx / np.allclose at abs 1e-12, not exact equality)",
+        "Unit test: legacy flag gives [2, 3, 4] for [0, 2, 8]",
+        "Unit test, non-dyadic decimal z: planes parsed with float() from decimal strings -271.6, -269.6, ..., -261.6 then -258.6, -255.6 are all connected and sum(thickness) == 18.5 (rel 1e-12)",
+        "Unit test, jittered z (expected halves computed in the test from its own gaps, half = gap/2, not from the engine): (a) float32: planes from decimal strings -271.7, -269.7, ..., -261.7, -258.7, -255.7 cast to np.float32 and back to float64; the test asserts the last gap is > 1.5 * median in float (3.0000152587890625 > 3.0), every gap is connected, and sum(thickness) == (z_last - z_first) + gaps[0]/2 + gaps[-1]/2 (rel 1e-12); (b) plane shift: the -271.6 decimal stack with plane -258.6 shifted by +0.0025 mm; the test asserts gaps[5] > 1.5 * median (3.0025 > 3.0), every gap is connected, and the same sum identity holds (rel 1e-12)",
+        "test_compute.py: test_half_gaps_capped_at_half_median_spacing covers both modes; test_half_gap_cap_with_uneven_planes is split into default mode 400 x (2 + 4 + 6) / 1000 = 4.8 cc and legacy 3.6 cc (rel 0.005 as today); the two-cube separate-pieces tests pass unmodified; the plane-merge tests (_merged_stack_cc, rel 0.005) pass without widening any tolerance",
+        "test_shape_interp.py `_reference_slabs` and test_zsampling.py `test_uneven_slab_centres_use_the_half_gaps_below_and_above` use the new rule; the at_1.5, above_1.5 (7.1) and uneven cases still match the engine sub-slab for sub-slab; each also asserts hard-coded halves (e.g. [4, 6, 8, 10.5] -> below [1, 1, 1, 1.25], above [1, 1, 1.25, 1.25]); the stale 'capped at half the median' comments are updated",
+        "Docstrings in compute.py (module docstring, _slab_thickness, _slab_halves, compute_dvh shape and z_sampling) state the new rule, the tolerance and the legacy exception; none says every half-gap is capped",
+        "tests/fixtures/dvh_golden/compute_slot_legacy.json is unchanged (git diff empty) and its test passes with DVH_GOLDEN_EXACT=1",
+        "Gate: `uv run --no-sync pytest -q --tb=short --deselect 'tests/test_golden_core.py::test_golden_corpus_is_reproduced_exactly[compute_slot]'` and `uv run ruff check src tests` pass; nothing else may fail or be deselected",
+        "A per-case comparison (throwaway script in the session scratchpad, same approach as task-03) of compute_dvh output for every compute_slot case against HEAD's tests/fixtures/dvh_golden/compute_slot.json shows exactly uneven_plane_spacing, planes_within_0p01_mm and planes_straddling_0p01_mm_bin differ; recorded in findings.md under task-01; any other differing case stops the task as FAILED",
+        "The reference models (_reference_slabs in test_shape_interp.py, the uneven slab-centre test in test_zsampling.py) compute connected gaps and halves themselves with literals 1.5 and 0.05 and import nothing from rt_dvh.compute for that; hard-coded halves are asserted against dvh_compute._slab_halves: at_1.5 [0,2,4,7] below [1,1,1,1.5] above [1,1,1.5,1.5]; above_1.5 [0,2,4,7.1] all 1; uneven [0,2,4.4,6.4,8.4] below [1,1,1.2,1,1] above [1,1.2,1,1,1]; [4,6,8,10.5] below [1,1,1,1.25] above [1,1,1.25,1.25] (hard-coded values compared with pytest.approx / np.allclose at abs 1e-12, not exact equality)",
+        "test_linking_and_halves_follow_the_rule gains a case [0, 2, 4, 7.04] (id within_tol) that matches the reference and asserts plane 3 has blended sub-slabs (u not None) facing the 3.04 mm gap",
+        "The connected-gap helper is never called with zero gaps (the `count > 1` guard, or equivalent, stays); a single-plane compute_dvh with shape=\"interpolate\" runs under warnings.simplefilter(\"error\") without any warning"
+      ]
+    },
+    {
+      "id": "task-02",
+      "title": "Analytic mixed-spacing box tests: exact volume in every mode and exact mean dose on a z-linear field",
+      "depends_on": [
+        "task-01"
+      ],
+      "files": [
+        "tests/test_mixed_spacing.py",
+        "docs/plans/half-gap-mixed-spacing/findings.md"
+      ],
+      "file_ops": {
+        "tests/test_mixed_spacing.py": "create",
+        "docs/plans/half-gap-mixed-spacing/findings.md": "modify"
+      },
+      "test_approach": "New test module (spec criteria 3 and 4). Contours from rt_dvh.testing.phantoms (box_contours with explicit z_planes) or plain numpy arrays of synthetic coordinates; dose from an in-memory DoseGrid (no RTDOSE file, so no quantisation). Run against the task-01 implementation (GREEN expected). The legacy area x 20 criterion shows the test detects the old cap. Same local-disk UV_PROJECT_ENVIRONMENT rule as task-01 (own directory, e.g. $LOCALAPPDATA/venvs/rt_dvh-task-02).",
+      "criteria": [
+        "A box 0..24 mm in z with x/y extents a whole multiple of sample_mm aligned to the lattice, planes at z = 1, 3, 5, 7, 9, 11, 13.5, 16.5, 19.5, 22.5: total_volume_cc == area_mm2 x 24 / 1000 (rel 1e-9) for (auto, interpolate), (plane, interpolate) and (auto, extrude)",
+        "The same box in legacy mode (plane, extrude) gives area_mm2 x 20 / 1000 (rel 1e-9), the v0.1.9 value",
+        "With an in-memory DoseGrid linear in z whose frames span at least -3..27 mm, mean_dose_cgy equals the field at z = 12 (abs 1e-6 cGy) with z_sampling=\"auto\" for shape=\"interpolate\" and shape=\"extrude\"",
+        "The module imports only stdlib, numpy, pytest, rt_dvh and tests helpers (test_isolation passes) and uses only synthetic data",
+        "`uv run --no-sync pytest tests/test_mixed_spacing.py`, the full suite with --deselect 'tests/test_golden_core.py::test_golden_corpus_is_reproduced_exactly[compute_slot]', and `uv run ruff check src tests` pass"
+      ]
+    },
+    {
+      "id": "task-03",
+      "title": "Regenerate compute_slot.json on py3.13 and prove only the three expected cases changed",
+      "depends_on": [
+        "task-01",
+        "task-02"
+      ],
+      "files": [
+        "tests/fixtures/dvh_golden/compute_slot.json",
+        "docs/plans/half-gap-mixed-spacing/findings.md"
+      ],
+      "file_ops": {
+        "tests/fixtures/dvh_golden/compute_slot.json": "modify",
+        "docs/plans/half-gap-mixed-spacing/findings.md": "modify"
+      },
+      "test_approach": "Spec criterion 7. Regenerate only with `DVH_GOLDEN_REGEN=1 uv run --no-sync -p 3.13 pytest tests/test_golden_core.py` in a local-disk venv synced with `uv sync --locked --extra dev -p 3.13` (locked numpy). Never touch compute_slot_legacy.json and never edit golden files by hand. Compare old (git show HEAD:tests/fixtures/dvh_golden/compute_slot.json) and new with a throwaway script in the session scratchpad (not committed) that loads both JSON files and compares per case and per field with float.hex values decoded; follow vault note [[one-line-json-golden-diff-proves-nothing]] (a line diff is not evidence). Write the changed-case list and per-field deltas to findings.md.",
+      "criteria": [
+        "compute_slot.json is regenerated by the DVH_GOLDEN_REGEN builder on Python 3.13 with the locked numpy, not edited by hand; the file stays LF and -text",
+        "Following [[one-line-json-golden-diff-proves-nothing]], a structured per-case, per-field comparison (float.hex decoded) against the previous file shows exactly uneven_plane_spacing, planes_within_0p01_mm and planes_straddling_0p01_mm_bin changed and every other case is bit-identical; the result (cases, fields, old/new values) is recorded in findings.md under task-03",
+        "If any other case changes, the task stops as FAILED with the diff recorded (spec Failure handling) instead of committing",
+        "compute_slot_legacy.json is unchanged (git diff empty)",
+        "accumulator.json, dose_grid.json and eclipse_parser.json under tests/fixtures/dvh_golden are unchanged after the regeneration (git diff empty); otherwise the task stops as FAILED",
+        "`DVH_GOLDEN_EXACT=1 uv run --no-sync pytest tests/test_golden_core.py` passes"
+      ]
+    },
+    {
+      "id": "task-04",
+      "title": "README Conventions, CHANGELOG 0.3.0 with Numeric changes, version bump",
+      "depends_on": [
+        "task-03"
+      ],
+      "files": [
+        "README.md",
+        "CHANGELOG.md",
+        "src/rt_dvh/__init__.py",
+        "docs/plans/half-gap-mixed-spacing/findings.md"
+      ],
+      "file_ops": {
+        "README.md": "modify",
+        "CHANGELOG.md": "modify",
+        "src/rt_dvh/__init__.py": "modify",
+        "docs/plans/half-gap-mixed-spacing/findings.md": "modify"
+      },
+      "test_approach": "Prose and version only (spec criterion 8, AGENTS.md release checklist). Verify with the packaging test (compares the built wheel version with __version__) and the full suite. Take the changed golden cases from findings.md (task-03).",
+      "criteria": [
+        "README Conventions -> Slab thickness states: connected gaps (<= 1.5 x median + 0.05 mm) use the real half-gap, larger gaps median/2; the legacy combination keeps the v0.1.9 cap; an end plane next to a wider connected gap extends by that half-gap; the 2x-transition limit; the few-plane limit with the [0, 2, 6] example",
+        "README Conventions -> Shape between planes: linking uses the same predicate and tolerance; the 'at most 1/3 for a gap of 1.5 x the median' statement is removed and u is described as below 0.5",
+        "README Conventions -> Keyword combinations says the slab rule depends on whether the combination is the legacy one",
+        "CHANGELOG has a [0.3.0] - 2026-12-15 entry (Fixed, #17) whose Numeric changes section lists: larger volumes for gaps in (median, 1.5 x median + 0.05 mm]; full slab coverage of linked gaps in interpolate mode; the 0.05 mm tolerance on slabs and links; end-plane growth next to a wider connected gap; jittered near-uniform stacks (volume change scales with the jitter, n can rise by one and shift dose metrics at the discretisation level); the unchanged legacy mode; the three regenerated golden cases",
+        "The CHANGELOG [0.3.0] entry has an upgrade note for consumers (py_o3): who is affected (mixed-spacing or z-jittered structures in the default and other non-legacy modes), that pinning v0.2.2 keeps the old numbers, that z_sampling=\"plane\", shape=\"extrude\" keeps the v0.1.9 cap, and that downstream goldens may need regenerating",
+        "__version__ in src/rt_dvh/__init__.py is \"0.3.0\" and the README install line references v0.3.0",
+        "Full suite (including test_packaging) and `uv run ruff check src tests` pass"
+      ]
+    },
+    {
+      "id": "task-05",
+      "title": "Final verification: full suite, exact golden, dicompyler cross-check",
+      "depends_on": [
+        "task-04"
+      ],
+      "files": [
+        "docs/plans/half-gap-mixed-spacing/findings.md"
+      ],
+      "file_ops": {
+        "docs/plans/half-gap-mixed-spacing/findings.md": "modify"
+      },
+      "test_approach": "Verification only; no source change. In a local-disk venv: `uv sync --locked --extra dev -p 3.13`, full suite, `DVH_GOLDEN_EXACT=1` golden, ruff. Then `uv sync --locked --extra dev --group crosscheck -p 3.13` and `DVH_CROSSCHECK=1 uv run --no-sync pytest -q tests/test_crosscheck_dicompyler.py` on its own (vault note [[dicompyler-core-dvh-crosscheck-pydicom3-and-voxel-edge-traps]]: run the cross-check file alone; the Pillow import breaks the isolation test when the group is installed), then re-sync without the group. Record results in findings.md.",
+      "criteria": [
+        "`uv run --no-sync pytest -q` passes (no failures) on Python 3.13",
+        "`DVH_GOLDEN_EXACT=1 uv run --no-sync pytest tests/test_golden_core.py` passes",
+        "Following [[dicompyler-core-dvh-crosscheck-pydicom3-and-voxel-edge-traps]]: `DVH_CROSSCHECK=1 uv run --no-sync pytest -q tests/test_crosscheck_dicompyler.py` run on its own with the crosscheck group installed passes with the bands in that file unchanged, and the venv is re-synced without the group afterwards",
+        "`uv run ruff check src tests` passes",
+        "git diff main --stat shows no change to compute_slot_legacy.json, pyproject.toml, uv.lock or tests/test_isolation.py, and no DICOM file is added"
+      ]
+    }
+  ],
+  "groups": [
+    [
+      "task-01"
+    ],
+    [
+      "task-02"
+    ],
+    [
+      "task-03"
+    ],
+    [
+      "task-04"
+    ],
+    [
+      "task-05"
+    ]
+  ],
+  "metadata": {
+    "created": "2026-12-15",
+    "spec": "docs/specs/2026-12-15-half-gap-mixed-spacing.md",
+    "profile": "project-profile.yml",
+    "issue": 17,
+    "release": "0.3.0",
+    "merge": "squash; subject `fix: do not cap half-gaps at the median spacing for mixed-spacing structures (#N); v0.3.0`; auto-merge only after the PR's CI matrix (ubuntu+windows x py3.10/3.13, lowest-deps, build, crosscheck) is green; the annotated tag v0.3.0 waits for the user's confirmation",
+    "execution": "serial chain; every task worktree uses its own local-disk UV_PROJECT_ENVIRONMENT (never the session venv: its editable install points at the session worktree)",
+    "vault": [
+      "[[one-line-json-golden-diff-proves-nothing]]",
+      "[[dicompyler-core-dvh-crosscheck-pydicom3-and-voxel-edge-traps]]"
+    ],
+    "follow_up_outside_run": "py_o3 pin bump to v0.3.0 (its golden may need regeneration)"
+  }
+}

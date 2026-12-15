@@ -180,11 +180,11 @@
    "min_dose": "0x1.76fffffff6398p+9",
    "max_dose": "0x1.76fffffff639cp+9",
    "mean_dose": "0x1.76fffffff639ap+9",
-   "stdev_dose": "0x1.937845482fa43p-44",
+   "stdev_dose": "0x1.b47166e1971a9p-44",
    "median_dose": "0x1.76fffffff639cp+9",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.de8d71f36262dp+1",
-   "volume_cc": "0x1.de8d71f36262fp+1",
+   "total_volume_cc": "0x1.de1cac083126dp+1",
+   "volume_cc": "0x1.de1cac083126fp+1",
    "metrics": {
     "DMean[cGy]": "0x1.76fffffff639ap+9"
    }
@@ -607,22 +607,22 @@
   ],
   "result": {
    "min_dose": "0x1.81000000ac2e6p+7",
-   "max_dose": "0x1.29800000670cbp+8",
-   "mean_dose": "0x1.e7c71c71f8359p+7",
-   "stdev_dose": "0x1.16fbea89f416ep+5",
-   "median_dose": "0x1.d133333333332p+7",
+   "max_dose": "0x1.33800000493c6p+8",
+   "mean_dose": "0x1.f400000015d38p+7",
+   "stdev_dose": "0x1.14e330b7c0408p+5",
+   "median_dose": "0x1.ef33333333332p+7",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.ccccccccccccfp+1",
-   "volume_cc": "0x1.cccccccccccd3p+1",
+   "total_volume_cc": "0x1.3333333333335p+2",
+   "volume_cc": "0x1.3333333333337p+2",
    "metrics": {
     "D100%[cGy]": "0x1.81000000ac2e6p+7",
-    "D95%[cGy]": "0x1.812e147ae1478p+7",
-    "D50%[cGy]": "0x1.d133333333332p+7",
-    "D5%[cGy]": "0x1.29800000670cbp+8",
-    "D1cc[cGy]": "0x1.109999999999ap+8",
-    "D0.03cc[cGy]": "0x1.29800000670cbp+8",
-    "DMean[cGy]": "0x1.e7c71c71f8359p+7",
-    "DMedian[cGy]": "0x1.d133333333332p+7"
+    "D95%[cGy]": "0x1.8b0a3d70a3d6ep+7",
+    "D50%[cGy]": "0x1.ef33333333332p+7",
+    "D5%[cGy]": "0x1.2e947ae147ae1p+8",
+    "D1cc[cGy]": "0x1.1a9999999999ap+8",
+    "D0.03cc[cGy]": "0x1.33800000493c6p+8",
+    "DMean[cGy]": "0x1.f400000015d38p+7",
+    "DMedian[cGy]": "0x1.ef33333333332p+7"
    }
   },
   "warnings": []
@@ -1218,11 +1218,11 @@
    "min_dose": "0x1.76fffffff6398p+9",
    "max_dose": "0x1.76fffffff639cp+9",
    "mean_dose": "0x1.76fffffff639ap+9",
-   "stdev_dose": "0x1.647f8f5a223f1p-44",
+   "stdev_dose": "0x1.98c23169edaf4p-44",
    "median_dose": "0x1.76fffffff639cp+9",
    "in_grid_fraction": "0x1.0000000000000p+0",
-   "total_volume_cc": "0x1.de5a60d4562e4p+1",
-   "volume_cc": "0x1.de5a60d4562e6p+1",
+   "total_volume_cc": "0x1.de1cac0831271p+1",
+   "volume_cc": "0x1.de1cac0831273p+1",
    "metrics": {
     "DMean[cGy]": "0x1.76fffffff639ap+9"
    }
