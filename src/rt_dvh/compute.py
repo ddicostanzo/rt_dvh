@@ -18,18 +18,19 @@ pass, the dose height is clamped to [first frame, last frame] before ``DoseGrid.
 linear in z between frames), a constant extrapolation of the end frame. Sub-slabs stream one at a time into a
 ``DoseAccumulator``.
 
-Shape: ``shape="extrude"`` uses a plane's own mask for its whole slab. ``shape="interpolate"`` blends linked planes
-by signed distance in the plane. For plane k, ``sd_k(p)`` at a lattice point p is ``-dist`` when ``_fill_mask`` marks p
+Shape: ``shape="extrude"`` uses a plane's own mask for its whole slab. ``shape="interpolate"`` blends linked planes by
+signed distance in the plane. For plane k, ``sd_k(p)`` at a lattice point p is ``-dist`` when ``_fill_mask`` marks p
 inside on plane k and ``+dist`` otherwise, ``dist`` being the Euclidean distance to the nearest edge of any contour of
 plane k (outer contours, holes and islands alike; zero-length edges skipped). Planes k and k+1 are linked when their gap
 is connected (at most 1.5 x the median gap plus 0.05 mm, the same rule as the slabs) and both planes have an edge of
 non-zero length (a plane of point contours only has no signed distance, so it is not linked). In the part of plane k's
-slab above k (sub-slab centre ``z_j > z_k``) facing a linked plane k+1, ``u = (z_j - z_k) / gap_k`` and p is inside when ``(1 - u) sd_k(p) + u sd_(k+1)(p) < 0`` (strictly); below k
-the same with ``u = (z_k - z_j) / gap_(k-1)`` and plane k-1. A centre exactly at ``z_k`` uses plane k's own mask, as do
-parts facing an unlinked gap and the outer halves of the first and last planes (extrusion). Points inside both masks are
-inside and points outside both are outside by definition, so exact distances are computed only for lattice points
-inside exactly one of the two masks, in bounded chunks (``_seg_distance``); a pair of linked planes is processed with
-only its two masks and its band distances in memory.
+slab above k (sub-slab centre ``z_j > z_k``) facing a linked plane k+1, ``u = (z_j - z_k) / gap_k`` and p is inside when
+``(1 - u) sd_k(p) + u sd_(k+1)(p) < 0`` (strictly); below k the same with ``u = (z_k - z_j) / gap_(k-1)`` and plane k-1.
+A centre exactly at ``z_k`` uses plane k's own mask, as do parts facing an unlinked gap and the outer halves of the
+first and last planes (extrusion). Points inside both masks are inside and points outside both are outside by
+definition, so exact distances are computed only for lattice points inside exactly one of the two masks, in bounded
+chunks (``_seg_distance``); a pair of linked planes is processed with only its two masks and its band distances in
+memory.
 
 A piece present on plane k and absent on a linked plane tapers inside the gap at a rate set by its distance to the other
 contours of that plane; a small piece on a single plane, far from the other contours of its neighbours, vanishes before
@@ -521,21 +522,22 @@ def compute_dvh(
         median; only ``z_sampling="plane"`` with ``shape="extrude"`` (the legacy mode) caps every half-gap at half the
         median, as v0.1.9 did.
     shape : {"interpolate", "extrude"}, optional
-        Contour shape between planes (keyword only). ``"interpolate"`` (default) blends linked planes by signed
-        distance in the plane: for plane k, ``sd_k(p)`` is ``-dist`` inside the plane's contours (even-odd fill) and ``+dist``
+        Contour shape between planes (keyword only). ``"interpolate"`` (default) blends linked planes by signed distance
+        in the plane: for plane k, ``sd_k(p)`` is ``-dist`` inside the plane's contours (even-odd fill) and ``+dist``
         outside, ``dist`` the distance to the nearest edge of any contour of that plane (holes and islands included).
         Planes are linked when their gap is connected (at most 1.5 x the median gap plus 0.05 mm, the rule that also
         gives a connected gap its full half-gap in the slabs) and both planes have an edge of non-zero length. In the
         part of a slab above plane k facing the linked plane k+1, ``u = (z_j - z_k) / gap`` (z_j the sub-slab centre)
         and a lattice point is inside when ``(1 - u) sd_k + u sd_(k+1) < 0`` (strictly); below plane k the same with
-        plane k-1. A centre exactly at ``z_k`` uses plane k's own contour, as do slab parts facing an unlinked gap and the outer halves of the first and last
-        planes (extrusion). Exact distances are computed only where the two planes' masks disagree. A piece present on
-        plane k and absent on a linked plane tapers inside the gap at a rate set by its distance to the other contours of
-        that plane, so a small piece on a single plane, far from the other contours of its neighbours, can contribute zero
-        volume and zero DVH samples. ``"extrude"`` uses each plane's own contour for its whole slab.
-        ``z_sampling="plane"`` with ``shape="extrude"`` is the legacy mode: one sub-slab per plane and bit-identical to
-        v0.1.9, including its cap of every half-gap at half the median plane spacing. Any other combination splits each
-        slab into ``max(1, ceil(t / sample_mm - 1e-9))`` sub-slabs, so a smaller ``sample_mm`` also costs more in z.
+        plane k-1. A centre exactly at ``z_k`` uses plane k's own contour, as do slab parts facing an unlinked gap and
+        the outer halves of the first and last planes (extrusion). Exact distances are computed only where the two
+        planes' masks disagree. A piece present on plane k and absent on a linked plane tapers inside the gap at a rate
+        set by its distance to the other contours of that plane, so a small piece on a single plane, far from the other
+        contours of its neighbours, can contribute zero volume and zero DVH samples. ``"extrude"`` uses each plane's own
+        contour for its whole slab. ``z_sampling="plane"`` with ``shape="extrude"`` is the legacy mode: one sub-slab per
+        plane and bit-identical to v0.1.9, including its cap of every half-gap at half the median plane spacing. Any
+        other combination splits each slab into ``max(1, ceil(t / sample_mm - 1e-9))`` sub-slabs, so a smaller
+        ``sample_mm`` also costs more in z.
 
     Returns
     -------
