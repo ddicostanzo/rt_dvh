@@ -243,3 +243,20 @@ golden number, the versions, and the README table shape.
 - W: "total and structure volume" in the merge cases.
 - W: `in_grid_fraction` and `PARTIAL_GRID_COVERAGE` move with the volumes.
 - W: the 2x limit now says "where the thinner spacing is the majority".
+
+## task-05
+
+Final verification (orchestrator) on 481078a, using a fresh local venv `rtdvh17-task-05` with Python 3.13.4 and
+numpy 2.5.5:
+
+| Check | Result |
+|---|---|
+| Full suite | 603 passed, 2 skipped |
+| `DVH_GOLDEN_EXACT=1` golden | 16 passed |
+| ruff | clean |
+| `DVH_CROSSCHECK=1` cross-check (group installed, file run alone) | 12 passed, bands unchanged; venv re-synced without the group |
+
+`git diff main` shows no change to `compute_slot_legacy.json`, `pyproject.toml`, `uv.lock` or `tests/test_isolation.py`.
+No DICOM file was added.
+
+Group 5 has no separate wave review: it is verification only, with no code or doc change beyond this entry.
