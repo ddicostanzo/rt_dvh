@@ -344,7 +344,8 @@ class TestThickness:
         # few-plane pin: two gaps, the median is their mean (3), so the 4 mm gap is connected and filled. This equals the
         # legacy [0, 2, 8] value by coincidence; the documented few-plane limit, not a defect fixed here
         ([0.0, 2.0, 6.0], [2, 3, 4]),
-    ], ids=["gap_1.5x_median", "at_1.5x_inclusive", "above_1.5x_plus_tol", "uneven_disconnected", "within_tol", "beyond_tol", "few_plane_pin"])
+    ], ids=["gap_1.5x_median", "at_1.5x_inclusive", "above_1.5x_plus_tol", "uneven_disconnected", "within_tol",
+            "beyond_tol", "few_plane_pin"])
     def test_connected_gaps_keep_their_full_half_gap(self, zs, want):
         assert np.allclose(dvh_compute._slab_thickness(np.array(zs), 2.0), want, rtol=0, atol=1e-12)
 
