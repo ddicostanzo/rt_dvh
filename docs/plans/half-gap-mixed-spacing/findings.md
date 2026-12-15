@@ -107,3 +107,16 @@ Notes for later tasks:
   describe this as a discretisation-level shift, not "slabs grow".
 - `UV_PROJECT_ENVIRONMENT=...\venvs\rt_dvh-task-01` already existed (rt-dvh 0.1.9 installed from another worktree, `rt_dvh-task-01`); the locked sync
   replaced it with this worktree's editable install, so that other worktree's venv now points here.
+
+## review-1
+
+Wave review of task-01 (eb219eb): PASS, no BLOCKING findings.
+
+- The reviewer reproduced the gate (594 passed, 2 skipped, 1 deselected), the legacy golden byte-exact, and the
+  per-case diff (exactly the three expected cases).
+- W1: the `compute_dvh` `shape` docstring repeated a sentence. Fixed in 04d07bf.
+- W2: new docstring lines were over 120 columns. Fixed in 04d07bf, c431514 and eda0ceb (the paragraphs were rewrapped).
+- NOTE, for task-04: README and CHANGELOG still describe the old cap. The CHANGELOG must say the two plane-merge cases
+  went *down* (3.7387 and 3.7371 to 3.73525 cc), a discretisation shift (n changes), not growth.
+- Venv: task-01 reused `C:/Users/dico01/AppData/Local/venvs/rt_dvh-task-01`, which belonged to an older worktree. Later
+  tasks use run-unique venv names (`rtdvh17-task-NN`).
