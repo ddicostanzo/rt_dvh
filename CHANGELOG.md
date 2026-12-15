@@ -16,16 +16,17 @@ v0.1.9 numbers bit for bit.
 - Slab half-gaps are no longer capped at half the median plane spacing when the gap is connected (#17). A gap is
   connected when it is at most 1.5 x the median gap plus 0.05 mm (fixed `_GAP_TOL_MM`, not `plane_tol_mm`). A connected
   gap gives its real half-gap (gap / 2) to each slab; a disconnected gap (separate pieces) still gives half the median,
-  so a z-gap between pieces adds no phantom volume. Before, planes at 0, 2, 8 mm read 3.6 cc where the real stack is
-  4.8 cc (the 6 mm gap counted as 4 mm), silently shifting every volume-weighted metric.
+  so a z-gap judged disconnected adds no phantom volume. Before, planes at 0, 2, 8 mm read 3.6 cc where the real stack
+  is 4.8 cc (the 6 mm gap counted as 4 mm), silently shifting every volume-weighted metric.
 - In `shape="interpolate"` mode, a linked gap (at most 1.5 x the median) is now covered in full by its two slabs.
   Before, both slabs stopped at median / 2, so a linked gap wider than the median was left partly covered by no slab.
   Linking uses the same predicate and tolerance as the slab rule, so a gap up to 0.05 mm above 1.5 x the median is now
   linked, and u stays below 0.5 from each side.
 - README Conventions (Slab thickness, Shape between planes, Keyword combinations) and the `compute_dvh` docstrings
   describe the new rule, its limits (a 2x spacing change where the thinner spacing is the majority reads as a
-  disconnection; with two gaps the median is their mean, so planes at 0, 2, 6 mm fill their 4 mm gap) and the legacy
-  exception.
+  disconnection; when half or more of the gaps are large the median rises toward them, so a gap between pieces or a
+  missing slice up to 1.5 x that median plus 0.05 mm is filled in full, e.g. planes at 0, 2, 6 mm or at 0, 2, 4, 10,
+  16 mm) and the legacy exception.
 - Tests: analytic mixed-spacing box (exact volume in every mode, exact mean dose on a z-linear field), slab-helper cases
   with hard-coded values (the 1.5 x boundary, the 0.05 mm tolerance, decimal-string, float32 and shifted-plane z, the
   few-plane pin), and the legacy cap pinned.
@@ -68,7 +69,9 @@ v0.1.9 numbers bit for bit.
 
 ### Upgrade note
 - Who is affected: structures with mixed plane spacing or with z-jittered planes, computed in the default mode or any
-  other non-legacy mode. Uniform-spacing structures and multi-piece structures with large gaps give the same numbers.
+  other non-legacy mode, including multi-piece structures whose gap between pieces is at most 1.5 x the median gap plus
+  0.05 mm (the median can be high when half or more of the gaps are large). Uniform-spacing structures and pieces
+  separated by a larger gap give the same numbers.
   Consumers such as py_o3 will see volumes and volume-weighted metrics move for those structures.
 - Pinning `rt_dvh@v0.2.2` keeps the old numbers.
 - `z_sampling="plane", shape="extrude"` keeps the v0.1.9 cap (bit for bit), whatever the version.
