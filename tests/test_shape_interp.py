@@ -107,10 +107,11 @@ def _reference_slabs(planes, d, *, interpolate=True):
     sds = [np.where(m, -_ref_dist(polys, gx, gy), _ref_dist(polys, gx, gy)) for m, (_, polys) in zip(masks, planes, strict=True)]
     gaps = np.diff(zs)
     med = float(np.median(gaps))
-    half = np.minimum(gaps, med) / 2
+    connected = gaps <= 1.5 * med + 0.05  # literals: 1.5 x the median plus a fixed 0.05 mm tolerance
+    half = np.where(connected, gaps, med) / 2  # a connected gap counts in full, a disconnected one as median / 2
     below, above = np.concatenate([[half[0]], half]), np.concatenate([half, [half[-1]]])
     has_edge = np.array([any(np.any(p != np.roll(p, -1, axis=0)) for p in polys) for _, polys in planes])
-    linked = (gaps <= 1.5 * med) & has_edge[:-1] & has_edge[1:]
+    linked = connected & has_edge[:-1] & has_edge[1:]
     out = []
     for k in range(len(zs)):
         t = below[k] + above[k]
@@ -203,19 +204,30 @@ class TestBlendIsTheDefinition:
         assert len({round(s[3], 9) for s in blended}) >= 3  # several u
         assert len({frozenset(map(tuple, np.argwhere(s[0]).tolist())) for s in blended}) >= 6  # and they differ
 
-    @pytest.mark.parametrize("zs", [
-        [0.0, 2.0, 4.0, 7.0],  # last gap exactly 1.5 x the median: linked ("at most")
-        [0.0, 2.0, 4.0, 7.1],  # just above: unlinked, own masks on both sides of it
-        [0.0, 2.0, 4.4, 6.4, 8.4],  # uneven, all linked, half-gaps capped at half the median
-        [0.0, 3.0, 6.0],  # sub-slab centres exactly at the plane z (n = 3 at 1 mm): own mask there
-    ], ids=["at_1.5", "above_1.5", "uneven", "centre_on_plane"])
-    def test_linking_and_halves_follow_the_rule(self, monkeypatch, zs):
+    @pytest.mark.parametrize(("zs", "below", "above"), [
+        # last gap exactly 1.5 x the median: connected ("at most"), a real half-gap of 1.5 on both sides of plane 3
+        ([0.0, 2.0, 4.0, 7.0], [1, 1, 1, 1.5], [1, 1, 1.5, 1.5]),
+        # 3.1 > 1.5 x 2 + 0.05: unlinked, median / 2 = 1 everywhere, own masks on both sides of it
+        ([0.0, 2.0, 4.0, 7.1], [1, 1, 1, 1], [1, 1, 1, 1]),
+        # uneven, all connected: every half-gap is the real half of its gap
+        ([0.0, 2.0, 4.4, 6.4, 8.4], [1, 1, 1.2, 1, 1], [1, 1.2, 1, 1, 1]),
+        # 3.04 <= 1.5 x 2 + 0.05: connected through the tolerance, linked, plane 3 blends toward plane 2
+        ([0.0, 2.0, 4.0, 7.04], [1, 1, 1, 1.52], [1, 1, 1.52, 1.52]),
+        # sub-slab centres exactly at the plane z (n = 3 at 1 mm): own mask there
+        ([0.0, 3.0, 6.0], [1.5, 1.5, 1.5], [1.5, 1.5, 1.5]),
+    ], ids=["at_1.5", "above_1.5", "uneven", "within_tol", "centre_on_plane"])
+    def test_linking_and_halves_follow_the_rule(self, monkeypatch, zs, below, above):
         shapes = [_shape_a, _shape_b, _shape_c]
         planes = [(z, shapes[i % 3]()) for i, z in enumerate(zs)]
+        halves = dvh_compute._slab_halves(np.array(zs), None)
+        assert np.allclose(halves[0], below, rtol=0, atol=1e-12) and np.allclose(halves[1], above, rtol=0, atol=1e-12)
         d = 1.0 if zs == [0.0, 3.0, 6.0] else 0.5
         slabs = _check_against_reference(monkeypatch, planes, d)
         if zs == [0.0, 3.0, 6.0]:
             assert any(s[2] == 1 and s[3] is None for s in slabs[3:6])  # the centre sub-slab of plane 1 is a plain own mask
+        if zs == [0.0, 2.0, 4.0, 7.04]:
+            # plane 3 faces the 3.04 mm gap, which the tolerance keeps connected: its lower half is blended
+            assert any(s[2] == 3 and s[3] is not None for s in slabs)
         if zs == [0.0, 2.0, 4.0, 7.1]:
             # plane 3 faces the unlinked gap on its lower half and is the last plane: every sub-slab is its own mask
             own = _reference_slabs(planes, d, interpolate=False)

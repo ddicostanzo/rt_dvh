@@ -64,3 +64,46 @@ Spec: `docs/specs/2026-12-15-half-gap-mixed-spacing.md` (REVIEWED). Plan: `plan.
   - no new warning
   - v0.3.0
   - full auto-merge
+
+## task-01
+
+Files changed: `src/rt_dvh/compute.py`, `tests/test_compute.py`, `tests/test_shape_interp.py`, `tests/test_zsampling.py`, this file. No fixture touched
+(`git diff --stat tests/fixtures` empty).
+
+Decisions:
+- `_GAP_TOL_MM = 0.05` and `_connected_gaps(gaps)` (`gaps <= 1.5 * np.median(gaps) + _GAP_TOL_MM`) sit just above `_slab_thickness`. It is the only
+  `1.5 * np.median` in src. The link rule keeps its `if count > 1 else np.zeros(0, ...)` guard, so it is never called with zero gaps.
+- `_slab_thickness` / `_slab_halves` take keyword-only `cap_at_median: bool = False` (default = new rule). Legacy branch keeps the exact v0.1.9
+  expression `np.minimum(gaps, np.median(gaps)) / 2`. New branch: `np.where(connected, gaps, np.median(gaps)) / 2`.
+  `compute_dvh` now computes `legacy` before the helpers and passes `cap_at_median=legacy`.
+- Docstrings updated: module, `_slab_thickness`, `_slab_halves`, `compute_dvh` `shape` and `z_sampling`.
+
+Gotchas:
+- Editing test files through Python `open(...).write` on Windows turns LF into CRLF (`git ls-files --eol` shows `w/crlf`); I stripped it back
+  (`sed -i 's/\r$//'`) and wrote compute.py with `newline=''`. All touched files are `w/lf`.
+- Tests whose expectation encoded the old cap were migrated (never loosened): `[0, 2, 8]` thickness `[2, 4, 6]`, test_zsampling uneven centres
+  (last half-gap 1.25 in full), `_reference_slabs`. The TestPlaneTolerance / `_merged_stack_cc` tests and the two-cube tests passed unmodified.
+  TestZTent passed unmodified.
+
+RED evidence (new/migrated tests on the unchanged code, `-k "Thickness or Slabs or linking or uneven_slab or PlaneTol"`): 14 failed, 41 passed. The failures
+were the new-rule cases (gap_1.5x_median, at_1.5x_inclusive, within_tol, few_plane_pin, decimal/float32/shifted-plane sum identities,
+4.8 cc uneven volume, halves [at_1.5, uneven, within_tol] in test_shape_interp, the test_zsampling uneven halves) and the legacy flag (TypeError
+on `cap_at_median`). Cases whose values do not move (above_1.5, beyond_tol, uneven_disconnected, centre_on_plane) passed before and after.
+
+Per-case golden comparison (scratchpad script, `build_compute_slot` vs committed `compute_slot.json`, 36 cases, floats decoded, bit-exact):
+exactly `planes_straddling_0p01_mm_bin`, `planes_within_0p01_mm`, `uneven_plane_spacing` differ; the other 33 are bit-identical.
+- uneven_plane_spacing (13 fields): total_volume_cc 3.6 -> 4.8, volume_cc 3.6 -> 4.8, mean_dose 243.889 -> 250.000, median_dose/D50/DMedian
+  232.6 -> 247.6, max_dose/D0.03cc 297.5 -> 307.5, D1cc 272.6 -> 282.6, D5% 297.5 -> 302.58, D95% 192.59 -> 197.52, stdev 34.873 -> 34.611.
+- planes_within_0p01_mm (3 fields): total_volume_cc 3.7386916 -> 3.7352500, volume_cc likewise, stdev_dose 8.96e-14 -> 9.69e-14.
+- planes_straddling_0p01_mm_bin (3 fields): total_volume_cc 3.7371331 -> 3.7352500, volume_cc likewise, stdev_dose 7.92e-14 -> 9.08e-14.
+
+Gate (final tree, observed): `pytest -q --tb=short --deselect '...[compute_slot]'` -> 594 passed, 2 skipped, 1 deselected (baseline 581 + 13 new
+cases); `ruff check src tests` clean; `DVH_GOLDEN_EXACT=1 pytest tests/test_golden_core.py -k legacy` 3 passed; `git diff --stat tests/fixtures` empty,
+`compute_slot_legacy.json` unchanged.
+
+Notes for later tasks:
+- `planes_within_0p01_mm` and `planes_straddling_0p01_mm_bin` total_volume_cc went DOWN (3.7387 and 3.7371 -> both 3.73525), not up: the merged plane
+  moves by micrometres and the new rule changes the slab halves and sub-slab count n, so the discretisation shifts. The CHANGELOG (task-03) should
+  describe this as a discretisation-level shift, not "slabs grow".
+- `UV_PROJECT_ENVIRONMENT=...\venvs\rt_dvh-task-01` already existed (rt-dvh 0.1.9 installed from another worktree, `rt_dvh-task-01`); the locked sync
+  replaced it with this worktree's editable install, so that other worktree's venv now points here.

@@ -10,6 +10,7 @@ import ast
 import dataclasses
 import time
 import tracemalloc
+import warnings
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -328,9 +329,77 @@ class TestThickness:
     def test_two_planes(self):
         assert np.allclose(dvh_compute._slab_thickness(np.array([0.0, 4.0]), 2.0), [4, 4])
 
+    @pytest.mark.parametrize(("zs", "want"), [
+        # gaps 2 and 6, median 4: 6 <= 1.5 x 4 + 0.05, connected, so its half-gap is the real 3; end planes double their half-gap
+        ([0.0, 2.0, 8.0], [2, 4, 6]),
+        # gaps 2, 2, 3, median 2: 3 = 1.5 x median is connected (inclusive)
+        ([0.0, 2.0, 4.0, 7.0], [2, 2, 2.5, 3]),
+        # 3.1 > 1.5 x 2 + 0.05: disconnected, its half-gap is median / 2 = 1
+        ([0.0, 2.0, 4.0, 7.1], [2, 2, 2, 2]),
+        # gaps 2 and 6.3, median 4.15: 6.3 > 1.5 x 4.15 + 0.05 = 6.275, disconnected: halves 1 and 4.15 / 2 = 2.075
+        ([0.0, 2.0, 8.3], [2, 3.075, 4.15]),
+        # the tolerance edge: 3.04 <= 3.05 is connected (half-gap 1.52), 3.06 > 3.05 is not (half-gap 1)
+        ([0.0, 2.0, 4.0, 7.04], [2, 2, 2.52, 3.04]),
+        ([0.0, 2.0, 4.0, 7.06], [2, 2, 2, 2]),
+        # few-plane pin: two gaps, the median is their mean (3), so the 4 mm gap is connected and filled. This equals the
+        # legacy [0, 2, 8] value by coincidence; the documented few-plane limit, not a defect fixed here
+        ([0.0, 2.0, 6.0], [2, 3, 4]),
+    ], ids=["gap_1.5x_median", "at_1.5x_inclusive", "above_1.5x_plus_tol", "uneven_disconnected", "within_tol", "beyond_tol", "few_plane_pin"])
+    def test_connected_gaps_keep_their_full_half_gap(self, zs, want):
+        assert np.allclose(dvh_compute._slab_thickness(np.array(zs), 2.0), want, rtol=0, atol=1e-12)
+
     def test_half_gaps_capped_at_half_median_spacing(self):
-        # gaps 2 and 6, median 4: half-gaps 1 and 2; end planes double their single half-gap
-        assert np.allclose(dvh_compute._slab_thickness(np.array([0.0, 2.0, 8.0]), 2.0), [2, 3, 4])
+        # gaps 2 and 6, median 4. Default: the 6 mm gap is connected, half-gaps 1 and 3, end planes double their single
+        # half-gap. Legacy (cap_at_median): the cap leaves half-gaps 1 and 2.
+        zs = np.array([0.0, 2.0, 8.0])
+        assert np.allclose(dvh_compute._slab_thickness(zs, 2.0), [2, 4, 6], rtol=0, atol=1e-12)
+        assert np.allclose(dvh_compute._slab_thickness(zs, 2.0, cap_at_median=True), [2, 3, 4], rtol=0, atol=1e-12)
+
+    @staticmethod
+    def _assert_every_gap_counts_in_full(zs):
+        """The engine reads every gap as connected: each half-gap above a plane is half the gap (computed here)."""
+        above = dvh_compute._slab_halves(zs, 2.0)[1][:-1]
+        assert np.allclose(above, np.diff(zs) / 2, rtol=0, atol=1e-12)
+
+    DECIMAL_2MM = ("-271.6", "-269.6", "-267.6", "-265.6", "-263.6", "-261.6")
+
+    def test_non_dyadic_decimal_z_is_all_connected(self):
+        # 2 mm planes at -271.6 .. -261.6, then 3 mm planes at -258.6 and -255.6: every 3 mm gap sits on the 1.5 x boundary
+        zs = np.array([float(v) for v in (*self.DECIMAL_2MM, "-258.6", "-255.6")])
+        t = dvh_compute._slab_thickness(zs, 2.0)
+        # (z_last - z_first) + 1 + 1.5 = 16 + 2.5
+        assert t.sum() == pytest.approx(18.5, rel=1e-12)
+        assert t[-1] == pytest.approx(3.0, rel=1e-12)  # last plane: the full 3 mm gap, not 2
+        self._assert_every_gap_counts_in_full(zs)
+
+    def test_float32_jittered_z_is_connected_through_the_tolerance(self):
+        zs = np.array([float(v) for v in ("-271.7", "-269.7", "-267.7", "-265.7", "-263.7", "-261.7", "-258.7", "-255.7")])
+        zs = zs.astype(np.float32).astype(np.float64)
+        gaps = np.diff(zs)
+        assert gaps[-1] == 3.0000152587890625 and gaps[-1] > 1.5 * np.median(gaps)  # the tolerance is exercised
+        assert np.all(gaps <= 1.5 * np.median(gaps) + 0.05)
+        t = dvh_compute._slab_thickness(zs, 2.0)
+        assert t.sum() == pytest.approx((zs[-1] - zs[0]) + gaps[0] / 2 + gaps[-1] / 2, rel=1e-12)
+        self._assert_every_gap_counts_in_full(zs)
+
+    def test_plane_shifted_by_2p5_um_is_connected_through_the_tolerance(self):
+        zs = np.array([float(v) for v in (*self.DECIMAL_2MM, "-258.6", "-255.6")])
+        zs[6] += 0.0025
+        gaps = np.diff(zs)
+        assert gaps[5] > 1.5 * np.median(gaps)  # 3.0025 > 3.0
+        assert np.all(gaps <= 1.5 * np.median(gaps) + 0.05)
+        t = dvh_compute._slab_thickness(zs, 2.0)
+        assert t.sum() == pytest.approx((zs[-1] - zs[0]) + gaps[0] / 2 + gaps[-1] / 2, rel=1e-12)
+        self._assert_every_gap_counts_in_full(zs)
+
+    def test_halves_in_both_modes(self):
+        zs = np.array([0.0, 2.0, 4.0, 7.0])  # gaps 2, 2, 3; median 2; the 3 mm gap is connected
+        below, above = dvh_compute._slab_halves(zs, 2.0)
+        assert np.allclose(below, [1, 1, 1, 1.5], rtol=0, atol=1e-12)
+        assert np.allclose(above, [1, 1, 1.5, 1.5], rtol=0, atol=1e-12)
+        below, above = dvh_compute._slab_halves(zs, 2.0, cap_at_median=True)
+        assert np.allclose(below, [1, 1, 1, 1], rtol=0, atol=1e-12)
+        assert np.allclose(above, [1, 1, 1, 1], rtol=0, atol=1e-12)
 
     def test_single_plane_uses_frame_spacing(self):
         assert np.allclose(dvh_compute._slab_thickness(np.array([5.0]), 2.5), [2.5])
@@ -413,11 +482,14 @@ class TestSlabs:
         assert two[10].points[0, 2] == pytest.approx(61.5)
         assert _run(_polys(two), grid).in_grid_volume_cc == pytest.approx(54.0, rel=0.01)
 
-    def test_half_gap_cap_with_uneven_planes(self, tmp_path):
+    @pytest.mark.parametrize("mode", ["legacy", "default"])
+    def test_half_gap_cap_with_uneven_planes(self, tmp_path, mode):
         grid = _uniform(tmp_path, _axis(-20, 20, 2.5), _axis(-20, 20, 2.5), _axis(-3, 13, 1))
         sq = rect_xy((0, 0), (20, 20))
-        res = _run([np.column_stack([sq, np.full(4, z)]) for z in (0.0, 2.0, 8.0)], grid)
-        assert res.in_grid_volume_cc == pytest.approx(400 * (2 + 3 + 4) / 1000, rel=0.005)
+        res = _run([np.column_stack([sq, np.full(4, z)]) for z in (0.0, 2.0, 8.0)], grid, **(LEGACY if mode == "legacy" else {}))
+        # legacy: the v0.1.9 cap, 400 x (2 + 3 + 4) / 1000 = 3.6 cc; default: the 6 mm gap is connected, 400 x (2 + 4 + 6) / 1000 = 4.8 cc
+        want = 400 * (2 + 3 + 4) / 1000 if mode == "legacy" else 400 * (2 + 4 + 6) / 1000
+        assert res.in_grid_volume_cc == pytest.approx(want, rel=0.005)
 
     def test_end_cap_rule_contours_on_true_ends_read_one_slab_too_tall(self, tmp_path):
         # End planes take a full slab (single neighbour's half-gap on both sides). Planes at the slab
@@ -436,6 +508,15 @@ class TestSlabs:
         grid = _uniform(tmp_path, _axis(-20, 20, 2.5), _axis(-20, 20, 2.5), _axis(-3, 33, 3))
         res = _run([box_contours((0, 0, 15), (20, 20, 3), z_planes=[15.0])[0].points], grid)
         assert res.in_grid_volume_cc == pytest.approx(20 * 20 * 3 / 1000, rel=0.01)
+
+    def test_single_plane_interpolate_never_asks_for_a_median_of_no_gaps(self, tmp_path):
+        # the connected-gap helper is never called with zero gaps (np.median of an empty array warns)
+        grid = _uniform(tmp_path, _axis(-20, 20, 2.5), _axis(-20, 20, 2.5), _axis(-3, 33, 3))
+        plane = box_contours((0, 0, 15), (20, 20, 3), z_planes=[15.0])[0].points
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            res = _run([plane], grid, shape="interpolate")
+        assert isinstance(res, DVHResult) and res.in_grid_volume_cc == pytest.approx(20 * 20 * 3 / 1000, rel=0.01)
 
     @pytest.mark.parametrize("mode", ["legacy", "default"])
     def test_planes_within_0p01_mm_are_one_plane(self, tmp_path, mode):

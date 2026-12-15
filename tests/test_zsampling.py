@@ -208,11 +208,15 @@ class TestSubSlabs:
         assert [float(h[0]) for h in spy.heights] == [z for z in self.ZS for _ in range(4)]
 
     def test_uneven_slab_centres_use_the_half_gaps_below_and_above(self, monkeypatch, grid):
-        zs = [4.0, 6.0, 8.0, 10.5]  # median gap 2.0 caps the last half-gap (1.25) at 1.0
+        zs = [4.0, 6.0, 8.0, 10.5]  # median gap 2.0, last gap 2.5 <= 1.5 x 2.0 + 0.05: connected, half-gap 1.25 in full
+        want_below, want_above = [1, 1, 1, 1.25], [1, 1, 1.25, 1.25]
+        halves = dvh_compute._slab_halves(np.array(zs), None)
+        assert np.allclose(halves[0], want_below, rtol=0, atol=1e-12) and np.allclose(halves[1], want_above, rtol=0, atol=1e-12)
         spy = _Spy(monkeypatch, grid)
         compute_dvh(_cube(zs), grid, sample_mm=1.0)
         gaps = np.diff(zs)
-        half = np.minimum(gaps, np.median(gaps)) / 2
+        med = float(np.median(gaps))
+        half = np.where(gaps <= 1.5 * med + 0.05, gaps, med) / 2  # literals: the rule, not the engine's helper
         lo = np.concatenate([[half[0]], half])
         hi = np.concatenate([half, [half[-1]]])
         want = []
