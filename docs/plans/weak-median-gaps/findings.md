@@ -49,3 +49,22 @@ D5% 302.58 -> 297.5000000239931; D95% 197.51999999999992 -> 192.58999999999992; 
 
 Verification: full suite 625 passed, 2 skipped (baseline before the change 605 passed, 2 skipped);
 `DVH_GOLDEN_EXACT=1 tests/test_golden_core.py` 16 passed; ruff clean.
+
+## task-02
+
+Files changed: tests/test_compute.py, this file. tests/test_mixed_spacing.py is untouched (its comments do not cite the
+old rule and the 4.8 / 4.0 cc / 1120 cGy assertions pass). No source change.
+
+Added `TestSlabs.test_two_piece_structure_is_not_linked_across_the_gap_between_pieces` (spec criterion 3): in-memory
+`DoseGrid` (xy -16..16 step 2, z -3..27 step 3, uniform dose; covers every slab, -1 .. 25.5 mm), piece A 20 x 20 mm on
+planes 0, 2, 4, 6, 8 and piece B 10 x 10 mm on planes 12, 15, 18, 21, 24, `z_sampling="auto"`, default `sample_mm`.
+Asserts interpolate and extrude `total_volume_cc` equal (400 x 10.5 + 100 x 15) / 1000 = 5.7 cc (rel 1e-9), then
+monkeypatches `rt_dvh.compute._connected_gaps` to the v0.3.0 predicate (`gaps <= 1.5 * median + 0.05`, literals) and
+asserts the two volumes differ (compute.py resolves the helper as a module global, so the patch takes effect for slabs
+and links alike).
+
+RED evidence (total_volume_cc, z_sampling="auto"):
+- new rule: interpolate 5.699999999999996, extrude 5.699999999999996
+- v0.3.0 predicate patched in: interpolate 5.872499999999996, extrude 5.949999999999996 (differ by 0.0775 cc)
+Note the patch changes the slabs as well as the links (the 4 mm gap is filled in full: extrude 5.95), so the differing
+volumes show the v0.3.0 predicate is detected, with blending across the gap lowering interpolate below extrude.

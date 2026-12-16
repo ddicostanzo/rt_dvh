@@ -23,7 +23,7 @@ from rt_dvh import contours as dvh_contours
 from rt_dvh.accumulator import DoseAccumulator
 from rt_dvh.compute import DVHResult, DVHSkip, DVHWarning, SkipReason, WarningCode, compute_dvh
 from rt_dvh.contours import ContourSet, read_contours
-from rt_dvh.dose_grid import read_dose_grid
+from rt_dvh.dose_grid import DoseGrid, read_dose_grid
 from rt_dvh.metrics import MetricParseError
 from rt_dvh.testing.phantoms import (
     RoiSpec,
@@ -590,6 +590,42 @@ class TestSlabs:
         # the neighbour test disconnects it and each side takes min(6, median 4) / 2 = 2: the same 3.6 cc
         want = 400 * (2 + 3 + 4) / 1000
         assert res.in_grid_volume_cc == pytest.approx(want, rel=0.005)
+
+    def test_two_piece_structure_is_not_linked_across_the_gap_between_pieces(self, monkeypatch):
+        # Piece A: 20 x 20 mm on planes 0, 2, 4, 6, 8. Piece B: 10 x 10 mm on planes 12, 15, 18, 21, 24 (nested,
+        # centred, lattice-aligned at the default 0.5 mm: the edges sit at multiples of 0.5 mm from the bbox minimum).
+        # Gaps 2 x4, 4, 3 x4, median 3: the 4 mm gap is 2x its 2 mm neighbour, so it is disconnected. Slabs A
+        # [2, 2, 2, 2, 2.5], B [3, 3, 3, 3, 3]: (400 x 10.5 + 100 x 15) / 1000 = 5.7 cc, the same with and without
+        # blending, because within a piece the footprint is constant: only a link across the 4 mm gap could change it.
+        planes = [(10, z) for z in (0.0, 2.0, 4.0, 6.0, 8.0)] + [(5, z) for z in (12.0, 15.0, 18.0, 21.0, 24.0)]
+        contours = [np.column_stack([rect_xy((0, 0), (2 * h, 2 * h)), np.full(4, z)]) for h, z in planes]
+        ax = np.arange(-16.0, 16.01, 2.0)
+        z = np.arange(-3.0, 27.01, 3.0)  # every slab (-1 .. 25.5 mm) and the full xy extent are inside the grid
+        dose = np.full((len(z), len(ax), len(ax)), 5000.0)
+        grid = DoseGrid(dose_cgy=dose, x=ax, y=ax, z=z, pixel_spacing=(2.0, 2.0))
+        want = (400 * 10.5 + 100 * 15) / 1000
+
+        def volumes():
+            out = {}
+            for shape in ("interpolate", "extrude"):
+                res = _run(contours, grid, z_sampling="auto", shape=shape)  # plane + extrude is the legacy mode
+                assert not isinstance(res, DVHSkip)
+                assert res.in_grid_fraction == 1.0
+                out[shape] = res.total_volume_cc
+            return out
+
+        got = volumes()
+        assert got["interpolate"] == pytest.approx(want, rel=1e-9)
+        assert got["extrude"] == pytest.approx(want, rel=1e-9)
+
+        # sensitivity: under the v0.3.0 predicate (1.5 x median + 0.05, literals) the 4 mm gap is connected, the pieces
+        # are blended across it and the volumes differ, so the assertions above do detect the link
+        def v030_connected(gaps):
+            return gaps <= 1.5 * np.median(gaps) + 0.05
+
+        monkeypatch.setattr(dvh_compute, "_connected_gaps", v030_connected)
+        old = volumes()
+        assert old["interpolate"] != pytest.approx(old["extrude"], rel=1e-3)
 
     def test_end_cap_rule_contours_on_true_ends_read_one_slab_too_tall(self, tmp_path):
         # End planes take a full slab (single neighbour's half-gap on both sides). Planes at the slab
