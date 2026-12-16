@@ -91,8 +91,7 @@ Decisions:
 - Legacy wording "capped at half the median spacing, as in v0.1.9" kept. The v0.3.0 end-cap rule, Eclipse comparison and
   tolerance rationale are kept.
 - Docstrings: module, `_connected_gaps`, `_slab_thickness`, `_slab_halves`, compute_dvh `z_sampling` and `shape`
-  rewritten; "neighbor" -> "neighbour" throughout compute.py. The pre-existing 121-column `_connected_gaps` summary line
-  is untouched.
+  rewritten; "neighbor" -> "neighbour" throughout compute.py.
 - CHANGELOG: Fixed (#33), Numeric changes (examples, the 13 `uneven_plane_spacing` fields, limits, stray small gap,
   0.02 mm margin versus `plane_tol_mm`, legacy and `compute_slot_legacy.json` unchanged) and an Upgrade note for py_o3
   (pin bump, golden case returns to v0.2.2 values, Python 3.13 since v0.4.0).

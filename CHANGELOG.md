@@ -41,10 +41,10 @@ median spacing is large. The default mode and every other non-legacy mode change
   (= DMean) 250.0 to 243.89, `median_dose` (= D50% = DMedian) 247.6 to 232.6, D1cc 282.6 to 272.6, D5% 302.58 to
   297.5, D95% 197.52 to 192.59 and `stdev_dose` 34.61 to 34.87 (13 fields in all; values rounded here). All other cases
   of `compute_slot.json` are bit-identical.
-- Limits (documented in README Conventions, Slab thickness): a run of similar large
-  gaps passes the neighbour test (planes 0, 2, 4, 10, 16: the first 6 mm gap is disconnected, the second stays
-  connected); the disconnection half-gap is half the median, which a few-plane structure can inflate (planes 0, 2, 6:
-  the last plane gets 3 mm); a spacing change of more than 1.5x is a disconnection (exactly 1.5x, 2 mm then 3 mm, stays
+- Limits (documented in README Conventions, Slab thickness): a run of similar large gaps passes the neighbour test
+  (planes 0, 2, 4, 10, 16: the first 6 mm gap is disconnected, the second stays connected); the disconnection
+  half-gap is min(gap, median) / 2, and a few-plane structure can inflate the median (planes 0, 2, 6: the last plane
+  gets 3 mm); a spacing change of more than 1.5x is a disconnection (exactly 1.5x, 2 mm then 3 mm, stays
   connected); skipped slices are not repaired (correct them in the TPS).
 - A stray small gap disconnects both of its neighbours. Contours of one plane more than `plane_tol_mm` apart in z split
   into two planes a fraction of a millimetre apart: in planes 0, 2, 4, 6, 6.06, 9, 12 the 2 mm gap before the split and
@@ -52,8 +52,9 @@ median spacing is large. The default mode and every other non-legacy mode change
   2, 2, 2, 1.03, 1.5, 2.97, 3 mm.
 - Smaller jitter margin at a 2 mm / 3 mm transition: the 3 mm gap is now compared with one neighbouring 2 mm gap, so it
   is disconnected when the plane shared by the 2 mm and 3 mm gaps moves by more than 0.02 mm toward the 2 mm side
-  (v0.3.0: about 0.05 mm). Relative to `plane_tol_mm`: a plane merge at the default 0.05 mm can move a plane by up to
-  about 0.025 mm, more than the margin. Float-level jitter (about 1e-5 mm) is far inside.
+  (v0.3.0: about 0.05 mm when 2 mm gaps are the majority, much more when 3 mm gaps are). Relative to `plane_tol_mm`: a
+  plane merge at the default 0.05 mm can move a plane by up to about 0.025 mm, more than the margin. Float-level jitter
+  (about 1e-5 mm) is far inside.
 - Legacy mode (`z_sampling="plane", shape="extrude"`) is unchanged, bit for bit; `compute_slot_legacy.json` is
   unchanged. The `uneven_plane_spacing` case now reads the same in the default and legacy modes (3.6 cc).
 
