@@ -116,12 +116,13 @@ class TestParseExport:
         assert len(parse_eclipse_export(text)) == 3
 
 
-class TestCurveMetrics:
-    @pytest.fixture(scope="class")
-    def accs(self):
-        structs = {s.name: s for s in parse_eclipse_export(FIXTURE.read_text(encoding="utf-8"))}
-        return {n: accumulator_from_curve(structs[n]) for n in ("SYNTHETIC_PTV", "SYNTHETIC_OAR")}
+@pytest.fixture(scope="module")
+def accs():
+    structs = {s.name: s for s in parse_eclipse_export(FIXTURE.read_text(encoding="utf-8"))}
+    return {n: accumulator_from_curve(structs[n]) for n in ("SYNTHETIC_PTV", "SYNTHETIC_OAR")}
 
+
+class TestCurveMetrics:
     @pytest.mark.parametrize("objective,expected", list(PTV.items()))
     def test_ptv(self, accs, objective, expected):
         got = parse_metric(objective).evaluate(accs["SYNTHETIC_PTV"])

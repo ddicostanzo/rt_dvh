@@ -73,54 +73,56 @@ class TestParser:
             parse_metric(None)  # type: ignore[arg-type]
 
 
+@pytest.fixture(scope="module")
+def ramp_acc():
+    """The uniform ramp in 10 chunks, built once for the module."""
+    doses, weights = _uniform_ramp()
+    return _acc(doses, weights, 10)
+
+
 class TestHistogramMetricsUniformRamp:
     """Dose uniform on (0, 5000) cGy, 100 cc: D<x>% = 5000 (1 - x/100), V<d> = 100 (1 - d/5000) cc."""
 
-    @pytest.fixture(scope="class")
-    def acc(self):
-        doses, weights = _uniform_ramp()
-        return _acc(doses, weights, 10)
-
     @pytest.mark.parametrize("x", [1, 2, 5, 10, 25, 50, 75, 90, 95, 98, 99.5])
-    def test_dose_at_percent_within_0_1_cgy(self, acc, x):
-        assert acc.dose_at_volume_pct(x) == pytest.approx(5000.0 * (1 - x / 100), abs=0.1)
-        assert evaluate_metrics([f"D{x}%[cGy]"], acc)[f"D{x}%[cGy]"] == pytest.approx(5000.0 * (1 - x / 100), abs=0.1)
+    def test_dose_at_percent_within_0_1_cgy(self, ramp_acc, x):
+        assert ramp_acc.dose_at_volume_pct(x) == pytest.approx(5000.0 * (1 - x / 100), abs=0.1)
+        assert evaluate_metrics([f"D{x}%[cGy]"], ramp_acc)[f"D{x}%[cGy]"] == pytest.approx(5000.0 * (1 - x / 100), abs=0.1)
 
     @pytest.mark.parametrize("x", [0.03, 0.1, 0.5, 1, 2, 10, 50, 90, 99])
-    def test_dose_at_cc_within_0_1_cgy(self, acc, x):
-        assert acc.dose_at_volume_cc(x) == pytest.approx(5000.0 * (1 - x / 100.0), abs=0.1)
+    def test_dose_at_cc_within_0_1_cgy(self, ramp_acc, x):
+        assert ramp_acc.dose_at_volume_cc(x) == pytest.approx(5000.0 * (1 - x / 100.0), abs=0.1)
 
     @pytest.mark.parametrize("d", [0.1, 100, 1234.56, 2500, 3333.3, 4999])
-    def test_volume_at_dose(self, acc, d):
+    def test_volume_at_dose(self, ramp_acc, d):
         expect_cc = 100.0 * (1 - d / 5000.0)
-        assert acc.volume_at_dose_cc(d) == pytest.approx(expect_cc, abs=100 * 0.1 / 5000 + 1e-6)
-        assert acc.volume_at_dose_pct(d) == pytest.approx(expect_cc, abs=100 * 0.1 / 5000 + 1e-6)
+        assert ramp_acc.volume_at_dose_cc(d) == pytest.approx(expect_cc, abs=100 * 0.1 / 5000 + 1e-6)
+        assert ramp_acc.volume_at_dose_pct(d) == pytest.approx(expect_cc, abs=100 * 0.1 / 5000 + 1e-6)
 
-    def test_d100_is_the_exact_minimum_and_d0_the_maximum(self, acc):
+    def test_d100_is_the_exact_minimum_and_d0_the_maximum(self, ramp_acc):
         doses, _ = _uniform_ramp()
-        assert acc.dose_at_volume_pct(100) == acc.minimum == doses.min()
-        assert acc.dose_at_volume_cc(acc.total_volume_cc) == acc.minimum
-        assert acc.dose_at_volume_pct(0) == acc.maximum == doses.max()
-        assert acc.minimum == pytest.approx(0.025, abs=1e-12)
-        assert evaluate_metrics(["D100%[cGy]"], acc)["D100%[cGy]"] == acc.minimum
+        assert ramp_acc.dose_at_volume_pct(100) == ramp_acc.minimum == doses.min()
+        assert ramp_acc.dose_at_volume_cc(ramp_acc.total_volume_cc) == ramp_acc.minimum
+        assert ramp_acc.dose_at_volume_pct(0) == ramp_acc.maximum == doses.max()
+        assert ramp_acc.minimum == pytest.approx(0.025, abs=1e-12)
+        assert evaluate_metrics(["D100%[cGy]"], ramp_acc)["D100%[cGy]"] == ramp_acc.minimum
 
-    def test_median_equals_d50(self, acc):
-        assert acc.median == acc.dose_at_volume_pct(50)
-        assert evaluate_metrics(["DMedian[cGy]"], acc)["DMedian[cGy]"] == acc.median
-        assert acc.median == pytest.approx(2500.0, abs=0.1)
+    def test_median_equals_d50(self, ramp_acc):
+        assert ramp_acc.median == ramp_acc.dose_at_volume_pct(50)
+        assert evaluate_metrics(["DMedian[cGy]"], ramp_acc)["DMedian[cGy]"] == ramp_acc.median
+        assert ramp_acc.median == pytest.approx(2500.0, abs=0.1)
 
-    def test_mean_and_sd(self, acc):
-        assert acc.mean == pytest.approx(2500.0, rel=1e-9)
-        assert acc.stdev == pytest.approx(5000.0 / 12 ** 0.5, rel=1e-6)
+    def test_mean_and_sd(self, ramp_acc):
+        assert ramp_acc.mean == pytest.approx(2500.0, rel=1e-9)
+        assert ramp_acc.stdev == pytest.approx(5000.0 / 12 ** 0.5, rel=1e-6)
 
-    def test_v_percent_and_cc_are_consistent(self, acc):
-        assert acc.volume_at_dose_pct(1000.0) == pytest.approx(acc.volume_at_dose_cc(1000.0) / 100 * 100, rel=1e-12)
+    def test_v_percent_and_cc_are_consistent(self, ramp_acc):
+        assert ramp_acc.volume_at_dose_pct(1000.0) == pytest.approx(ramp_acc.volume_at_dose_cc(1000.0) / 100 * 100, rel=1e-12)
 
-    def test_volume_at_dose_extremes(self, acc):
-        assert acc.volume_at_dose_pct(0.0) == 100.0
-        assert acc.volume_at_dose_pct(acc.minimum) == 100.0
-        assert acc.volume_at_dose_pct(acc.maximum + 0.001) == 0.0
-        assert acc.volume_at_dose_cc(1e6) == 0.0
+    def test_volume_at_dose_extremes(self, ramp_acc):
+        assert ramp_acc.volume_at_dose_pct(0.0) == 100.0
+        assert ramp_acc.volume_at_dose_pct(ramp_acc.minimum) == 100.0
+        assert ramp_acc.volume_at_dose_pct(ramp_acc.maximum + 0.001) == 0.0
+        assert ramp_acc.volume_at_dose_cc(1e6) == 0.0
 
 
 class TestHistogramMetricsPointMasses:

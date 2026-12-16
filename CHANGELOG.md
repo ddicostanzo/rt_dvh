@@ -6,6 +6,21 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.5.3] - 2026-12-16
+
+Test and docstring polish from the v0.2.0 review (#27). No code path changes.
+
+### Changed
+- `_ColumnSampler` docstring (private): bit-identical to `DoseGrid.sample` for in-grid points; an out-of-grid point
+  gets a clamped dose, not NaN.
+- Tests: the sampler bit-identity check also runs on float32 and int32 dose arrays; the dead first `CASES`
+  assignment in test_crosscheck_dicompyler.py is gone; the two class-scoped fixtures defined as instance methods
+  (test_eclipse_parser.py `accs`, test_metrics.py uniform-ramp accumulator, now `ramp_acc`) are module-scoped
+  functions, which clears pytest's `PytestRemovedIn10Warning`.
+
+### Numeric changes
+None. The golden corpus is unchanged.
+
 ## [0.5.2] - 2026-12-16
 
 Test polish from the #17 review (#32). Tests only; no library code changes.
