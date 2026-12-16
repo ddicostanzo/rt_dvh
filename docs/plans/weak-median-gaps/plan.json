@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "task-01",
+      "title": "Neighbour test in the connected-gap predicate, min(gap, median) disconnected half-gap, migrated tests, regenerated compute_slot golden",
+      "depends_on": [],
+      "files": [
+        "src/rt_dvh/compute.py",
+        "tests/test_compute.py",
+        "tests/test_shape_interp.py",
+        "tests/test_zsampling.py",
+        "tests/fixtures/dvh_golden/compute_slot.json",
+        "docs/plans/weak-median-gaps/findings.md"
+      ],
+      "file_ops": {
+        "src/rt_dvh/compute.py": "modify",
+        "tests/test_compute.py": "modify",
+        "tests/test_shape_interp.py": "modify",
+        "tests/test_zsampling.py": "modify",
+        "docs/plans/weak-median-gaps/findings.md": "modify",
+        "tests/fixtures/dvh_golden/compute_slot.json": "modify"
+      },
+      "test_approach": "TDD. Spec: docs/specs/2026-12-16-weak-median-gaps.md (Chosen rule; criteria 1, 2, 4, 5 except the engine volume test). RED: write and migrate the unit tests with hard-coded expected values from the spec (not derived from the engine's helpers); run them on the current code and confirm the new-rule cases fail. GREEN: change compute.py. Then regenerate only the compute_slot golden: `DVH_GOLDEN_REGEN=1 uv run --no-sync pytest \"tests/test_golden_core.py::test_golden_corpus_is_reproduced_exactly[compute_slot]\"` in a py3.13 venv with the locked numpy (record python and numpy versions in findings), and compare it per case and per field (floats decoded from float.hex, not a line diff; follow [[one-line-json-golden-diff-proves-nothing]]) against `git show v0.4.0:tests/fixtures/dvh_golden/compute_slot.json` and the v0.2.2 tag's entry. Verify with the full suite (nothing deselected), the DVH_GOLDEN_EXACT=1 golden test and ruff. Environment: UV_PROJECT_ENVIRONMENT on local disk, unique per worktree (e.g. $LOCALAPPDATA/venvs/rtdvh33-task-NN), never a .venv under U: (UNC DLL-load failure); `uv sync --locked --extra dev -p 3.13`, then `uv run --no-sync ...`. Python 3.13 is the minimum since v0.4.0.",
+      "criteria": [
+        "`_connected_gaps` returns `gaps <= 1.5 * ref + _GAP_TOL_MM` with `ref = min(np.median(gaps), smaller of the gaps directly before and after)`; an end gap uses its one neighbour; a single gap uses the median; `_GAP_TOL_MM` stays 0.05 and is still the only tolerance; slabs and the interpolation link rule both still call this one helper",
+        "Outside legacy, a disconnected gap's half-gap is `min(gap, median) / 2` in both `_slab_thickness` and `_slab_halves`; the `cap_at_median` (legacy) branch is byte-for-byte unchanged",
+        "Every slab-helper value in spec criterion 1 is asserted with hard-coded expected values (atol 1e-12): [0,2,8], [0,2,6], the two-piece stack, [0,2,4,10,16] (run-of-large-gaps limit, commented), the mostly-skipped stack (thickness and `_connected_gaps` links), the stray small gap (links and thickness, commented as a limit), the two below-median disconnection cases (the [0,3,6,9,10,12,15,18] comment says both gaps next to the 1 mm gap are disconnected: links [T,T,F,T,F,T,T]), the unchanged v0.3.0 cases, and the 3 mm-majority mix",
+        "Jitter tests per spec criterion 1: the +0.0025 mm shift after the transition asserts in float that the transition gap exceeds 1.5 x its 2 mm neighbour and that every gap is connected with the exact sum; the shared-plane pins (z=4 moved down 0.0025 mm: all connected, thickness [2, 1.99875, 2.5, 3.00125, 3, 3, 3, 3]; down 0.03 mm: transition disconnected, thickness [2, 1.985, 2.485, 3, 3, 3, 3, 3]); the #17 decimal, float32 and plane-shift tests still pass unmodified (follow [[plane-gap-ratio-threshold-on-clinical-spacing-boundary-needs-jitter-tolerance]])",
+        "A deterministic property test (fixed seed, at least 10 000 stacks of 1-8 gaps from 0.06/1/2/3/4/6 mm) asserts on the non-legacy helpers: new-connected implies v0.3.0-connected (literals 1.5 and 0.05 in the test), `above[i] + below[i+1] <= gap[i] + 1e-12` from `_slab_halves`, and `sum(_slab_thickness) <= v0.3.0 sum + 1e-9`; the v0.3.0 reference is written inline in the test, never via an rt_dvh helper or monkeypatch: zs = concatenate([0], cumsum(drawn)), gaps = np.diff(zs), half = np.where(gaps <= 1.5*np.median(gaps) + 0.05, gaps, np.median(gaps))/2, end planes doubled (lo[0]=hi[0], hi[-1]=lo[-1])",
+        "Legacy: `[0, 2, 8]` with `cap_at_median=True` gives [2, 3, 4]",
+        "Migrations, not deletions: `test_connected_gaps_keep_their_full_half_gap` cases `gap_1.5x_median`, `few_plane_pin`, `weak_median_many_planes`, `weak_median_two_pieces` carry the spec values with ids/comments describing the new rule; `test_half_gaps_capped_at_half_median_spacing` asserts [2, 3, 4] for default and legacy",
+        "`_reference_slabs` (tests/test_shape_interp.py) and the uneven slab-centre reference (tests/test_zsampling.py) implement the new rule with literal constants (1.5, 0.05, the neighbour reference and min(gap, median)); the engine matches them sub-slab for sub-slab for new cases [0, 2, 8] and [0, 2, 4, 6, 8, 12, 15, 18, 21, 24]; add both stacks to `test_linking_and_halves_follow_the_rule` (shapes cycle a/b/c) with hard-coded halves: [0,2,8] below [1,1,2], above [1,2,2]; two-piece below [1,1,1,1,1,1.5,1.5,1.5,1.5,1.5], above [1,1,1,1,1.5,1.5,1.5,1.5,1.5,1.5]; in tests/test_zsampling.py use `_ramp_grid(np.arange(-4.0, 30.01, 1.0))` for these cases so every slab lies inside the grid",
+        "`test_half_gap_cap_with_uneven_planes`: default and legacy both give 400 x (2 + 3 + 4) / 1000 = 3.6 cc (rel 0.005, as today); its comment describes the neighbour test",
+        "Golden: exactly one case of compute_slot.json differs from v0.4.0, `uneven_plane_spacing`; every other case is bit-identical",
+        "The regenerated `uneven_plane_spacing` entry is byte-identical (as parsed JSON, every field) to the same case in `git show v0.2.2:tests/fixtures/dvh_golden/compute_slot.json`",
+        "`tests/fixtures/dvh_golden/compute_slot_legacy.json` has an empty git diff, and `DVH_GOLDEN_EXACT=1 uv run --no-sync pytest tests/test_golden_core.py` passes",
+        "`git status --porcelain tests/fixtures/dvh_golden/` lists only compute_slot.json; the file keeps LF line endings (no reformatting); findings.md `## task-01` records the changed golden fields with old and new values and the interpreter/numpy versions. If any other golden case changes, stop and report: do not adjust the rule",
+        "Full suite (nothing deselected), `DVH_GOLDEN_EXACT=1 uv run --no-sync pytest tests/test_golden_core.py` and `uv run --no-sync ruff check src tests` pass"
+      ]
+    },
+    {
+      "id": "task-02",
+      "title": "Engine test: two-piece shape-link volume with link-sensitivity check",
+      "depends_on": [
+        "task-01"
+      ],
+      "files": [
+        "tests/test_compute.py",
+        "tests/test_mixed_spacing.py",
+        "docs/plans/weak-median-gaps/findings.md"
+      ],
+      "file_ops": {
+        "tests/test_compute.py": "modify",
+        "tests/test_mixed_spacing.py": "modify",
+        "docs/plans/weak-median-gaps/findings.md": "modify"
+      },
+      "test_approach": "TDD against compute_dvh with synthetic in-memory grids (rt_dvh.testing.phantoms helpers; no DICOM files). Spec criteria 3 and 5. Expected volumes are hard-coded from lattice area x slab sum. Verify with the full suite (nothing deselected). Environment: UV_PROJECT_ENVIRONMENT on local disk, unique per worktree (e.g. $LOCALAPPDATA/venvs/rtdvh33-task-NN), never a .venv under U: (UNC DLL-load failure); `uv sync --locked --extra dev -p 3.13`, then `uv run --no-sync ...`. Python 3.13 is the minimum since v0.4.0. RED: the rule already landed in task-01, so the two-piece volume assertions pass on first run and no source change is expected in this task; the RED evidence is the monkeypatched v0.3.0-predicate assertion (interpolate volume differs from extrude), which must be shown to hold before the test is committed.",
+      "criteria": [
+        "A test builds the two-piece structure of spec criterion 3 (piece A 20 x 20 mm on planes 0, 2, 4, 6, 8; piece B 10 x 10 mm on planes 12, 15, 18, 21, 24; nested, centred, lattice-aligned; default sample_mm) and with z_sampling=\"auto\" asserts interpolate total_volume_cc == extrude total_volume_cc == (400 x 10.5 + 100 x 15) / 1000 = 5.7 cc (rel 1e-9)",
+        "The same test, with `_connected_gaps` monkeypatched to the v0.3.0 predicate (literal 1.5 x median + 0.05), asserts interpolate and extrude volumes differ, proving the test detects the link",
+        "tests/test_mixed_spacing.py passes unmodified in its assertions (4.8 cc in the three non-legacy modes, 4.0 cc legacy, mean 1120 cGy); only comments may change if they cite the old rule",
+        "Full suite (nothing deselected) and ruff pass; findings.md gets a `## task-02` section"
+      ]
+    },
+    {
+      "id": "task-03",
+      "title": "Docs and release: README Conventions, CHANGELOG [0.5.0], version 0.5.0, docstrings",
+      "depends_on": [
+        "task-02"
+      ],
+      "files": [
+        "README.md",
+        "CHANGELOG.md",
+        "src/rt_dvh/__init__.py",
+        "src/rt_dvh/compute.py",
+        "docs/plans/weak-median-gaps/findings.md"
+      ],
+      "file_ops": {
+        "README.md": "modify",
+        "CHANGELOG.md": "modify",
+        "src/rt_dvh/__init__.py": "modify",
+        "src/rt_dvh/compute.py": "modify",
+        "docs/plans/weak-median-gaps/findings.md": "modify"
+      },
+      "test_approach": "Docs task; spec criterion 7. Verify with the full suite (test_packaging compares __version__), ruff, and greps for stale wording. Release-race guard first: `git fetch origin --tags`. Environment: UV_PROJECT_ENVIRONMENT on local disk, unique per worktree (e.g. $LOCALAPPDATA/venvs/rtdvh33-task-NN), never a .venv under U: (UNC DLL-load failure); `uv sync --locked --extra dev -p 3.13`, then `uv run --no-sync ...`. Python 3.13 is the minimum since v0.4.0.",
+      "criteria": [
+        "Release-race guard before editing, after `git fetch origin --tags`: `git rev-parse origin/main` == 335f5889c676a3bd1a7768fda10e9b2aa9ed6eb6 and `git ls-remote --tags origin v0.5.0` is empty; if either fails, stop and report (no renumbering, no rebase)",
+        "`__version__` = \"0.5.0\"; the README install line says @v0.5.0",
+        "CHANGELOG has `## [0.5.0] - 2026-12-16` (spec criterion 7; if this task runs on a later date, use `date +%F` at that time and record it in findings.md) above [0.4.0] with Fixed (#33), Numeric changes (neighbour-test disconnections: slabs at min(gap, median)/2 and no blending; `uneven_plane_spacing` back to 3.6 cc with its other values equal to v0.2.2, listing the changed fields; the stray-small-gap limit; the transition jitter margin 0.02 mm stated relative to plane_tol_mm; legacy and compute_slot_legacy.json unchanged) and an Upgrade note for py_o3 (pin bump; its golden uneven_plane_spacing case returns to v0.2.2 values; rt_dvh needs Python 3.13 since v0.4.0)",
+        "README Conventions, Slab thickness: the new rule (median and neighbour test, tolerance, min(gap, median)/2 at a disconnection, legacy exception) and the limits from the spec's Chosen rule (runs of large gaps; few-plane half-median inflation (planes 0, 2, 6: last plane 3 mm); spacing change above 1.5x; stray small gap; jitter margin 0.02 mm vs a default merge shift up to about 0.025 mm; no repair of skipped slices, correct them in the TPS); the v0.3.0 weak-median paragraph is replaced. Shape between planes and Keyword combinations rows name the same predicate; README states min(gap, median)/2 at a disconnection, including the end-plane sentence, and `grep -n \"disconnected one (separate pieces) half the median spacing\\|contributes half the median spacing to each side\\|median spacing when it is not\" README.md src/rt_dvh/compute.py` returns nothing (these are the v0.3.0 non-legacy sentences; text that describes the legacy `cap_at_median` mode, e.g. \"capped at half the median spacing, as in v0.1.9\", is correct and stays)",
+        "compute.py docstrings (module, `_connected_gaps`, `_slab_thickness`, `_slab_halves`, compute_dvh `z_sampling` and `shape`) describe the new rule; `grep -n \"1.5 x the median\" src/rt_dvh/compute.py README.md` finds no statement of the median test alone as the whole rule; docstring lines stay within the 120-column limit",
+        "Full suite (compute_slot golden included), `DVH_GOLDEN_EXACT=1` golden and ruff pass; no new public name; findings.md gets a `## task-03` section"
+      ]
+    },
+    {
+      "id": "task-04",
+      "title": "Final verification on the integrated branch",
+      "depends_on": [
+        "task-03"
+      ],
+      "files": [
+        "docs/plans/weak-median-gaps/findings.md"
+      ],
+      "file_ops": {
+        "docs/plans/weak-median-gaps/findings.md": "modify"
+      },
+      "test_approach": "Run on the integrated branch feat/weak-median-gaps after all squash merges. Environment: UV_PROJECT_ENVIRONMENT on local disk, unique per worktree (e.g. $LOCALAPPDATA/venvs/rtdvh33-task-NN), never a .venv under U: (UNC DLL-load failure); `uv sync --locked --extra dev -p 3.13`, then `uv run --no-sync ...`. Python 3.13 is the minimum since v0.4.0.",
+      "criteria": [
+        "Full suite passes; `DVH_GOLDEN_EXACT=1 uv run --no-sync pytest tests/test_golden_core.py` passes; `uv run --no-sync ruff check src tests` is clean",
+        "`uv sync --locked --extra dev --group crosscheck` then `DVH_CROSSCHECK=1 uv run --no-sync pytest -q tests/test_crosscheck_dicompyler.py` passes with unchanged bands; the venv is re-synced without the group afterwards",
+        "`git diff origin/main --stat` shows no change to compute_slot_legacy.json, pyproject.toml, uv.lock, tests/test_isolation.py or .github/; no DICOM files (DICM magic) are added",
+        "The added lines of `git diff origin/main` (all files, including docs/specs, docs/plans and findings.md) contain no local user path: `git diff origin/main | grep '^+' | grep -E 'Users[/\\\\]|AppData[/\\\\]'` returns nothing (the public repo must not carry the Windows login)",
+        "Release-race guard re-checked after `git fetch origin --tags`: `git rev-parse origin/main` == 335f5889c676a3bd1a7768fda10e9b2aa9ed6eb6 and `git ls-remote --tags origin v0.5.0` is empty; if either fails, stop and report (no renumbering, no rebase)",
+        "findings.md gets `## task-04` with the counts (passed/skipped), versions and the guard result"
+      ]
+    }
+  ],
+  "groups": [
+    [
+      "task-01"
+    ],
+    [
+      "task-02"
+    ],
+    [
+      "task-03"
+    ],
+    [
+      "task-04"
+    ]
+  ],
+  "metadata": {
+    "created": "2026-12-16",
+    "spec": "docs/specs/2026-12-16-weak-median-gaps.md",
+    "profile": "project-profile.yml",
+    "issue": 33,
+    "release": "0.5.0",
+    "merge": "squash; subject `fix: neighbour test for disconnection gaps (#N); v0.5.0`; auto-merge only after a clean review round, the pre-merge release-race guard (origin/main == 335f5889c676a3bd1a7768fda10e9b2aa9ed6eb6 and tag v0.5.0 absent on origin; else halt via Step 2.11) and a green PR CI (ubuntu+windows x py3.13/3.14, lowest-deps, build, crosscheck); the annotated tag v0.5.0 waits for the user's confirmation",
+    "execution": "serial chain; each task worktree uses its own local-disk UV_PROJECT_ENVIRONMENT",
+    "vault": [
+      "[[plane-gap-ratio-threshold-on-clinical-spacing-boundary-needs-jitter-tolerance]]",
+      "[[one-line-json-golden-diff-proves-nothing]]"
+    ],
+    "follow_up_outside_run": "py_o3 pin bump to v0.5.0 needs py_o3 to require Python 3.13 first (its CI still runs 3.10); user decision"
+  }
+}
