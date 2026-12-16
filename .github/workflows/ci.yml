@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python: ["3.10", "3.13"]
+        python: ["3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,7 +30,7 @@ jobs:
       - run: uv run pytest -q
 
   lowest:
-    name: lowest-direct deps (ubuntu / py3.10)
+    name: lowest-direct deps (ubuntu / py3.13)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +38,7 @@ jobs:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v6
         with:
-          python-version: "3.10"
+          python-version: "3.13"
       - run: uv venv
       - run: uv pip install --resolution lowest-direct -e ".[dev]"
       - run: uv run --no-sync python -c "import numpy, pydicom; print(numpy.__version__, pydicom.__version__)"

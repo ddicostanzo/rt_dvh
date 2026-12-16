@@ -62,7 +62,7 @@ from rt_dvh.dose_grid import DoseGrid
 from rt_dvh.metrics import MetricParseError, evaluate_metrics
 
 
-class SkipReason(str, Enum):
+class SkipReason(str, Enum):  # noqa: UP042 - StrEnum would change str() and format() of members (public API)
     """Why no DVH could be computed for a structure."""
 
     NO_CONTOURS = "no_contours"
@@ -71,7 +71,7 @@ class SkipReason(str, Enum):
     NO_SLAB_THICKNESS = "no_slab_thickness"
 
 
-class WarningCode(str, Enum):
+class WarningCode(str, Enum):  # noqa: UP042 - StrEnum would change str() and format() of members (public API)
     """Kinds of ``DVHWarning``."""
 
     CONTOURS_DROPPED = "contours_dropped"
