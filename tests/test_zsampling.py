@@ -207,16 +207,28 @@ class TestSubSlabs:
         compute_dvh(_cube(self.ZS), grid, sample_mm=0.5, z_sampling="plane", shape="interpolate")
         assert [float(h[0]) for h in spy.heights] == [z for z in self.ZS for _ in range(4)]
 
-    def test_uneven_slab_centres_use_the_half_gaps_below_and_above(self, monkeypatch, grid):
-        zs = [4.0, 6.0, 8.0, 10.5]  # median gap 2.0, last gap 2.5 <= 1.5 x 2.0 + 0.05: connected, half-gap 1.25 in full
-        want_below, want_above = [1, 1, 1, 1.25], [1, 1, 1.25, 1.25]
+    @pytest.mark.parametrize(("zs", "want_below", "want_above"), [
+        # median gap 2.0, last gap 2.5 <= 1.5 x 2.0 + 0.05: connected, half-gap 1.25 in full
+        ([4.0, 6.0, 8.0, 10.5], [1, 1, 1, 1.25], [1, 1, 1.25, 1.25]),
+        # gaps 2 and 6, median 4: the median test passes, the neighbour test disconnects the 6 mm gap (6 > 1.5 x 2 +
+        # 0.05), halves 1 and min(6, 4) / 2 = 2
+        ([4.0, 6.0, 12.0], [1, 1, 2], [1, 2, 2]),
+        # two pieces (2 mm then 3 mm planes, 4 mm apart): the 4 mm gap passes the median test only; halves 1.5
+        ([4.0, 6.0, 8.0, 10.0, 12.0, 16.0, 19.0, 22.0, 25.0, 28.0],
+         [1, 1, 1, 1, 1, 1.5, 1.5, 1.5, 1.5, 1.5], [1, 1, 1, 1, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5]),
+    ], ids=["connected_2_5", "neighbour_test_6mm", "neighbour_test_two_pieces"])
+    def test_uneven_slab_centres_use_the_half_gaps_below_and_above(self, monkeypatch, zs, want_below, want_above):
+        grid = _ramp_grid(np.arange(-4.0, 30.01, 1.0))  # every slab lies inside the grid
         halves = dvh_compute._slab_halves(np.array(zs), None)
         assert np.allclose(halves[0], want_below, rtol=0, atol=1e-12) and np.allclose(halves[1], want_above, rtol=0, atol=1e-12)
         spy = _Spy(monkeypatch, grid)
         compute_dvh(_cube(zs), grid, sample_mm=1.0)
         gaps = np.diff(zs)
         med = float(np.median(gaps))
-        half = np.where(gaps <= 1.5 * med + 0.05, gaps, med) / 2  # literals: the rule, not the engine's helper
+        # literals: the rule, not the engine's helper. ref = the smaller of the median and the neighbouring gaps
+        ref = [min([med] + [gaps[j] for j in (i - 1, i + 1) if 0 <= j < len(gaps)]) for i in range(len(gaps))]
+        connected = gaps <= 1.5 * np.array(ref) + 0.05
+        half = np.where(connected, gaps, np.minimum(gaps, med)) / 2
         lo = np.concatenate([[half[0]], half])
         hi = np.concatenate([half, [half[-1]]])
         want = []

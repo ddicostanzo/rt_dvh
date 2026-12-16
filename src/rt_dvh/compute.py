@@ -204,10 +204,23 @@ _GAP_TOL_MM = 0.05  # mm; fixed (not ``plane_tol_mm``): absorbs z jitter and pla
 def _connected_gaps(gaps: np.ndarray) -> np.ndarray:
     """Which gaps between consecutive planes (``gaps = np.diff(zs)``, at least one) belong to one piece of the structure.
 
-    A gap is connected when it is at most 1.5 x the median gap plus ``_GAP_TOL_MM``. The slab rule and the shape link
-    rule both use this, so a linked gap is also covered by its two slabs in full.
+    A gap is connected when it is at most 1.5 x ``ref`` plus ``_GAP_TOL_MM``, with ``ref`` the smaller of the median gap
+    and the smaller of the gaps directly before and after it (an end gap has one neighbor; a single gap is its own
+    median). A connected gap passes both the median test and the neighbor test. The slab rule and the shape link rule
+    both use this, so a linked gap is also covered by its two slabs in full.
     """
-    return gaps <= 1.5 * np.median(gaps) + _GAP_TOL_MM
+    ref = np.full(len(gaps), np.median(gaps))
+    ref[1:] = np.minimum(ref[1:], gaps[:-1])
+    ref[:-1] = np.minimum(ref[:-1], gaps[1:])
+    return gaps <= 1.5 * ref + _GAP_TOL_MM
+
+
+def _half_gaps(gaps: np.ndarray) -> np.ndarray:
+    """Half-gap of each gap outside the legacy mode: gap / 2 when connected, else ``min(gap, median)`` / 2.
+
+    The minimum keeps a disconnected gap smaller than the median from giving its two slabs more than the gap itself.
+    """
+    return np.where(_connected_gaps(gaps), gaps, np.minimum(gaps, np.median(gaps))) / 2
 
 
 def _slab_thickness(zs: np.ndarray, frame_spacing: float | None, *, cap_at_median: bool = False) -> np.ndarray | None:
@@ -225,7 +238,7 @@ def _slab_thickness(zs: np.ndarray, frame_spacing: float | None, *, cap_at_media
     if cap_at_median:
         half = np.minimum(gaps, np.median(gaps)) / 2
     else:
-        half = np.where(_connected_gaps(gaps), gaps, np.median(gaps)) / 2
+        half = _half_gaps(gaps)
     t = np.zeros(len(zs))
     t[:-1] += half
     t[1:] += half
@@ -250,7 +263,7 @@ def _slab_halves(
     if cap_at_median:
         half = np.minimum(gaps, np.median(gaps)) / 2
     else:
-        half = np.where(_connected_gaps(gaps), gaps, np.median(gaps)) / 2
+        half = _half_gaps(gaps)
     return np.concatenate([[half[0]], half]), np.concatenate([half, [half[-1]]])
 
 
