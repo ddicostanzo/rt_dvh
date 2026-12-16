@@ -68,3 +68,5 @@ RED evidence (total_volume_cc, z_sampling="auto"):
 - v0.3.0 predicate patched in: interpolate 5.872499999999996, extrude 5.949999999999996 (differ by 0.0775 cc)
 Note the patch changes the slabs as well as the links (the 4 mm gap is filled in full: extrude 5.95), so the differing
 volumes show the v0.3.0 predicate is detected, with blending across the gap lowering interpolate below extrude.
+- Verification (orchestrator, from the task-02 report): full suite 626 passed, 2 skipped (nothing deselected); ruff clean;
+  pre-commit clean. Wave review group 2: PASS.
