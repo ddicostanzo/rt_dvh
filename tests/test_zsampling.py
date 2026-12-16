@@ -84,9 +84,9 @@ class _Spy:
         # the per-plane sampler (same doses as grid.sample, x/y located once) is the other place a height is used
         real_at = dvh_compute._ColumnSampler.at
 
-        def at(sampler, height):
+        def at(sampler, height, idx=None):
             self.heights.append(np.unique(np.array([height])))
-            return real_at(sampler, height)
+            return real_at(sampler, height, idx)
 
         monkeypatch.setattr(dvh_compute._ColumnSampler, "at", at)
 
@@ -203,9 +203,16 @@ class TestSubSlabs:
         assert got == pytest.approx(want, abs=1e-12)
 
     def test_plane_samples_dose_at_the_plane_z_for_every_sub_slab(self, monkeypatch, grid):
+        """Every sub-slab is added, all at the plane's z; the doses are computed once per stream, not per sub-slab.
+
+        Streams: plane 4's outer half (own) and its part facing 6, then each linked pair's two sides, then plane 10's
+        outer half: two per plane, each serving two of the plane's four sub-slabs.
+        """
         spy = _Spy(monkeypatch, grid)
-        compute_dvh(_cube(self.ZS), grid, sample_mm=0.5, z_sampling="plane", shape="interpolate")
-        assert [float(h[0]) for h in spy.heights] == [z for z in self.ZS for _ in range(4)]
+        res = compute_dvh(_cube(self.ZS), grid, sample_mm=0.5, z_sampling="plane", shape="interpolate")
+        assert len(spy.adds) == 4 * len(self.ZS)
+        assert [float(h[0]) for h in spy.heights] == [z for z in self.ZS for _ in range(2)]
+        assert (res.min_dose_cgy, res.max_dose_cgy) == (100.0 * self.ZS[0], 100.0 * self.ZS[-1])
 
     # Every stack starts at z = 4 mm. The last two are the [0, 2, 8] and two-piece [0, 2, ..., 8, 12, 15, ..., 24] stacks
     # of test_compute.py and test_shape_interp.py shifted by +4 mm; only the gaps matter, so the half-gaps are the same.
