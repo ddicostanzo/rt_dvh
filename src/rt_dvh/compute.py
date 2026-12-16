@@ -26,13 +26,12 @@ signed distance in the plane. For plane k, ``sd_k(p)`` at a lattice point p is `
 inside on plane k and ``+dist`` otherwise, ``dist`` being the Euclidean distance to the nearest edge of any contour of
 plane k (outer contours, holes and islands alike; zero-length edges skipped). Planes k and k+1 are linked when their gap
 is connected (``_connected_gaps``: the median and neighbour tests, the same predicate as the slabs) and both planes have
-an edge of
-non-zero length (a plane of point contours only has no signed distance, so it is not linked). In the part of plane k's
-slab above k (sub-slab centre ``z_j > z_k``) facing a linked plane k+1, ``u = (z_j - z_k) / gap_k`` and p is inside when
-``(1 - u) sd_k(p) + u sd_(k+1)(p) < 0`` (strictly); below k the same with ``u = (z_k - z_j) / gap_(k-1)`` and plane k-1.
-A centre exactly at ``z_k`` uses plane k's own mask, as do parts facing an unlinked gap and the outer halves of the
-first and last planes (extrusion). Points inside both masks are inside and points outside both are outside by
-definition, so exact distances are computed only for lattice points inside exactly one of the two masks, in bounded
+an edge of non-zero length (a plane of point contours only has no signed distance, so it is not linked). In the part of
+plane k's slab above k (sub-slab centre ``z_j > z_k``) facing a linked plane k+1, ``u = (z_j - z_k) / gap_k`` and p is
+inside when ``(1 - u) sd_k(p) + u sd_(k+1)(p) < 0`` (strictly); below k the same with ``u = (z_k - z_j) / gap_(k-1)``
+and plane k-1. A centre exactly at ``z_k`` uses plane k's own mask, as do parts facing an unlinked gap and the outer
+halves of the first and last planes (extrusion). Points inside both masks are inside and points outside both are outside
+by definition, so exact distances are computed only for lattice points inside exactly one of the two masks, in bounded
 chunks (``_seg_distance``); a pair of linked planes is processed with only its two masks and its band distances in
 memory.
 

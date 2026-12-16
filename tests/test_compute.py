@@ -608,7 +608,7 @@ class TestSlabs:
         def volumes():
             out = {}
             for shape in ("interpolate", "extrude"):
-                res = _run(contours, grid, z_sampling="auto", shape=shape)  # plane + extrude is the legacy mode
+                res = _run(contours, grid, z_sampling="auto", shape=shape)  # auto, not the legacy plane + extrude
                 assert not isinstance(res, DVHSkip)
                 assert res.in_grid_fraction == 1.0
                 out[shape] = res.total_volume_cc
@@ -626,6 +626,9 @@ class TestSlabs:
         monkeypatch.setattr(dvh_compute, "_connected_gaps", v030_connected)
         old = volumes()
         assert old["interpolate"] != pytest.approx(old["extrude"], rel=1e-3)
+        # the patch also reaches the slabs: the 4 mm gap gives 2 mm to each side, so A [2, 2, 2, 2, 3] and
+        # B [3.5, 3, 3, 3, 3]: (400 x 11 + 100 x 15.5) / 1000 = 5.95 cc
+        assert old["extrude"] == pytest.approx((400 * 11 + 100 * 15.5) / 1000, rel=1e-9)
 
     def test_end_cap_rule_contours_on_true_ends_read_one_slab_too_tall(self, tmp_path):
         # End planes take a full slab (single neighbour's half-gap on both sides). Planes at the slab
