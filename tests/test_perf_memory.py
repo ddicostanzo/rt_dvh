@@ -128,6 +128,21 @@ def test_column_sampler_equals_grid_sample_on_a_single_frame_and_non_contiguous_
             assert np.array_equal(dvh_compute._ColumnSampler(grid, x, y, 0.05).at(height), want)
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.int32])
+def test_column_sampler_equals_grid_sample_on_a_non_float64_dose(dtype):
+    """A dose array that is not float64 is promoted the same way in both paths, so the doses still match bit for bit."""
+    g = smooth_grid(np.arange(-10.0, 10.1, 2.0))
+    grid = DoseGrid(dose_cgy=g.dose_cgy.astype(dtype), x=g.x, y=g.y, z=g.z, pixel_spacing=g.pixel_spacing)
+    rng = np.random.default_rng(9)
+    x, y = rng.uniform(-60.0, 60.0, 2000), rng.uniform(-60.0, 60.0, 2000)
+    sampler = dvh_compute._ColumnSampler(grid, x, y, 0.05)
+    for height in (-10.0, -3.3, 0.0, 1.999999, 7.77, 10.04):
+        want = grid.sample(np.column_stack([x, y, np.full(len(x), height)]), z_tol_mm=0.05)
+        got = sampler.at(height)
+        assert got.dtype == want.dtype == np.float64
+        assert np.array_equal(got, want), height
+
+
 def test_column_sampler_holds_only_the_bracketing_frames():
     """Sweeping many (non-uniform) dose frames keeps at most two frames' corners cached, and doses stay exact."""
     frames = np.concatenate([np.arange(-50.0, 0.0, 1.0), np.arange(0.0, 50.1, 2.5)])

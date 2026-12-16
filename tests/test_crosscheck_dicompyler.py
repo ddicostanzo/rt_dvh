@@ -104,7 +104,6 @@ FIELDS = {
     "linear": lambda x, y, z: 40.0 + 0.5 * x,
     "gaussian": lambda x, y, z: 60.0 * np.exp(-(x**2 + y**2 + z**2) / (2 * 15.0**2)),
 }
-CASES = [(s, f) for s in SHAPES for f in FIELDS]
 
 # rt_dvh keyword sets: legacy is the v0.1.9 rule (dose at the plane, each plane extruded to its slab); default is
 # z_sampling='auto' + shape='interpolate'.

@@ -310,7 +310,9 @@ def _seg_distance(px: np.ndarray, py: np.ndarray, polys: list[np.ndarray]) -> np
 
 
 class _ColumnSampler:
-    """``DoseGrid.sample`` for fixed lattice points ``(x, y)`` at many heights, bit-identical to ``grid.sample``.
+    """``DoseGrid.sample`` for fixed lattice points ``(x, y)`` at many heights.
+
+    Bit-identical to ``grid.sample`` for in-grid points; an out-of-grid point gets a clamped dose, not NaN.
 
     Only z changes between the sub-slabs of a plane, so the x/y location (index, fraction) and the gather of the
     four in-plane corner doses of a dose frame are done once and reused for every height. ``at(height)`` then forms the
