@@ -247,8 +247,8 @@ class TestBlendIsTheDefinition:
             assert len(lst) == 6 and all(s[3] is not None for s in lst[:2]) and all(s[3] is None for s in lst[2:])
             assert all(s[3] is None for s in slabs if s[2] == 2)
         if zs == [0.0, 2.0, 4.0, 6.0, 8.0, 12.0, 15.0, 18.0, 21.0, 24.0]:
-            # the 4 mm gap between planes 4 and 5 is unlinked: plane 4's upper two sub-slabs and plane 5's lower three
-            # are own masks, the other sides of both planes are blended across their linked gaps
+            # the 4 mm gap between planes 4 and 5 is unlinked: plane 4's upper three sub-slabs (centres 8.25, 8.75,
+            # 9.25) and plane 5's lower three are own masks, the other sides of both planes are blended across their linked gaps
             last_a = [s for s in slabs if s[2] == 4]
             first_b = [s for s in slabs if s[2] == 5]
             assert len(last_a) == 5

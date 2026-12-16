@@ -207,6 +207,8 @@ class TestSubSlabs:
         compute_dvh(_cube(self.ZS), grid, sample_mm=0.5, z_sampling="plane", shape="interpolate")
         assert [float(h[0]) for h in spy.heights] == [z for z in self.ZS for _ in range(4)]
 
+    # Every stack starts at z = 4 mm. The last two are the [0, 2, 8] and two-piece [0, 2, ..., 8, 12, 15, ..., 24] stacks
+    # of test_compute.py and test_shape_interp.py shifted by +4 mm; only the gaps matter, so the half-gaps are the same.
     @pytest.mark.parametrize(("zs", "want_below", "want_above"), [
         # median gap 2.0, last gap 2.5 <= 1.5 x 2.0 + 0.05: connected, half-gap 1.25 in full
         ([4.0, 6.0, 8.0, 10.5], [1, 1, 1, 1.25], [1, 1, 1.25, 1.25]),

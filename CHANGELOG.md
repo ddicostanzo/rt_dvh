@@ -6,6 +6,20 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.5.1] - 2026-12-16
+
+Test and docstring polish from the #35 review (#36). No code path changes.
+
+### Changed
+- `rt_dvh.compute` module docstring: the Shape paragraph is reflowed to the line width (text unchanged).
+- Tests: the two-piece sensitivity check in test_compute.py also pins the extruded volume under the v0.3.0 predicate
+  (5.95 cc), which pins the slab half of the patch; clearer comments on the two-piece shape test, the unlinked-gap
+  case in test_shape_interp.py (plane 4 has three own-mask sub-slabs above it, not two) and the +4 mm shifted stacks
+  in test_zsampling.py.
+
+### Numeric changes
+None. The golden corpus is unchanged.
+
 ## [0.5.0] - 2026-12-16
 
 A gap between separate pieces of a structure, or a skipped slice, is no longer read as connected just because the
