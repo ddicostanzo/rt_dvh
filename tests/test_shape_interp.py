@@ -107,8 +107,12 @@ def _reference_slabs(planes, d, *, interpolate=True):
     sds = [np.where(m, -_ref_dist(polys, gx, gy), _ref_dist(polys, gx, gy)) for m, (_, polys) in zip(masks, planes, strict=True)]
     gaps = np.diff(zs)
     med = float(np.median(gaps))
-    connected = gaps <= 1.5 * med + 0.05  # literals: 1.5 x the median plus a fixed 0.05 mm tolerance
-    half = np.where(connected, gaps, med) / 2  # a connected gap counts in full, a disconnected one as median / 2
+    # literals: a gap is connected when it is at most 1.5 x ref + a fixed 0.05 mm, ref = the smaller of the median and
+    # the gaps directly before and after it (an end gap has one neighbour; a single gap is its own median)
+    ref = [min([med] + [gaps[j] for j in (i - 1, i + 1) if 0 <= j < len(gaps)]) for i in range(len(gaps))]
+    connected = gaps <= 1.5 * np.array(ref) + 0.05
+    # a connected gap counts in full, a disconnected one as min(gap, median) / 2 so the two slabs stay inside the gap
+    half = np.where(connected, gaps, np.minimum(gaps, med)) / 2
     below, above = np.concatenate([[half[0]], half]), np.concatenate([half, [half[-1]]])
     has_edge = np.array([any(np.any(p != np.roll(p, -1, axis=0)) for p in polys) for _, polys in planes])
     linked = connected & has_edge[:-1] & has_edge[1:]
@@ -215,7 +219,15 @@ class TestBlendIsTheDefinition:
         ([0.0, 2.0, 4.0, 7.04], [1, 1, 1, 1.52], [1, 1, 1.52, 1.52]),
         # sub-slab centres exactly at the plane z (n = 3 at 1 mm): own mask there
         ([0.0, 3.0, 6.0], [1.5, 1.5, 1.5], [1.5, 1.5, 1.5]),
-    ], ids=["at_1.5", "above_1.5", "uneven", "within_tol", "centre_on_plane"])
+        # gaps 2 and 6, median 4: the median test passes, the neighbour test does not (6 > 1.5 x 2 + 0.05): unlinked,
+        # halves 1 and min(6, 4) / 2 = 2
+        ([0.0, 2.0, 8.0], [1, 1, 2], [1, 2, 2]),
+        # two pieces, gaps 2 x4, 4, 3 x4, median 3: the 4 mm gap passes the median test only; unlinked, halves
+        # min(4, 3) / 2 = 1.5, so the 2 mm piece ends at z = 9.0 and the 3 mm piece starts at z = 10.5
+        ([0.0, 2.0, 4.0, 6.0, 8.0, 12.0, 15.0, 18.0, 21.0, 24.0],
+         [1, 1, 1, 1, 1, 1.5, 1.5, 1.5, 1.5, 1.5], [1, 1, 1, 1, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5]),
+    ], ids=["at_1.5", "above_1.5", "uneven", "within_tol", "centre_on_plane", "neighbour_test_6mm",
+            "neighbour_test_two_pieces"])
     def test_linking_and_halves_follow_the_rule(self, monkeypatch, zs, below, above):
         shapes = [_shape_a, _shape_b, _shape_c]
         planes = [(z, shapes[i % 3]()) for i, z in enumerate(zs)]
@@ -228,6 +240,21 @@ class TestBlendIsTheDefinition:
         if zs == [0.0, 2.0, 4.0, 7.04]:
             # plane 3 faces the 3.04 mm gap, which the tolerance keeps connected: its lower half is blended
             assert any(s[2] == 3 and s[3] is not None for s in slabs)
+        if zs == [0.0, 2.0, 8.0]:
+            # the neighbour test unlinks the 6 mm gap: plane 1's upper sub-slabs (centres above z = 2) and every
+            # sub-slab of the last plane are own masks; plane 1's lower two are blended toward plane 0
+            lst = [s for s in slabs if s[2] == 1]
+            assert len(lst) == 6 and all(s[3] is not None for s in lst[:2]) and all(s[3] is None for s in lst[2:])
+            assert all(s[3] is None for s in slabs if s[2] == 2)
+        if zs == [0.0, 2.0, 4.0, 6.0, 8.0, 12.0, 15.0, 18.0, 21.0, 24.0]:
+            # the 4 mm gap between planes 4 and 5 is unlinked: plane 4's upper two sub-slabs and plane 5's lower three
+            # are own masks, the other sides of both planes are blended across their linked gaps
+            last_a = [s for s in slabs if s[2] == 4]
+            first_b = [s for s in slabs if s[2] == 5]
+            assert len(last_a) == 5
+            assert all(s[3] is not None for s in last_a[:2]) and all(s[3] is None for s in last_a[2:])
+            assert len(first_b) == 6
+            assert all(s[3] is None for s in first_b[:3]) and all(s[3] is not None for s in first_b[3:])
         if zs == [0.0, 2.0, 4.0, 7.1]:
             # plane 3 faces the unlinked gap on its lower half and is the last plane: every sub-slab is its own mask
             own = _reference_slabs(planes, d, interpolate=False)

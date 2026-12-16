@@ -4,11 +4,14 @@
 
 Each plane is filled on a ``sample_mm`` (default 0.5 mm) in-plane lattice (sample points at cell centers, anchored at
 the structure bounding-box minimum). Each plane owns a slab ``[z - lo, z + hi]`` (thickness ``t = lo + hi``, see
-``_slab_halves``). A gap between consecutive planes is connected when it is at most 1.5 x the median gap plus 0.05 mm
-(``_connected_gaps``): its half-gap is then the real gap / 2, and a disconnected gap (separate pieces) counts as median / 2.
-In the legacy mode (``z_sampling="plane"`` and ``shape="extrude"``, v0.1.9 arithmetic) every half-gap is instead capped
-at median / 2. An end plane takes its single neighbour's half-gap on both sides. Outside the legacy mode, the slab
-is split into ``n = max(1, ceil(t / sample_mm - 1e-9))`` sub-slabs of thickness ``t / n`` with centres
+``_slab_halves``). A gap between consecutive planes is connected when it is at most 1.5 x ``ref`` plus 0.05 mm, with
+``ref`` the smaller of the median gap and the smaller of the gaps directly before and after it (``_connected_gaps``; an
+end gap has one neighbour, a single gap uses the median). A connected gap has the real gap / 2 as its half-gap on each
+side. A disconnected gap (separate pieces, a skipped slice) has min(gap, median) / 2, so it never adds volume beyond
+its own length, and it is not blended across. Planes are taken as given: skipped slices are not repaired (correct them
+in the TPS). In the legacy mode (``z_sampling="plane"`` and ``shape="extrude"``, v0.1.9 arithmetic) every half-gap is
+instead capped at median / 2. An end plane takes its single neighbour's half-gap on both sides. Outside the legacy
+mode, the slab is split into ``n = max(1, ceil(t / sample_mm - 1e-9))`` sub-slabs of thickness ``t / n`` with centres
 ``z - lo + (j + 0.5) t / n``; a lattice sample stands for ``sample_mm^2 x t / n`` in each sub-slab (``sample_mm^2 x t``
 in the legacy mode, one sub-slab).
 
@@ -22,7 +25,8 @@ Shape: ``shape="extrude"`` uses a plane's own mask for its whole slab. ``shape="
 signed distance in the plane. For plane k, ``sd_k(p)`` at a lattice point p is ``-dist`` when ``_fill_mask`` marks p
 inside on plane k and ``+dist`` otherwise, ``dist`` being the Euclidean distance to the nearest edge of any contour of
 plane k (outer contours, holes and islands alike; zero-length edges skipped). Planes k and k+1 are linked when their gap
-is connected (at most 1.5 x the median gap plus 0.05 mm, the same rule as the slabs) and both planes have an edge of
+is connected (``_connected_gaps``: the median and neighbour tests, the same predicate as the slabs) and both planes have
+an edge of
 non-zero length (a plane of point contours only has no signed distance, so it is not linked). In the part of plane k's
 slab above k (sub-slab centre ``z_j > z_k``) facing a linked plane k+1, ``u = (z_j - z_k) / gap_k`` and p is inside when
 ``(1 - u) sd_k(p) + u sd_(k+1)(p) < 0`` (strictly); below k the same with ``u = (z_k - z_j) / gap_(k-1)`` and plane k-1.
@@ -198,26 +202,43 @@ def _fill_mask(polys: list[np.ndarray], x0: float, y0: float, nx: int, ny: int, 
     return np.cumsum(toggle.reshape(ny, nx + 1), axis=1)[:, :nx] > 0
 
 
-_GAP_TOL_MM = 0.05  # mm; fixed (not ``plane_tol_mm``): absorbs z jitter and plane-merge shifts at the 1.5 x boundary
+_GAP_TOL_MM = 0.05  # mm; fixed (not ``plane_tol_mm``): absorbs float-level z jitter at the 1.5 x boundary
 
 
 def _connected_gaps(gaps: np.ndarray) -> np.ndarray:
-    """Which gaps between consecutive planes (``gaps = np.diff(zs)``, at least one) belong to one piece of the structure.
+    """Which gaps between consecutive planes (``gaps = np.diff(zs)``, at least one) belong to one piece of a structure.
 
-    A gap is connected when it is at most 1.5 x the median gap plus ``_GAP_TOL_MM``. The slab rule and the shape link
-    rule both use this, so a linked gap is also covered by its two slabs in full.
+    A gap is connected when it is at most 1.5 x ``ref`` plus ``_GAP_TOL_MM``, with ``ref`` the smaller of the median gap
+    and the smaller of the gaps directly before and after it (an end gap has one neighbour; a single gap is its own
+    median, so a two-plane structure is always connected). A connected gap passes both the median test (v0.3.0) and the
+    neighbour test, so the rule can only disconnect a gap the median test alone connected, never the reverse. The slab
+    rule and the shape link rule both use this, so a linked gap is also covered by its two slabs in full. Limits: a run
+    of similar large gaps passes the neighbour test (planes 0, 2, 4, 10, 16: only the first 6 mm gap is disconnected),
+    and a stray small gap disconnects both of its neighbours. Skipped slices are not repaired.
     """
-    return gaps <= 1.5 * np.median(gaps) + _GAP_TOL_MM
+    ref = np.full(len(gaps), np.median(gaps))
+    ref[1:] = np.minimum(ref[1:], gaps[:-1])
+    ref[:-1] = np.minimum(ref[:-1], gaps[1:])
+    return gaps <= 1.5 * ref + _GAP_TOL_MM
+
+
+def _half_gaps(gaps: np.ndarray) -> np.ndarray:
+    """Half-gap of each gap outside the legacy mode: gap / 2 when connected, else ``min(gap, median)`` / 2.
+
+    The minimum keeps a disconnected gap smaller than the median from giving its two slabs more than the gap itself.
+    """
+    return np.where(_connected_gaps(gaps), gaps, np.minimum(gaps, np.median(gaps))) / 2
 
 
 def _slab_thickness(zs: np.ndarray, frame_spacing: float | None, *, cap_at_median: bool = False) -> np.ndarray | None:
     """Slab thickness (mm) for ascending plane positions ``zs``.
 
-    Half the gap above plus half the gap below. A connected gap (``_connected_gaps``: at most 1.5 x the median plane
-    spacing plus 0.05 mm) gives its real half-gap, a disconnected one (separate pieces) half the median spacing. With
-    ``cap_at_median`` (the legacy mode) every half-gap is instead capped at half the median spacing, as in v0.1.9. An
-    end plane takes its single neighbor's half-gap on both sides. A single plane uses ``frame_spacing`` (None when that
-    is unknown).
+    Half the gap above plus half the gap below. A connected gap (``_connected_gaps``: at most 1.5 x the smaller of the
+    median plane spacing and the neighbouring gaps, plus 0.05 mm) gives its real half-gap, a disconnected one (separate
+    pieces, a skipped slice) ``min(gap, median)`` / 2 (``_half_gaps``). With ``cap_at_median`` (the legacy mode) every
+    half-gap is instead capped at half the median spacing, as in v0.1.9. An end plane takes its single neighbour's
+    half-gap on both sides. A single plane uses ``frame_spacing`` (None when that is unknown). Limit: a few-plane
+    structure can inflate the median (planes 0, 2, 6: the last plane gets 3 mm).
     """
     if len(zs) == 1:
         return None if frame_spacing is None else np.array([float(frame_spacing)])
@@ -225,7 +246,7 @@ def _slab_thickness(zs: np.ndarray, frame_spacing: float | None, *, cap_at_media
     if cap_at_median:
         half = np.minimum(gaps, np.median(gaps)) / 2
     else:
-        half = np.where(_connected_gaps(gaps), gaps, np.median(gaps)) / 2
+        half = _half_gaps(gaps)
     t = np.zeros(len(zs))
     t[:-1] += half
     t[1:] += half
@@ -239,10 +260,10 @@ def _slab_halves(
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """Half-slab extents (below, above) in mm for ascending plane positions ``zs``; their sum is ``_slab_thickness``.
 
-    Same rule as ``_slab_thickness``: a connected gap (at most 1.5 x the median plus 0.05 mm) gives its real half-gap,
-    a disconnected one half the median spacing (``cap_at_median``: every half-gap capped at half the median, the
-    legacy mode), an end plane takes its single neighbor's half-gap on both sides, and a single plane uses half the
-    ``frame_spacing`` on each side (None when that is unknown).
+    Same rule as ``_slab_thickness``: a connected gap (``_connected_gaps``: the median and neighbour tests, plus
+    0.05 mm) gives its real half-gap, a disconnected one ``min(gap, median)`` / 2 (``cap_at_median``: every half-gap
+    capped at half the median, the legacy mode), an end plane takes its single neighbour's half-gap on both sides, and
+    a single plane uses half the ``frame_spacing`` on each side (None when that is unknown).
     """
     if len(zs) == 1:
         return None if frame_spacing is None else (np.array([frame_spacing / 2]), np.array([frame_spacing / 2]))
@@ -250,7 +271,7 @@ def _slab_halves(
     if cap_at_median:
         half = np.minimum(gaps, np.median(gaps)) / 2
     else:
-        half = np.where(_connected_gaps(gaps), gaps, np.median(gaps)) / 2
+        half = _half_gaps(gaps)
     return np.concatenate([[half[0]], half]), np.concatenate([half, [half[-1]]])
 
 
@@ -518,19 +539,19 @@ def compute_dvh(
         Dose height (keyword only). ``"auto"`` (default) samples dose at the centre of each sub-slab of the plane's
         slab; ``"plane"`` samples dose at the contour plane's z for every sub-slab (v0.1.9 behaviour). Either way a
         dose height beyond the first or last frame is clamped to that frame. The slab extents also depend on the
-        combination: a gap at most 1.5 x the median plane gap plus 0.05 mm gives its real half-gap, a larger one half the
-        median; only ``z_sampling="plane"`` with ``shape="extrude"`` (the legacy mode) caps every half-gap at half the
-        median, as v0.1.9 did.
+        combination: a connected gap (at most 1.5 x the smaller of the median plane gap and the gaps next to it, plus
+        0.05 mm) gives its real half-gap, a disconnected one min(gap, median) / 2; only ``z_sampling="plane"`` with
+        ``shape="extrude"`` (the legacy mode) caps every half-gap at half the median, as v0.1.9 did.
     shape : {"interpolate", "extrude"}, optional
         Contour shape between planes (keyword only). ``"interpolate"`` (default) blends linked planes by signed distance
         in the plane: for plane k, ``sd_k(p)`` is ``-dist`` inside the plane's contours (even-odd fill) and ``+dist``
         outside, ``dist`` the distance to the nearest edge of any contour of that plane (holes and islands included).
-        Planes are linked when their gap is connected (at most 1.5 x the median gap plus 0.05 mm, the rule that also
-        gives a connected gap its full half-gap in the slabs) and both planes have an edge of non-zero length. In the
-        part of a slab above plane k facing the linked plane k+1, ``u = (z_j - z_k) / gap`` (z_j the sub-slab centre)
-        and a lattice point is inside when ``(1 - u) sd_k + u sd_(k+1) < 0`` (strictly); below plane k the same with
-        plane k-1. A centre exactly at ``z_k`` uses plane k's own contour, as do slab parts facing an unlinked gap and
-        the outer halves of the first and last planes (extrusion). Exact distances are computed only where the two
+        Planes are linked when their gap is connected (the median and neighbour tests plus 0.05 mm, the predicate that
+        also gives a connected gap its full half-gap in the slabs) and both planes have an edge of non-zero length. In
+        the part of a slab above plane k facing the linked plane k+1, ``u = (z_j - z_k) / gap`` (z_j the sub-slab
+        centre) and a lattice point is inside when ``(1 - u) sd_k + u sd_(k+1) < 0`` (strictly); below plane k the same
+        with plane k-1. A centre exactly at ``z_k`` uses plane k's own contour, as do slab parts facing an unlinked gap
+        and the outer halves of the first and last planes (extrusion). Exact distances are computed only where the two
         planes' masks disagree. A piece present on plane k and absent on a linked plane tapers inside the gap at a rate
         set by its distance to the other contours of that plane, so a small piece on a single plane, far from the other
         contours of its neighbours, can contribute zero volume and zero DVH samples. ``"extrude"`` uses each plane's own

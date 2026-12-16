@@ -23,7 +23,7 @@ from rt_dvh import contours as dvh_contours
 from rt_dvh.accumulator import DoseAccumulator
 from rt_dvh.compute import DVHResult, DVHSkip, DVHWarning, SkipReason, WarningCode, compute_dvh
 from rt_dvh.contours import ContourSet, read_contours
-from rt_dvh.dose_grid import read_dose_grid
+from rt_dvh.dose_grid import DoseGrid, read_dose_grid
 from rt_dvh.metrics import MetricParseError
 from rt_dvh.testing.phantoms import (
     RoiSpec,
@@ -330,37 +330,129 @@ class TestThickness:
         assert np.allclose(dvh_compute._slab_thickness(np.array([0.0, 4.0]), 2.0), [4, 4])
 
     @pytest.mark.parametrize(("zs", "want"), [
-        # gaps 2 and 6, median 4: 6 <= 1.5 x 4 + 0.05, connected, so its half-gap is the real 3; end planes double their half-gap
-        ([0.0, 2.0, 8.0], [2, 4, 6]),
-        # gaps 2, 2, 3, median 2: 3 = 1.5 x median is connected (inclusive)
+        # gaps 2 and 6, median 4: the 6 mm gap is 3x its 2 mm neighbour (6 > 1.5 x 2 + 0.05), so the neighbour test
+        # disconnects it although the median test passes: halves 1 and min(6, 4) / 2 = 2, end planes double theirs
+        ([0.0, 2.0, 8.0], [2, 3, 4]),
+        # gaps 2, 2, 3, median 2: 3 = 1.5 x median and 1.5 x its 2 mm neighbour is connected (inclusive)
         ([0.0, 2.0, 4.0, 7.0], [2, 2, 2.5, 3]),
-        # 3.1 > 1.5 x 2 + 0.05: disconnected, its half-gap is median / 2 = 1
+        # 3.1 > 1.5 x 2 + 0.05: disconnected, its half-gap is min(3.1, median 2) / 2 = 1
         ([0.0, 2.0, 4.0, 7.1], [2, 2, 2, 2]),
-        # gaps 2 and 6.3, median 4.15: 6.3 > 1.5 x 4.15 + 0.05 = 6.275, disconnected: halves 1 and 4.15 / 2 = 2.075
+        # gaps 2 and 6.3, median 4.15: disconnected by both tests: halves 1 and 4.15 / 2 = 2.075
         ([0.0, 2.0, 8.3], [2, 3.075, 4.15]),
         # the tolerance edge: 3.04 <= 3.05 is connected (half-gap 1.52), 3.06 > 3.05 is not (half-gap 1)
         ([0.0, 2.0, 4.0, 7.04], [2, 2, 2.52, 3.04]),
         ([0.0, 2.0, 4.0, 7.06], [2, 2, 2, 2]),
-        # few-plane pin: two gaps, the median is their mean (3), so the 4 mm gap is connected and filled. This equals the
-        # legacy [0, 2, 8] value by coincidence; the documented few-plane limit, not a defect fixed here
-        ([0.0, 2.0, 6.0], [2, 3, 4]),
-        # weak-median limit, general case (documented, not fixed): half or more of the gaps are large, so the median
-        # rises. Gaps 2, 2, 6, 6, median 4: both 6 mm gaps are connected and filled, 20 mm of slabs (legacy: 15 mm)
-        ([0.0, 2.0, 4.0, 10.0, 16.0], [2, 2, 4, 6, 6]),
-        # two pieces (2 mm planes, then 3 mm planes) 4 mm apart: gaps 2 x4, 4, 3 x4, median 3, 4 <= 4.55 is connected,
-        # so the gap between the pieces is filled 4 mm (legacy: 3 mm)
-        ([0.0, 2.0, 4.0, 6.0, 8.0, 12.0, 15.0, 18.0, 21.0, 24.0], [2, 2, 2, 2, 3, 3.5, 3, 3, 3, 3]),
-    ], ids=["gap_1.5x_median", "at_1.5x_inclusive", "above_1.5x_plus_tol", "uneven_disconnected", "within_tol",
-            "beyond_tol", "few_plane_pin", "weak_median_many_planes", "weak_median_two_pieces"])
+        # few planes: gaps 2 and 4, the 4 mm gap is 2x its neighbour and disconnected: halves 1 and min(4, 3) / 2 = 1.5.
+        # The median of two gaps is their mean (3), so the last plane gets 3 mm: the documented few-plane inflation
+        ([0.0, 2.0, 6.0], [2, 2.5, 3]),
+        # run-of-large-gaps limit (documented, not fixed): gaps 2, 2, 6, 6, median 4. The first 6 mm gap is disconnected
+        # (neighbour 2); the second has the 6 mm gap as its neighbour and 6 <= 1.5 x 4 + 0.05, so it stays connected
+        ([0.0, 2.0, 4.0, 10.0, 16.0], [2, 2, 3, 5, 6]),
+        # two pieces (2 mm planes, then 3 mm planes) 4 mm apart: gaps 2 x4, 4, 3 x4, median 3. The 4 mm gap is 2x its
+        # 2 mm neighbour, so it is disconnected: halves 2 (the 2 mm piece's end) and min(4, 3) / 2 = 1.5 (sum 25.5)
+        ([0.0, 2.0, 4.0, 6.0, 8.0, 12.0, 15.0, 18.0, 21.0, 24.0], [2, 2, 2, 2, 2.5, 3, 3, 3, 3, 3]),
+        # mostly skipped slices: gaps 2, 4 x5, 2. The two 4 mm gaps next to a 2 mm gap are disconnected (halves 2, as
+        # the median 4 says), the rest stay connected: rt_dvh does not repair skipped slices
+        ([0.0, 2.0, 6.0, 10.0, 14.0, 18.0, 22.0, 24.0], [2, 3, 4, 4, 4, 4, 3, 2]),
+        # stray small gap (documented limit): a plane split 0.06 mm apart disconnects both of its neighbours, whose
+        # halves are min(2, 2) / 2 = 1 and min(2.94, 2) / 2 = 1; the 0.06 mm gap itself is connected (halves 0.03)
+        ([0.0, 2.0, 4.0, 6.0, 6.06, 9.0, 12.0], [2, 2, 2, 1.03, 1.03, 2.5, 3]),
+        # uniform 2 mm with one missing slice: the 4 mm gap is disconnected, half min(4, 2) / 2 = 1
+        ([0.0, 2.0, 4.0, 8.0, 10.0, 12.0], [2, 2, 2, 2, 2, 2]),
+        # a 3 mm-majority 2 / 3 mm mix: the transition gap 3 is compared with its 2 mm neighbour (3 <= 1.5 x 2 + 0.05)
+        ([0.0, 2.0, 4.0, 7.0, 10.0, 13.0, 16.0, 19.0], [2, 2, 2.5, 3, 3, 3, 3, 3]),
+        # a disconnected gap below the median: median 3, the 1 mm gap disconnects both of its neighbours (3 mm and
+        # 2 mm gaps), and min(gap, median) / 2 keeps the slabs inside their gaps: halves 1.5 (3 mm gap), 0.5 (the
+        # 1 mm gap, connected), 1 (the 2 mm gap): sum 21, as v0.3.0 (half the median per side would give 22)
+        ([0.0, 3.0, 6.0, 9.0, 10.0, 12.0, 15.0, 18.0], [3, 3, 3, 2, 1.5, 2.5, 3, 3]),
+        # split plane in the 2 mm part of a 3 mm-majority stack: gaps 2, 2, 0.06, 1.94, 3 x5; sum 23.5, as v0.3.0
+        ([0.0, 2.0, 4.0, 4.06, 6.0, 9.0, 12.0, 15.0, 18.0, 21.0], [2, 2, 1.03, 1.0, 2.47, 3, 3, 3, 3, 3]),
+    ], ids=["neighbour_disconnects_6mm", "at_1.5x_inclusive", "above_1.5x_plus_tol", "uneven_disconnected",
+            "within_tol", "beyond_tol", "few_plane_half_median_inflation", "run_of_large_gaps_limit",
+            "two_pieces_neighbour_test", "mostly_skipped_no_repair", "stray_small_gap_limit",
+            "uniform_one_missing_slice", "three_mm_majority_mix", "disconnected_below_median",
+            "split_plane_in_2mm_part"])
     def test_connected_gaps_keep_their_full_half_gap(self, zs, want):
         assert np.allclose(dvh_compute._slab_thickness(np.array(zs), 2.0), want, rtol=0, atol=1e-12)
 
+    @pytest.mark.parametrize(("zs", "want"), [
+        # run-of-large-gaps limit: the first 6 mm gap has a 2 mm neighbour, the second only the 6 mm one
+        ([0.0, 2.0, 4.0, 10.0, 16.0], [True, True, False, True]),
+        # mostly skipped slices: the 4 mm gaps next to a 2 mm gap are disconnected (v0.3.0: all connected)
+        ([0.0, 2.0, 6.0, 10.0, 14.0, 18.0, 22.0, 24.0], [True, False, True, True, True, False, True]),
+        # stray small gap: both neighbours of the 0.06 mm gap are disconnected (v0.3.0: all connected)
+        ([0.0, 2.0, 4.0, 6.0, 6.06, 9.0, 12.0], [True, True, False, True, False, True]),
+        # a 1 mm gap below the median 3 disconnects the 3 mm and 2 mm gaps on either side of it
+        ([0.0, 3.0, 6.0, 9.0, 10.0, 12.0, 15.0, 18.0], [True, True, False, True, False, True, True]),
+        # two planes: a single gap is its own median, always connected
+        ([0.0, 5.0], [True]),
+        # two pieces: only the 4 mm gap is disconnected
+        ([0.0, 2.0, 4.0, 6.0, 8.0, 12.0, 15.0, 18.0, 21.0, 24.0], [True] * 4 + [False] + [True] * 4),
+    ], ids=["run_of_large_gaps", "mostly_skipped", "stray_small_gap", "below_median", "single_gap", "two_pieces"])
+    def test_connected_gaps_links(self, zs, want):
+        assert dvh_compute._connected_gaps(np.diff(np.array(zs))).tolist() == want
+
     def test_half_gaps_capped_at_half_median_spacing(self):
-        # gaps 2 and 6, median 4. Default: the 6 mm gap is connected, half-gaps 1 and 3, end planes double their single
-        # half-gap. Legacy (cap_at_median): the cap leaves half-gaps 1 and 2.
+        # gaps 2 and 6, median 4. Default: the 6 mm gap is disconnected by the neighbour test, half min(6, 4) / 2 = 2
+        # on both sides, so the halves are 1 and 2. Legacy (cap_at_median): the cap leaves half-gaps 1 and 2: the same.
         zs = np.array([0.0, 2.0, 8.0])
-        assert np.allclose(dvh_compute._slab_thickness(zs, 2.0), [2, 4, 6], rtol=0, atol=1e-12)
+        assert np.allclose(dvh_compute._slab_thickness(zs, 2.0), [2, 3, 4], rtol=0, atol=1e-12)
         assert np.allclose(dvh_compute._slab_thickness(zs, 2.0, cap_at_median=True), [2, 3, 4], rtol=0, atol=1e-12)
+
+    @staticmethod
+    def _transition_stack(*, shift_after=0.0, shift_shared=0.0):
+        """2 mm planes 0, 2, 4, then 3 mm planes 7, 10, ..., 19 (3 mm-majority); plane 3 (z = 7) moved by shift_after,
+        the shared plane z = 4 by shift_shared (negative: toward the 2 mm side)."""
+        zs = np.array([0.0, 2.0, 4.0, 7.0, 10.0, 13.0, 16.0, 19.0])
+        zs[3] += shift_after
+        zs[2] += shift_shared
+        return zs
+
+    def test_plane_after_transition_shifted_by_2p5_um_stays_connected(self):
+        zs = self._transition_stack(shift_after=0.0025)
+        gaps = np.diff(zs)
+        assert gaps[2] > 1.5 * gaps[1]  # 3.0025 > 1.5 x its 2 mm neighbour: the tolerance is exercised
+        assert dvh_compute._connected_gaps(gaps).all()
+        t = dvh_compute._slab_thickness(zs, 2.0)
+        assert t.sum() == pytest.approx((zs[-1] - zs[0]) + gaps[0] / 2 + gaps[-1] / 2, rel=1e-12)
+
+    def test_shared_plane_moved_2p5_um_toward_the_2mm_side_stays_connected(self):
+        zs = self._transition_stack(shift_shared=-0.0025)
+        assert dvh_compute._connected_gaps(np.diff(zs)).all()
+        assert np.allclose(dvh_compute._slab_thickness(zs, 2.0), [2, 1.99875, 2.5, 3.00125, 3, 3, 3, 3],
+                           rtol=0, atol=1e-12)
+
+    def test_shared_plane_moved_30_um_toward_the_2mm_side_disconnects_the_transition(self):
+        # the margin: 3.03 > 1.5 x 1.97 + 0.05 = 3.005, so the transition gap is disconnected, half min(3.03, 3) / 2
+        zs = self._transition_stack(shift_shared=-0.03)
+        assert dvh_compute._connected_gaps(np.diff(zs)).tolist() == [True, True, False, True, True, True, True]
+        assert np.allclose(dvh_compute._slab_thickness(zs, 2.0), [2, 1.985, 2.485, 3, 3, 3, 3, 3], rtol=0, atol=1e-12)
+
+    def test_property_new_rule_never_adds_volume_or_overlaps(self):
+        rng = np.random.default_rng(33)
+        choices = np.array([0.06, 1.0, 2.0, 3.0, 4.0, 6.0])
+        n_links = 0
+        for _ in range(10_000):
+            drawn = rng.choice(choices, size=int(rng.integers(1, 9)))
+            zs = np.concatenate([[0.0], np.cumsum(drawn)])
+            gaps = np.diff(zs)
+            # the v0.3.0 rule, inline (literals 1.5 and 0.05; not an rt_dvh helper)
+            med = np.median(gaps)
+            old_connected = gaps <= 1.5 * med + 0.05
+            old_half = np.where(old_connected, gaps, med) / 2
+            old_t = np.zeros(len(zs))
+            old_t[:-1] += old_half
+            old_t[1:] += old_half
+            old_t[0] += old_half[0]
+            old_t[-1] += old_half[-1]
+            old_sum = old_t.sum()
+            new_connected = dvh_compute._connected_gaps(gaps)
+            n_links += int(new_connected.sum())
+            assert not np.any(new_connected & ~old_connected)  # new-connected implies v0.3.0-connected
+            below, above = dvh_compute._slab_halves(zs, None)
+            assert np.all(above[:-1] + below[1:] <= gaps + 1e-12)  # a slab pair never overlaps within its gap
+            assert dvh_compute._slab_thickness(zs, None).sum() <= old_sum + 1e-9
+        assert n_links > 10_000  # the draw really contains connected gaps
 
     @staticmethod
     def _assert_every_gap_counts_in_full(zs):
@@ -494,9 +586,46 @@ class TestSlabs:
         grid = _uniform(tmp_path, _axis(-20, 20, 2.5), _axis(-20, 20, 2.5), _axis(-3, 13, 1))
         sq = rect_xy((0, 0), (20, 20))
         res = _run([np.column_stack([sq, np.full(4, z)]) for z in (0.0, 2.0, 8.0)], grid, **(LEGACY if mode == "legacy" else {}))
-        # legacy: the v0.1.9 cap, 400 x (2 + 3 + 4) / 1000 = 3.6 cc; default: the 6 mm gap is connected, 400 x (2 + 4 + 6) / 1000 = 4.8 cc
-        want = 400 * (2 + 3 + 4) / 1000 if mode == "legacy" else 400 * (2 + 4 + 6) / 1000
+        # legacy: the v0.1.9 cap, 400 x (2 + 3 + 4) / 1000 = 3.6 cc. Default: the 6 mm gap is 3x its 2 mm neighbour, so
+        # the neighbour test disconnects it and each side takes min(6, median 4) / 2 = 2: the same 3.6 cc
+        want = 400 * (2 + 3 + 4) / 1000
         assert res.in_grid_volume_cc == pytest.approx(want, rel=0.005)
+
+    def test_two_piece_structure_is_not_linked_across_the_gap_between_pieces(self, monkeypatch):
+        # Piece A: 20 x 20 mm on planes 0, 2, 4, 6, 8. Piece B: 10 x 10 mm on planes 12, 15, 18, 21, 24 (nested,
+        # centred, lattice-aligned at the default 0.5 mm: the edges sit at multiples of 0.5 mm from the bbox minimum).
+        # Gaps 2 x4, 4, 3 x4, median 3: the 4 mm gap is 2x its 2 mm neighbour, so it is disconnected. Slabs A
+        # [2, 2, 2, 2, 2.5], B [3, 3, 3, 3, 3]: (400 x 10.5 + 100 x 15) / 1000 = 5.7 cc, the same with and without
+        # blending, because within a piece the footprint is constant: only a link across the 4 mm gap could change it.
+        planes = [(10, z) for z in (0.0, 2.0, 4.0, 6.0, 8.0)] + [(5, z) for z in (12.0, 15.0, 18.0, 21.0, 24.0)]
+        contours = [np.column_stack([rect_xy((0, 0), (2 * h, 2 * h)), np.full(4, z)]) for h, z in planes]
+        ax = np.arange(-16.0, 16.01, 2.0)
+        z = np.arange(-3.0, 27.01, 3.0)  # every slab (-1 .. 25.5 mm) and the full xy extent are inside the grid
+        dose = np.full((len(z), len(ax), len(ax)), 5000.0)
+        grid = DoseGrid(dose_cgy=dose, x=ax, y=ax, z=z, pixel_spacing=(2.0, 2.0))
+        want = (400 * 10.5 + 100 * 15) / 1000
+
+        def volumes():
+            out = {}
+            for shape in ("interpolate", "extrude"):
+                res = _run(contours, grid, z_sampling="auto", shape=shape)  # plane + extrude is the legacy mode
+                assert not isinstance(res, DVHSkip)
+                assert res.in_grid_fraction == 1.0
+                out[shape] = res.total_volume_cc
+            return out
+
+        got = volumes()
+        assert got["interpolate"] == pytest.approx(want, rel=1e-9)
+        assert got["extrude"] == pytest.approx(want, rel=1e-9)
+
+        # sensitivity: under the v0.3.0 predicate (1.5 x median + 0.05, literals) the 4 mm gap is connected, the pieces
+        # are blended across it and the volumes differ, so the assertions above do detect the link
+        def v030_connected(gaps):
+            return gaps <= 1.5 * np.median(gaps) + 0.05
+
+        monkeypatch.setattr(dvh_compute, "_connected_gaps", v030_connected)
+        old = volumes()
+        assert old["interpolate"] != pytest.approx(old["extrude"], rel=1e-3)
 
     def test_end_cap_rule_contours_on_true_ends_read_one_slab_too_tall(self, tmp_path):
         # End planes take a full slab (single neighbour's half-gap on both sides). Planes at the slab
