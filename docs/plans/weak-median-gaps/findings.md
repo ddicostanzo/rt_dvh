@@ -70,3 +70,34 @@ Note the patch changes the slabs as well as the links (the 4 mm gap is filled in
 volumes show the v0.3.0 predicate is detected, with blending across the gap lowering interpolate below extrude.
 - Verification (orchestrator, from the task-02 report): full suite 626 passed, 2 skipped (nothing deselected); ruff clean;
   pre-commit clean. Wave review group 2: PASS.
+
+## task-03
+
+Release-race guard (after `git fetch origin --tags`): `git rev-parse origin/main` = 335f5889c676a3bd1a7768fda10e9b2aa9ed6eb6
+(equal to the expected value), `git ls-remote --tags origin v0.5.0` empty. Passed. `date +%F` = 2026-12-16, so the
+CHANGELOG date stays `## [0.5.0] - 2026-12-16`.
+
+Files changed: README.md, CHANGELOG.md, src/rt_dvh/__init__.py (0.5.0), src/rt_dvh/compute.py (docstrings and comments
+only, no code change), this file. No change to tests, golden files, pyproject.toml or uv.lock.
+
+Decisions:
+- README Slab thickness: the v0.3.0 rule and weak-median paragraph are replaced by the median-and-neighbour rule and six
+  numbered limits (spacing change above 1.5x; runs of large gaps 0, 2, 4, 10, 16 -> 18 mm; few-plane inflation
+  0, 2, 6 -> 2 / 2.5 / 3; stray small gap 0, 2, 4, 6, 6.06, 9, 12; jitter margin 0.02 mm against a default merge shift
+  of up to about 0.025 mm; no repair of skipped slices). The two-piece stack (25.5 mm instead of 26.5 mm) is stated as
+  the fix next to the 0, 2, 8 example, not as a limit. The end-plane
+  sentence now says min(gap, median) when the gap is not connected. Shape between planes and Keyword combinations name
+  the median and neighbour tests.
+- Legacy wording "capped at half the median spacing, as in v0.1.9" kept. The v0.3.0 end-cap rule, Eclipse comparison and
+  tolerance rationale are kept.
+- Docstrings: module, `_connected_gaps`, `_slab_thickness`, `_slab_halves`, compute_dvh `z_sampling` and `shape`
+  rewritten; "neighbor" -> "neighbour" throughout compute.py. The pre-existing 121-column `_connected_gaps` summary line
+  is untouched.
+- CHANGELOG: Fixed (#33), Numeric changes (examples, the 13 `uneven_plane_spacing` fields, limits, stray small gap,
+  0.02 mm margin versus `plane_tol_mm`, legacy and `compute_slot_legacy.json` unchanged) and an Upgrade note for py_o3
+  (pin bump, golden case returns to v0.2.2 values, Python 3.13 since v0.4.0).
+
+Verification (final tree): full suite 626 passed, 2 skipped (nothing deselected); `DVH_GOLDEN_EXACT=1
+tests/test_golden_core.py` 16 passed; ruff clean. Criterion greps: the three stale-sentence patterns and "1.5 x the
+median" return nothing; no "neighbor". Added docstring lines are within 120 columns; the `_connected_gaps` summary line
+was trimmed to 120.
