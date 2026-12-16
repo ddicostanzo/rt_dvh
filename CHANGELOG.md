@@ -6,6 +6,19 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.4.0] - 2026-12-16
+
+Python 3.13 is now the minimum. Install on Python 3.10, 3.11 or 3.12 is refused; stay on v0.3.0 there.
+
+### Changed
+- `requires-python` is `>=3.13` (was `>=3.10`); the classifiers list 3.13 and 3.14.
+- The numpy floor is `>=2.1` (was `>=2.0`): numpy 2.1 is the first release with Python 3.13 wheels, so the
+  lowest-direct-deps CI job (now on Python 3.13) can install it.
+- CI tests Python 3.13 and 3.14 on Ubuntu and Windows (was 3.10 and 3.13). Ruff targets py313.
+
+### Numeric changes
+None. The golden corpus is unchanged.
+
 ## [0.3.0] - 2026-12-15
 
 A structure whose plane spacing changes (for example 2 mm planes with a 3 mm region) no longer loses volume in the

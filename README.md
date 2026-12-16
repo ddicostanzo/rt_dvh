@@ -6,7 +6,7 @@ contour reader, a contour rasterizer, a streaming dose histogram, and a small DV
 > **Not a clinical tool.** rt_dvh is research software. It has not been validated for clinical decision making. Do
 > not use its output to plan, approve or evaluate patient treatment.
 
-- Python >= 3.10. It depends only on `numpy>=2.0` and `pydicom>=3.0`.
+- Python >= 3.13. It depends only on `numpy>=2.1` and `pydicom>=3.0`.
 - It never logs, writes files or opens a network connection.
 - Error and warning text is fixed. It never contains an ROI name, a UID or a patient value. The one exception is
   `MetricParseError`, which quotes the objective string you passed in.
@@ -16,7 +16,7 @@ contour reader, a contour rasterizer, a streaming dose histogram, and a small DV
 ## Install
 
 ```bash
-uv add "rt_dvh @ git+https://github.com/ddicostanzo/rt_dvh@v0.3.0"
+uv add "rt_dvh @ git+https://github.com/ddicostanzo/rt_dvh@v0.4.0"
 ```
 
 ## Usage

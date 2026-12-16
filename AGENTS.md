@@ -16,7 +16,7 @@ DVH_CROSSCHECK=1 uv run --no-sync pytest -q   # full suite incl. the cross-check
 uv sync --extra dev                      # drop the group again
 ```
 
-CI (.github/workflows/ci.yml): ubuntu + windows × py3.10/3.13 with `uv sync --locked`, a lowest-direct-deps job, a build job (`uv build`: sdist and wheel), and
+CI (.github/workflows/ci.yml): ubuntu + windows × py3.13/3.14 with `uv sync --locked`, a lowest-direct-deps job (py3.13), a build job (`uv build`: sdist and wheel), and
 a crosscheck job (ubuntu / py3.13; `DVH_CROSSCHECK=1` turns a skip into a failure).
 Change dependencies → re-run `uv lock`.
 
