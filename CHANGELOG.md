@@ -14,8 +14,9 @@ Test polish from the #17 review (#32). Tests only; no library code changes.
 - Tests: the two-cube separate-pieces test in test_compute.py runs in all four `z_sampling`/`shape` combinations,
   not only the default; the `[0, 2, 8.3]` stack has its `_slab_halves` asserted (below `[1, 1, 2.075]`, above
   `[1, 2.075, 2.075]`), not only its thickness; test_mixed_spacing.py checks the mean dose under
-  `z_sampling="plane"`, which weights each plane by its slab thickness and so pins the internal boundary at the
-  2 / 3 mm transition (12.25 mm), which the slab-sampled mean cannot see.
+  `z_sampling="plane"`, which weights each plane by its slab thickness and so is sensitive to where the internal
+  boundaries sit (12.25 mm at the 2 / 3 mm transition; 12.0 would move it by 0.26 cGy), which the slab-sampled
+  mean cannot see.
 - The two over-long `rt_dvh.compute` docstring lines named in #32 were already within 120 columns, so nothing
   changed there.
 
