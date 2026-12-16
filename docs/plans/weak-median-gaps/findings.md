@@ -116,3 +116,14 @@ ruff 0.17.6.
 - `git diff origin/main --stat`: 11 files changed. No change to compute_slot_legacy.json, pyproject.toml, uv.lock,
   tests/test_isolation.py or .github/. No added or changed file carries the DICM magic at offset 128.
 - Login-path check (`git diff origin/main | grep '^+' | grep -E 'Users[/\\]|AppData[/\\]'`): no output.
+
+## review-integration
+- Folded into the review round: the four tasks ran as a strict serial chain on one shared interface
+  (`_connected_gaps` / `_half_gaps`), so there are no cross-group seams beyond what the wave reviews covered.
+
+## review-loop-pass-1
+- /code-review (high) on PR #35: no important findings.
+- Spec axis (Opus) against plan.json: MET. No missing or weakened criteria; deferred observations only.
+- BLOCKING: none, so no verification pass was needed. Wave-3 W1 was fixed in 470d212 before the PR.
+- Deferred findings filed as #36 (hardening): test comments and literals, an optional extrude pin, a docstring reflow.
+- Result: CLEAN.
