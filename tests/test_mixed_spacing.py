@@ -78,3 +78,18 @@ def test_mean_dose_is_the_field_at_the_box_centre(shape):
     assert res.mean_dose_cgy == pytest.approx(DOSE_A + DOSE_B * 12.0, abs=1e-6)
     assert res.metrics["DMean[cGy]"] == pytest.approx(DOSE_A + DOSE_B * 12.0, abs=1e-6)
     assert res.in_grid_fraction == 1.0
+
+
+def test_plane_sampled_mean_dose_sees_the_internal_slab_boundaries():
+    # Any gapless tiling of 0..24 mm puts the slab-sampled mean at z = 12, so the test above cannot see where the
+    # internal boundaries sit. Plane sampling weights each plane's dose by its slab thickness, so it can: the 2.5 mm
+    # transition gap puts the boundary between planes 11 and 13.5 at 12.25 (slabs 2.25 and 2.75 mm), mean z 11.974.
+    # A boundary at 12.0 (slabs 2 and 3 mm) would give a mean z of 12.0, 0.26 cGy higher.
+    slabs = np.array([2, 2, 2, 2, 2, 2.25, 2.75, 3, 3, 3])
+    assert slabs.sum() == Z_HI - Z_LO
+    mean_z = float(np.dot(slabs, PLANES) / slabs.sum())
+    assert mean_z == pytest.approx(287.375 / 24, rel=1e-12)
+    res = compute_dvh(_box(), _linear_grid(), sample_mm=SAMPLE_MM, z_sampling="plane", shape="interpolate")
+    assert not isinstance(res, DVHSkip)
+    assert res.total_volume_cc == pytest.approx(AREA_MM2 * (Z_HI - Z_LO) / 1000.0, rel=1e-9)
+    assert res.mean_dose_cgy == pytest.approx(DOSE_A + DOSE_B * mean_z, abs=1e-6)

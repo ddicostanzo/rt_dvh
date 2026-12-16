@@ -6,6 +6,22 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.5.2] - 2026-12-16
+
+Test polish from the #17 review (#32). Tests only; no library code changes.
+
+### Changed
+- Tests: the two-cube separate-pieces test in test_compute.py runs in all four `z_sampling`/`shape` combinations,
+  not only the default; the `[0, 2, 8.3]` stack has its `_slab_halves` asserted (below `[1, 1, 2.075]`, above
+  `[1, 2.075, 2.075]`), not only its thickness; test_mixed_spacing.py checks the mean dose under
+  `z_sampling="plane"`, which weights each plane by its slab thickness and so pins the internal boundary at the
+  2 / 3 mm transition (12.25 mm), which the slab-sampled mean cannot see.
+- The two over-long `rt_dvh.compute` docstring lines named in #32 were already within 120 columns, so nothing
+  changed there.
+
+### Numeric changes
+None. The golden corpus is unchanged.
+
 ## [0.5.1] - 2026-12-16
 
 Test and docstring polish from the #35 review (#36). No code path changes.

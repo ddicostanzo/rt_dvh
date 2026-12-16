@@ -37,7 +37,7 @@ from rt_dvh.testing.phantoms import (
     ring_contours,
     sphere_contours,
 )
-from tests.test_shape_interp import piece_volume_mm3
+from tests.test_shape_interp import MODES, piece_volume_mm3
 
 D_METRICS = ["D100%[cGy]", "D95%[cGy]", "D50%[cGy]", "D5%[cGy]", "D1cc[cGy]", "D0.03cc[cGy]", "DMean[cGy]", "DMedian[cGy]"]
 RESULT_FIELDS = ["min_dose_cgy", "max_dose_cgy", "mean_dose_cgy", "stdev_dose_cgy", "median_dose_cgy",
@@ -500,6 +500,13 @@ class TestThickness:
         assert np.allclose(below, [1, 1, 1, 1], rtol=0, atol=1e-12)
         assert np.allclose(above, [1, 1, 1, 1], rtol=0, atol=1e-12)
 
+    def test_halves_of_an_uneven_disconnected_stack(self):
+        # the "uneven_disconnected" thickness case [2, 3.075, 4.15], split into its halves: the 6.3 mm gap is
+        # disconnected and gives min(6.3, median 4.15) / 2 = 2.075 to each side, the end plane mirrors it
+        below, above = dvh_compute._slab_halves(np.array([0.0, 2.0, 8.3]), 2.0)
+        assert np.allclose(below, [1, 1, 2.075], rtol=0, atol=1e-12)
+        assert np.allclose(above, [1, 2.075, 2.075], rtol=0, atol=1e-12)
+
     def test_single_plane_uses_frame_spacing(self):
         assert np.allclose(dvh_compute._slab_thickness(np.array([5.0]), 2.5), [2.5])
 
@@ -575,11 +582,13 @@ def _merged_stack_cc(mode):
 
 
 class TestSlabs:
-    def test_two_cubes_separated_by_a_gap_add_no_phantom_volume(self, tmp_path):
+    @pytest.mark.parametrize("z_sampling,shape", MODES)
+    def test_two_cubes_separated_by_a_gap_add_no_phantom_volume(self, tmp_path, z_sampling, shape):
         grid = _uniform(tmp_path, _axis(-20, 20, 2.5), _axis(-20, 20, 2.5), _axis(-3, 93, 3))
         two = box_contours((0, 0, 15), (30, 30, 30)) + box_contours((0, 0, 75), (30, 30, 30))
         assert two[10].points[0, 2] == pytest.approx(61.5)
-        assert _run(_polys(two), grid).in_grid_volume_cc == pytest.approx(54.0, rel=0.01)
+        res = _run(_polys(two), grid, z_sampling=z_sampling, shape=shape)
+        assert res.in_grid_volume_cc == pytest.approx(54.0, rel=0.01)
 
     @pytest.mark.parametrize("mode", ["legacy", "default"])
     def test_half_gap_cap_with_uneven_planes(self, tmp_path, mode):
