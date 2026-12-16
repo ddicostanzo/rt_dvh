@@ -191,14 +191,14 @@ def _result_state(res) -> dict:
     return state
 
 
-@pytest.mark.parametrize("z_sampling", ["auto", "plane"])
-def test_sparse_blended_parts_give_the_numbers_of_the_whole_column(monkeypatch, z_sampling):
-    """The interpolate path's dose shortcuts (#26) change no number.
+def test_sparse_blended_parts_give_the_numbers_of_the_whole_column(monkeypatch):
+    """Dosing only a sparse blended part's own points (#26, ``z_sampling="auto"``) changes no number.
 
     The irregular structure tapers into a plane holding only a tiny triangle (it has edges, so the gap is linked, but its
-    own mask is empty): the blended parts near that plane are sparse in the pair's union. The run with the shortcuts
-    (``z_sampling="auto"``: sparse parts dose only their own points; ``"plane"``: one column of doses per stream) is
-    compared, field by field and bit for bit, with a run whose sampler always doses the whole column at every part.
+    own mask is empty): the blended parts near that plane are sparse in the pair's union. The run with the shortcut is
+    compared, field by field and bit for bit, with a run whose sampler doses the whole column and then indexes it.
+    (The plane-mode column reuse is pinned by the call count in test_zsampling.py and by
+    ``test_add_neither_changes_nor_keeps_its_arrays`` in test_accumulator.py.)
     """
     top = irregular_structure()[-1][0, 2] + 2.0
     contours = [*irregular_structure(), np.array([[0.0, 0.0, top], [0.05, 0.0, top], [0.0, 0.05, top]])]
@@ -211,7 +211,7 @@ def test_sparse_blended_parts_give_the_numbers_of_the_whole_column(monkeypatch, 
         return real_at(sampler, height, idx)
 
     monkeypatch.setattr(dvh_compute._ColumnSampler, "at", counting)
-    fast = compute_dvh(contours, grid, ["DMean[cGy]", "D95%[cGy]"], sample_mm=0.5, z_sampling=z_sampling)
+    fast = compute_dvh(contours, grid, ["DMean[cGy]", "D95%[cGy]"], sample_mm=0.5)
     fast_calls = dict(calls)
 
     def whole_column(sampler, height, idx=None):  # no shortcut: every call doses the whole column
@@ -219,12 +219,9 @@ def test_sparse_blended_parts_give_the_numbers_of_the_whole_column(monkeypatch, 
         return doses if idx is None else doses[idx]
 
     monkeypatch.setattr(dvh_compute._ColumnSampler, "at", whole_column)
-    slow = compute_dvh(contours, grid, ["DMean[cGy]", "D95%[cGy]"], sample_mm=0.5, z_sampling=z_sampling)
+    slow = compute_dvh(contours, grid, ["DMean[cGy]", "D95%[cGy]"], sample_mm=0.5)
     assert _result_state(fast) == _result_state(slow)
-    if z_sampling == "auto":
-        assert fast_calls["subset"] > 0  # the sparse path ran
-    else:
-        assert fast_calls["subset"] == 0
+    assert fast_calls["subset"] > 0  # the sparse path ran
 
 
 def test_distance_blocking_does_not_change_a_distance(monkeypatch):

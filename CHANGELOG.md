@@ -16,7 +16,8 @@ Less redundant dose work in the `shape="interpolate"` path (#26). Same numbers, 
   evaluations at `sample_mm` 0.5 mm on 2-5 mm planes).
 - `z_sampling="auto"` with `shape="interpolate"`: a blended sub-slab whose inside points are under a third of the
   pair's union (for example a large contour next to a plane whose own mask is empty) samples dose only at those
-  points, not at the whole union.
+  points, not at the whole union. This is partial: the sampler setup and the corner gathers still cover the whole
+  union, and on the measured cases dose evaluations fell by 0-6 % with no wall-time change outside noise.
 - The band distances of such a pair (exact distances wherever the two planes' masks disagree) are unchanged: they grow
   with points x edges (about 0.45 s for a 600-vertex contour at 0.5 mm) and are bounded by the 1000 mm extent limit.
 

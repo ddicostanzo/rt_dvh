@@ -458,8 +458,8 @@ def _accumulate_interpolated(
                     sampler = _ColumnSampler(grid, x0 + (cols[okidx] + 0.5) * sample_mm, y0 + (rows[okidx] + 0.5) * sample_mm,
                                              plane_tol_mm)
                 height = min(max(zc, z_first), z_last) if z_sampling == "auto" else float(zs[k])
-                # a sparse blended part (under a third of the column; the gathers cost more above ~40 %) takes its own
-                # points only
+                # a sparse blended part (under a third of the column) doses its own points only; above roughly 30-50 %
+                # inside, gathering the subset costs more than dosing the whole column
                 if inside is not None and z_sampling == "auto" and height != column_height and 3 * n_in < okidx.size:
                     doses = sampler.at(height, np.flatnonzero(inside[okidx]))
                 else:
