@@ -6,6 +6,25 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.5.4] - 2026-12-16
+
+Less redundant dose work in the `shape="interpolate"` path (#26). Same numbers, bit for bit.
+
+### Changed
+- `z_sampling="plane"` with `shape="interpolate"`: all parts of a plane's slab take the dose at the plane's z, so the
+  dose of each set of lattice points is now computed once and shared, not once per sub-slab (2-5x fewer dose
+  evaluations at `sample_mm` 0.5 mm on 2-5 mm planes).
+- `z_sampling="auto"` with `shape="interpolate"`: a blended sub-slab whose inside points are under a third of the
+  pair's union (for example a large contour next to a plane whose own mask is empty) samples dose only at those
+  points, not at the whole union. This is partial: the sampler setup and the corner gathers still cover the whole
+  union, and on the measured cases dose evaluations fell by 0-6 % with no wall-time change outside noise.
+- The band distances of such a pair (exact distances wherever the two planes' masks disagree) are unchanged: they grow
+  with points x edges (about 0.45 s for a 600-vertex contour at 0.5 mm) and are bounded by the 1000 mm extent limit.
+
+### Numeric changes
+None. Every dose is computed with the same arithmetic as before and handed to the accumulator in the same order; the
+golden corpus is unchanged.
+
 ## [0.5.3] - 2026-12-16
 
 Test and docstring polish from the v0.2.0 review (#27). No code path changes.

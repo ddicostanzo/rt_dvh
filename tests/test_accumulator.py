@@ -145,6 +145,24 @@ class TestMemory:
         with pytest.raises(ValueError):
             DoseAccumulator().add([MAX_DOSE_CGY + 1.0], [1.0])
 
+    def test_add_neither_changes_nor_keeps_its_arrays(self):
+        """compute_dvh hands one dose array to several ``add`` calls (plane-mode streams), so ``add`` must not touch it."""
+        rng = np.random.default_rng(6)
+        doses, weights = rng.uniform(0, 4999, 1000), np.full(1000, 0.01)
+        doses[::7] = 0.0
+        weights[::11] = 0.0  # zero weights are filtered inside add
+        d0, w0 = doses.copy(), weights.copy()
+        acc, twice = DoseAccumulator(), DoseAccumulator()
+        acc.add(doses, weights)
+        assert np.array_equal(doses, d0) and np.array_equal(weights, w0)
+        twice.add(d0, w0)
+        twice.add(d0, w0)
+        acc.add(doses, weights)  # the same arrays again: the state matches two adds of fresh copies
+        assert [acc.dose_at_volume_pct(p) for p in (2, 50, 98)] == [twice.dose_at_volume_pct(p) for p in (2, 50, 98)]
+        assert (acc.mean, acc.stdev, acc.minimum, acc.maximum, acc.total_volume_cc) == (
+            twice.mean, twice.stdev, twice.minimum, twice.maximum, twice.total_volume_cc)
+        assert all(v is not doses and v is not weights for v in vars(acc).values())
+
 
 class TestInputValidation:
     @pytest.mark.parametrize("doses,weights", [

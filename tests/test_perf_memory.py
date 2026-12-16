@@ -157,6 +157,73 @@ def test_column_sampler_holds_only_the_bracketing_frames():
         assert len(sampler._frames) <= 2
 
 
+class _Wrapped:
+    """A duck-typed grid (only ``z``, ``contains`` and ``sample``): ``_ColumnSampler`` serves it through ``sample``."""
+
+    def __init__(self, grid: DoseGrid) -> None:
+        self.z, self.contains, self.sample = grid.z, grid.contains, grid.sample
+
+
+@pytest.mark.parametrize("kind", ["float64", "float32", "duck-typed"])
+def test_column_sampler_subset_equals_the_whole_column_bit_for_bit(kind):
+    """``at(height, idx)`` computes only ``idx`` and equals ``at(height)[idx]`` exactly (empty and full ``idx`` too)."""
+    g = smooth_grid(np.arange(-10.0, 10.1, 2.0))
+    if kind == "float32":
+        g = DoseGrid(dose_cgy=g.dose_cgy.astype(np.float32), x=g.x, y=g.y, z=g.z, pixel_spacing=g.pixel_spacing)
+    grid = _Wrapped(g) if kind == "duck-typed" else g
+    rng = np.random.default_rng(11)
+    x, y = rng.uniform(-60.0, 60.0, 3000), rng.uniform(-60.0, 60.0, 3000)
+    sampler = dvh_compute._ColumnSampler(grid, x, y, 0.05)
+    subsets = [np.flatnonzero(rng.random(3000) < f) for f in (0.02, 0.3, 0.9)] + [np.arange(0), np.arange(3000)]
+    for height in (-10.04, -3.3, 0.0, 7.77, 10.0):
+        whole = sampler.at(height)
+        for idx in subsets:
+            assert np.array_equal(sampler.at(height, idx), whole[idx]), (height, idx.size)
+
+
+def _result_state(res) -> dict:
+    """Every field of a ``DVHResult`` and every attribute of its accumulator, for an exact comparison."""
+    state = {f: getattr(res, f) for f in ("min_dose_cgy", "max_dose_cgy", "mean_dose_cgy", "stdev_dose_cgy",
+                                          "median_dose_cgy", "in_grid_fraction", "total_volume_cc",
+                                          "in_grid_volume_cc", "metrics", "warnings")}
+    for name, value in vars(res.accumulator).items():
+        state["acc." + name] = value.tobytes() if isinstance(value, np.ndarray) else value
+    return state
+
+
+def test_sparse_blended_parts_give_the_numbers_of_the_whole_column(monkeypatch):
+    """Dosing only a sparse blended part's own points (#26, ``z_sampling="auto"``) changes no number.
+
+    The irregular structure tapers into a plane holding only a tiny triangle (it has edges, so the gap is linked, but its
+    own mask is empty): the blended parts near that plane are sparse in the pair's union. The run with the shortcut is
+    compared, field by field and bit for bit, with a run whose sampler doses the whole column and then indexes it.
+    (The plane-mode column reuse is pinned by the call count in test_zsampling.py and by
+    ``test_add_neither_changes_nor_keeps_its_arrays`` in test_accumulator.py.)
+    """
+    top = irregular_structure()[-1][0, 2] + 2.0
+    contours = [*irregular_structure(), np.array([[0.0, 0.0, top], [0.05, 0.0, top], [0.0, 0.05, top]])]
+    grid = smooth_grid(np.arange(-34.0, 34.1, 2.0))
+    real_at = dvh_compute._ColumnSampler.at
+    calls = {"subset": 0, "whole": 0}
+
+    def counting(sampler, height, idx=None):
+        calls["whole" if idx is None else "subset"] += 1
+        return real_at(sampler, height, idx)
+
+    monkeypatch.setattr(dvh_compute._ColumnSampler, "at", counting)
+    fast = compute_dvh(contours, grid, ["DMean[cGy]", "D95%[cGy]"], sample_mm=0.5)
+    fast_calls = dict(calls)
+
+    def whole_column(sampler, height, idx=None):  # no shortcut: every call doses the whole column
+        doses = real_at(sampler, height)
+        return doses if idx is None else doses[idx]
+
+    monkeypatch.setattr(dvh_compute._ColumnSampler, "at", whole_column)
+    slow = compute_dvh(contours, grid, ["DMean[cGy]", "D95%[cGy]"], sample_mm=0.5)
+    assert _result_state(fast) == _result_state(slow)
+    assert fast_calls["subset"] > 0  # the sparse path ran
+
+
 def test_distance_blocking_does_not_change_a_distance(monkeypatch):
     poly = irregular_structure()[12][:, :2]
     rng = np.random.default_rng(9)

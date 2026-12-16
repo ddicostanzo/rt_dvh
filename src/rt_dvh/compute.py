@@ -321,6 +321,9 @@ class _ColumnSampler:
 
     A ``grid`` that is not a ``DoseGrid`` (a duck-typed wrapper with only ``z``, ``contains`` and ``sample``) is served
     by ``grid.sample`` at every height instead, with the same doses.
+
+    ``at(height, idx)`` computes only the points ``idx`` (indices into ``x``/``y``), each with the same arithmetic, so
+    it equals ``at(height)[idx]`` bit for bit at a fraction of the cost when ``idx`` is small.
     """
 
     def __init__(self, grid: DoseGrid, x: np.ndarray, y: np.ndarray, z_tol_mm: float) -> None:
@@ -345,24 +348,29 @@ class _ColumnSampler:
             self._frames[kz] = tuple(plane.take(f) for f in self._flat)
         return self._frames[kz]
 
-    def at(self, height: float) -> np.ndarray:
-        """Trilinear dose (cGy) of every point at patient z ``height`` (clamped like ``DoseGrid.sample``)."""
+    def at(self, height: float, idx: np.ndarray | None = None) -> np.ndarray:
+        """Trilinear dose (cGy) at patient z ``height`` (clamped like ``DoseGrid.sample``) of every point, or of ``idx``."""
         grid = self._grid
         if self._xy is not None:
-            return grid.sample(np.column_stack([*self._xy, np.full(self.size, height)]), z_tol_mm=self._z_tol)
+            x, y = self._xy if idx is None else (self._xy[0][idx], self._xy[1][idx])
+            return grid.sample(np.column_stack([x, y, np.full(len(x), height)]), z_tol_mm=self._z_tol)
         iz, tz, _ = grid._locate(grid.z, np.array([height]), self._z_tol)
         iz, tz = int(iz[0]), tz[0]
         jz = min(iz + 1, len(grid.z) - 1)
         for kz in [k for k in self._frames if k != iz and k != jz]:  # hold only the bracketing frames' corners
             del self._frames[kz]
-        out = np.zeros(self.size)
-        term = np.empty(self.size)
+        wys, wxs = (self._wy, self._wx) if idx is None else (tuple(w[idx] for w in self._wy), tuple(w[idx] for w in self._wx))
+        size = self.size if idx is None else len(idx)
+        out = np.zeros(size)
+        term = np.empty(size)
         for kz, wz in ((iz, 1 - tz), (jz, tz)):
             corners = self._corners(kz)
+            if idx is not None:
+                corners = tuple(c[idx] for c in corners)
             c = 0
-            for wy in self._wy:
+            for wy in wys:
                 wzy = wz * wy
-                for wx in self._wx:
+                for wx in wxs:
                     np.multiply(wzy, wx, out=term)
                     term *= corners[c]
                     out += term
@@ -432,9 +440,13 @@ def _accumulate_interpolated(
 
         ``rows``/``cols`` are the lattice points the masks refer to, ``ok`` their in-grid decision. One ``_ColumnSampler``
         serves all parts, so the x/y location and the corner gathers are done once; the doses are those of ``grid.sample``.
+        The doses of a whole column are computed once per height and reused by every part at that height (with
+        ``z_sampling="plane"`` all parts share the plane's z); a sparse blended part at a new height in ``"auto"`` mode
+        computes only its own inside points, not the whole union of the pair.
         """
         okidx = np.flatnonzero(ok)
         sampler = None
+        column_height, column = None, None  # the last whole-column doses and their height
         for zc, inside in parts:
             n_all = rows.size if inside is None else int(inside.sum())
             n_in = okidx.size if inside is None else int((inside & ok).sum())
@@ -446,8 +458,15 @@ def _accumulate_interpolated(
                     sampler = _ColumnSampler(grid, x0 + (cols[okidx] + 0.5) * sample_mm, y0 + (rows[okidx] + 0.5) * sample_mm,
                                              plane_tol_mm)
                 height = min(max(zc, z_first), z_last) if z_sampling == "auto" else float(zs[k])
-                doses = sampler.at(height)
-                acc.add(doses if inside is None else doses[inside[okidx]], np.full(n_in, w))
+                # a sparse blended part (under a third of the column) doses its own points only; above roughly 30-50 %
+                # inside, gathering the subset costs more than dosing the whole column
+                if inside is not None and z_sampling == "auto" and height != column_height and 3 * n_in < okidx.size:
+                    doses = sampler.at(height, np.flatnonzero(inside[okidx]))
+                else:
+                    if height != column_height:
+                        column_height, column = height, sampler.at(height)
+                    doses = column if inside is None else column[inside[okidx]]
+                acc.add(doses, np.full(n_in, w))
 
     def in_grid(rows: np.ndarray, cols: np.ndarray, z: float) -> np.ndarray:
         pts = np.column_stack([x0 + (cols + 0.5) * sample_mm, y0 + (rows + 0.5) * sample_mm, np.full(rows.size, z)])
