@@ -100,3 +100,19 @@ Verification (final tree): full suite 626 passed, 2 skipped (nothing deselected)
 tests/test_golden_core.py` 16 passed; ruff clean. Criterion greps: the three stale-sentence patterns and "1.5 x the
 median" return nothing; no "neighbor". Added docstring lines are within 120 columns; the `_connected_gaps` summary line
 was trimmed to 120.
+
+## task-04
+
+Final verification on the integrated branch (head 470d212 plus this file). Python 3.13.4, numpy 2.5.5, pytest 9.2.0,
+ruff 0.17.6.
+
+- Full suite (nothing deselected): 626 passed, 2 skipped.
+- `DVH_GOLDEN_EXACT=1` tests/test_golden_core.py: 16 passed, 0 skipped.
+- ruff check src tests: clean.
+- Crosscheck (`--group crosscheck`, `DVH_CROSSCHECK=1`, tests/test_crosscheck_dicompyler.py): 12 passed, 0 skipped,
+  bands unchanged. The venv was re-synced without the group afterwards (dicompylercore no longer importable).
+- Release-race guard after `git fetch origin --tags`: `git rev-parse origin/main` = 335f5889c676a3bd1a7768fda10e9b2aa9ed6eb6
+  (equal to the expected value); `git ls-remote --tags origin v0.5.0` empty. Passed.
+- `git diff origin/main --stat`: 11 files changed. No change to compute_slot_legacy.json, pyproject.toml, uv.lock,
+  tests/test_isolation.py or .github/. No added or changed file carries the DICM magic at offset 128.
+- Login-path check (`git diff origin/main | grep '^+' | grep -E 'Users[/\\]|AppData[/\\]'`): no output.
