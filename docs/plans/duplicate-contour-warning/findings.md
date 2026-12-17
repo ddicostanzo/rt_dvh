@@ -87,3 +87,12 @@ byte-exact, and ruff is clean. To fix in the review round:
 - W2: the module docstring (compute.py:46-47) draws a false cause ("cancels ... so the warning changes no number").
 - N1: the monkeypatch `==` test reuses the same arrays for both runs. Build them fresh per run.
 - N2: the public module docstring names the private `_count_duplicates`.
+
+## task-03
+
+- Release v0.7.0: `__version__`, README install line, README Conventions row "Duplicate contours" (after In-plane
+  lattice, one line), CHANGELOG [0.7.0] dated 2026-12-17 with Added and Numeric changes, "Refs #18" only.
+- compute.py untouched. The README row and CHANGELOG state the per-shape effect (1.2275 cc interpolate against 1.2 cc
+  extrude) and the limits (self-doubled contour not detected, degenerate copies count).
+- Open for review: the compute.py module docstring (lines 46-47) still has the review-2 W2 wording;
+  task-03 did not touch it.
