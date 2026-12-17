@@ -6,6 +6,37 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.7.0] - 2026-12-17
+
+A warning for exact duplicate contours on one plane (Refs #18).
+
+### Added
+- `WarningCode.DUPLICATE_CONTOURS` (`"duplicate_contours"`) and its `DVHWarning` message: "N duplicate contour(s) on the
+  same plane; identical contours cancel in the even-odd fill". `count` is the number of contours that repeat an earlier
+  one on the same plane (two copies give 1, three give 2), summed over planes. An even number of identical contours
+  cancel in the even-odd fill: an outer contour loses its area and a hole is filled in. `shape="extrude"` and the
+  legacy mode use that mask for the slab; `shape="interpolate"` blends it but keeps the cancelled edges in the signed
+  distance (a 20 x 20 mm square at z = 6 with a 10 x 10 mm square written twice at z = 9 reads 1.2275 cc, against
+  1.2 cc for extrude). An odd number of copies fills like one but still counts. (Refs #18)
+- Detection, in `compute_dvh` right after the contours are grouped into planes: the same x/y vertex cycle, bit-exact
+  with no tolerance, from any start vertex and in either direction, ignoring -0.0 against 0.0 and consecutive repeated
+  vertices (so a closing repeat is ignored). A numpy pre-filter (vertex count and sorted vertex list) means clean input
+  costs one sort per contour, and the canonical form of a contour is found in O(n log n) (a ranking sort, then Booth's
+  linear least rotation) only where two contours on a plane pass the pre-filter. Contours with a non-finite x or y are
+  not checked. Not detected: a single contour that traces its polygon twice, and near-duplicates within a tolerance.
+- Where it is reported: first in `DVHResult.warnings`, in every `DVHSkip` returned after the planes are grouped
+  (`NO_SLAB_THICKNESS`, `NO_SAMPLES`, `OUT_OF_GRID`) and in `MetricParseError.warnings`. py_o3 needs no code change: it
+  logs every warning through `.message`.
+- `DVHWarning.message` has an explicit branch for each code.
+
+### Numeric changes
+- New warning: an input with duplicate contours on a plane now returns `DUPLICATE_CONTOURS`. `DVHSkip` (after
+  grouping) and `MetricParseError` now carry it too, so every `DVHSkip` returned after grouping can now carry warnings
+  (it was always empty before).
+- No dose, volume or metric changes: the duplicate contours still cancel as before (matching dicompyler-core, which
+  also combines contour masks with XOR). The golden corpus is unchanged and no golden input has a duplicate contour.
+- README Conventions gains the Duplicate contours row.
+
 ## [0.6.0] - 2026-12-17
 
 A sub-slab centre that misses its plane by rounding counts as on the plane (#25, part 2).
