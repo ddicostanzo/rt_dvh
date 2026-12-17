@@ -596,6 +596,35 @@ def _warnings(items) -> list[dict]:
 # them for good; ``compute_slot.json`` is built with ``compute_dvh``'s defaults (regenerated for 0.2.0).
 LEGACY_KEYWORDS = {"z_sampling": "plane", "shape": "extrude"}
 LEGACY_NAME = "compute_slot_legacy"
+# numpy major.minor that wrote compute_slot_legacy.json (v0.1.9's compute_slot.json, made on Python 3.13 with the
+# locked numpy 2.5.5). Unlike GOLDEN_NUMPY it never moves, because the file is never regenerated (#22).
+LEGACY_NUMPY = "2.5"
+
+
+def legacy_byte_check(numpy_version: str | None = None, *, exact: bool | None = None) -> bool:
+    """Whether the frozen legacy file is compared byte for byte: only under ``DVH_GOLDEN_EXACT=1`` and only on
+    ``LEGACY_NUMPY``.
+
+    After a numpy bump the regenerated corpus moves to the new release but this file cannot, so on any other numpy it
+    gets the 64-ULP comparison (``GOLDEN_ULPS``), as the rest of the corpus does on a numpy it was not made with. A
+    failure there means the legacy arithmetic changed: fix the code, never the file.
+    """
+    exact = GOLDEN_EXACT if exact is None else exact
+    numpy_version = np.__version__ if numpy_version is None else numpy_version
+    return exact and numpy_version.startswith(LEGACY_NUMPY + ".")
+
+
+def legacy_problem(got: dict, want_text: str, *, byte_check: bool) -> str | None:
+    """Why the encoded ``got`` does not reproduce the frozen legacy text ``want_text``, or None when it does."""
+    if byte_check:
+        return None if dumps(got) == want_text else f"{LEGACY_NAME}: golden text differs"
+    want = json.loads(want_text)
+    if list(got) != list(want):
+        return f"{LEGACY_NAME}: golden case list or order changed"
+    for case in want:
+        if not _close(json.loads(dumps(got[case])), want[case]):
+            return f"{LEGACY_NAME}: case {case!r} differs from the golden output"
+    return None
 
 
 def _slot_case(contours, grid, objectives, keywords: dict) -> dict:  # keywords required: no silent legacy pin

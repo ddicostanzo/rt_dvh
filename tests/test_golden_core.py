@@ -11,8 +11,10 @@ text everywhere. The default run never writes a golden file.
 """
 from __future__ import annotations
 
+import copy
 import json
 
+import numpy as np
 import pytest
 
 from tests import golden_core
@@ -25,6 +27,8 @@ from tests.golden_core import (
     dumps,
     golden_equal,
     golden_path,
+    legacy_byte_check,
+    legacy_problem,
     load_golden_text,
 )
 
@@ -112,17 +116,46 @@ def test_legacy_fixture_is_frozen_and_outside_the_regenerated_corpus():
 
 def test_legacy_golden_is_reproduced_by_the_legacy_keywords(tmp_path, corpus_mtimes_unchanged):
     """The legacy builder (``z_sampling="plane", shape="extrude"``) reproduces the frozen v0.1.9 output: byte for byte
-    with ``DVH_GOLDEN_EXACT=1``, otherwise within the 64-ULP golden comparison. It never writes, even under
-    ``DVH_GOLDEN_REGEN=1``."""
+    with ``DVH_GOLDEN_EXACT=1`` on ``LEGACY_NUMPY``, otherwise within the 64-ULP golden comparison. It never writes,
+    even under ``DVH_GOLDEN_REGEN=1``."""
     got = build_compute_slot_legacy(tmp_path)
+    problem = legacy_problem(got, load_golden_text(LEGACY_NAME), byte_check=legacy_byte_check())
+    assert problem is None, problem
+
+
+def test_legacy_byte_check_is_pinned_to_the_numpy_that_wrote_it():
+    """#22: a numpy bump regenerates the corpus but never the frozen legacy file, so ``DVH_GOLDEN_EXACT=1`` byte-checks
+    it only on ``LEGACY_NUMPY`` (a constant of its own, not ``GOLDEN_NUMPY``, which moves with a regeneration)."""
+    v = golden_core.LEGACY_NUMPY
+    assert legacy_byte_check(v + ".5", exact=True)
+    assert not legacy_byte_check(v + ".5", exact=False)
+    assert not legacy_byte_check("9.0.0", exact=True)
+    assert not legacy_byte_check(v + "1.0", exact=True)  # 2.51 is not 2.5
+    assert legacy_byte_check(exact=False) is False
+    assert legacy_byte_check(exact=True) == np.__version__.startswith(v + ".")
+
+
+def test_legacy_comparison_off_its_numpy_allows_64_ulps_and_no_more():
+    """Off ``LEGACY_NUMPY`` the frozen file is held to the 64-ULP comparison; on it, to the bytes."""
     want_text = load_golden_text(LEGACY_NAME)
-    if GOLDEN_EXACT:
-        assert dumps(got) == want_text, f"{LEGACY_NAME}: golden text differs"
-        return
     want = json.loads(want_text)
-    assert list(got) == list(want), f"{LEGACY_NAME}: golden case list or order changed"
-    for case in want:
-        assert golden_equal(got[case], want[case]), f"{LEGACY_NAME}: case {case!r} differs from the golden output"
+    case = next(iter(want))
+    value = float.fromhex(want[case]["result"]["mean_dose"])
+
+    def moved(ulps: int) -> dict:
+        got = copy.deepcopy(want)
+        got[case]["result"]["mean_dose"] = float.hex(value + ulps * float(np.spacing(value)))
+        return got
+
+    assert legacy_problem(want, want_text, byte_check=True) is None
+    assert legacy_problem(want, want_text, byte_check=False) is None
+    assert legacy_problem(moved(1), want_text, byte_check=True) == f"{LEGACY_NAME}: golden text differs"
+    assert legacy_problem(moved(1), want_text, byte_check=False) is None
+    assert legacy_problem(moved(-60), want_text, byte_check=False) is None
+    assert legacy_problem(moved(200), want_text, byte_check=False) == (
+        f"{LEGACY_NAME}: case {case!r} differs from the golden output")
+    del want[case]
+    assert "case list" in legacy_problem(want, want_text, byte_check=False)
 
 
 def test_regen_flag_is_read_from_the_environment(monkeypatch):

@@ -100,7 +100,12 @@ def _ref_dist(polys, gx, gy):
 
 
 def _reference_slabs(planes, d, *, interpolate=True):
-    """Every sub-slab of the rule as ``(mask, weight_cc, plane_index, u)``; ``u`` is None for an own-mask sub-slab."""
+    """Every sub-slab of the rule as ``(mask, weight_cc, plane_index, u)``; ``u`` is None for an own-mask sub-slab.
+
+    A blended sub-slab is the strict blend ``(1 - u) sd_k + u sd_neighbour < 0`` everywhere, plus every point inside both
+    masks: the rule defines those as inside, which differs from the blend only on an edge of both planes (sd = -0 on
+    both, blend 0, #25).
+    """
     _, _, gx, gy = _lattice(planes, d)
     zs = np.array([z for z, _ in planes], dtype=float)
     masks = [_ref_inside(polys, gx, gy) for _, polys in planes]
@@ -126,10 +131,10 @@ def _reference_slabs(planes, d, *, interpolate=True):
             mask, u = masks[k], None
             if interpolate and zc > zs[k] and k < len(zs) - 1 and linked[k]:
                 u = (zc - zs[k]) / gaps[k]
-                mask = (1 - u) * sds[k] + u * sds[k + 1] < 0
+                mask = ((1 - u) * sds[k] + u * sds[k + 1] < 0) | (masks[k] & masks[k + 1])
             elif interpolate and zc < zs[k] and k > 0 and linked[k - 1]:
                 u = (zs[k] - zc) / gaps[k - 1]
-                mask = (1 - u) * sds[k] + u * sds[k - 1] < 0
+                mask = ((1 - u) * sds[k] + u * sds[k - 1] < 0) | (masks[k] & masks[k - 1])
             out.append((mask, w, k, u))
     return out
 
@@ -274,6 +279,24 @@ class TestBlendIsTheDefinition:
         res, adds = _run_encoded(monkeypatch, planes, 0.25, shape="interpolate")
         assert adds.multiset() == _expected_multiset(slabs)
         assert not isinstance(res, DVHSkip)
+
+    def test_a_point_on_an_edge_of_both_planes_and_inside_both_masks_is_inside(self, monkeypatch):
+        """#25: inside both masks is inside by definition, also where the blend is (1 - u) (-0) + u (-0) = 0, not < 0.
+
+        Both planes share a hole whose right edge x = 1.875 runs through lattice centres (0.25 mm lattice from x = -4);
+        the half-open fill puts those points inside on both planes, at distance 0 from an edge of each.
+        """
+        hole = _square(0, 0, 3.75)
+        planes = [(0.0, [_square(0, 0, 8), hole]), (1.0, [_square(0, 0, 6), hole])]
+        _, _, gx, gy = _lattice(planes, 0.25)
+        edge = (gx == 1.875) & (np.abs(gy) < 1.875)
+        masks = [_ref_inside(polys, gx, gy) for _, polys in planes]
+        assert edge.sum() == 14 and all(m[edge].all() for m in masks)
+        assert all((_ref_dist(polys, gx, gy)[edge] == 0).all() for _, polys in planes)  # the strict blend is 0 there
+        blended = [m for m, _, _, u in _reference_slabs(planes, 0.25) if u is not None]
+        assert len(blended) == 4 and all(m[edge].all() for m in blended)
+        slabs = _check_against_reference(monkeypatch, planes, 0.25)
+        assert sum(int(m[edge].sum()) for m, _, _, _ in slabs) == 14 * len(slabs)
 
     def test_repeated_vertices_do_not_change_anything(self, monkeypatch):
         a, b = _shape_a(), _shape_b()

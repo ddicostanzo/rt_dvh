@@ -6,6 +6,33 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.5.5] - 2026-12-17
+
+Test and documentation hardening deferred from the v0.2.0 review (#22, #23, #24, #25 part 1). No code path changes.
+
+### Changed
+- Frozen legacy golden file (#22): `compute_slot_legacy.json` has its own numpy pin, `LEGACY_NUMPY` = 2.5 in
+  tests/golden_core.py, which never moves. `DVH_GOLDEN_EXACT=1` byte-checks the file only on that numpy; on any other
+  numpy it gets the 64-ULP comparison, as the rest of the corpus does on a foreign numpy. A failure there means the
+  legacy arithmetic changed and is fixed in the code, never in the file. AGENTS.md states the rule.
+- Memory bounds (#23): re-measured on v0.5.4 on py3.13 and py3.14 with the locked numpy 2.5.5 and on the lowest-direct
+  numpy 2.1.0. The legacy peak is 13.62 MB on all three and the default/legacy ratio 1.12-1.22 (v0.2.0: 1.27-1.36).
+  `MEASURED_RATIO` is now 1.22 and the pin 1.83 (was 1.35 and 2.03). Both bounds keep running in every CI job: they
+  were green in every CI run since v0.2.0, and `tracemalloc` counts requested bytes, so the peaks follow the numpy
+  release rather than the platform allocator.
+- Test data rule (#24): AGENTS.md now says DICOM objects are built with `rt_dvh.testing.phantoms` (`SYNTHETIC_`
+  identifiers), while in-memory geometry (contour arrays, a `DoseGrid`) may be built directly with numpy, as several
+  test modules do.
+- Shape interpolation tie (#25, part 1): a lattice point on an edge of both linked planes and inside both masks has a
+  blend of exactly 0, so the strict inequality alone would put it outside; the rule already defines points inside both
+  masks as inside, and the library always did so. The brute-force reference in test_shape_interp.py now applies the
+  same rule (it used the inequality alone), a new test covers such points, and the `compute_dvh` docstring, the README
+  Conventions (Shape between planes) and the v0.2.0 spec say so.
+
+### Numeric changes
+None. The README Conventions sentence on points inside both masks is a clarification of the existing behaviour; no
+library code changed and the golden corpus is unchanged.
+
 ## [0.5.4] - 2026-12-16
 
 Less redundant dose work in the `shape="interpolate"` path (#26). Same numbers, bit for bit.

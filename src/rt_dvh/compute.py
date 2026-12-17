@@ -570,12 +570,13 @@ def compute_dvh(
         also gives a connected gap its full half-gap in the slabs) and both planes have an edge of non-zero length. In
         the part of a slab above plane k facing the linked plane k+1, ``u = (z_j - z_k) / gap`` (z_j the sub-slab
         centre) and a lattice point is inside when ``(1 - u) sd_k + u sd_(k+1) < 0`` (strictly); below plane k the same
-        with plane k-1. A centre exactly at ``z_k`` uses plane k's own contour, as do slab parts facing an unlinked gap
-        and the outer halves of the first and last planes (extrusion). Exact distances are computed only where the two
-        planes' masks disagree. A piece present on plane k and absent on a linked plane tapers inside the gap at a rate
-        set by its distance to the other contours of that plane, so a small piece on a single plane, far from the other
-        contours of its neighbours, can contribute zero volume and zero DVH samples. ``"extrude"`` uses each plane's own
-        contour for its whole slab. ``z_sampling="plane"`` with ``shape="extrude"`` is the legacy mode: one sub-slab per
+        with plane k-1. A point inside both planes' contours is inside and one outside both is outside, also on an edge
+        of both planes, where the blend is 0. A centre exactly at ``z_k`` uses plane k's own contour, as do slab parts
+        facing an unlinked gap and the outer halves of the first and last planes (extrusion). Exact distances are
+        computed only where the two planes' masks disagree. A piece present on plane k and absent on a linked plane
+        tapers inside the gap at a rate set by its distance to the other contours of that plane, so a small piece on a
+        single plane, far from the other contours of its neighbours, can contribute zero volume and zero DVH samples.
+        ``"extrude"`` uses each plane's own contour for its whole slab. ``z_sampling="plane"`` with ``shape="extrude"`` is the legacy mode: one sub-slab per
         plane and bit-identical to v0.1.9, including its cap of every half-gap at half the median plane spacing. Any
         other combination splits each slab into ``max(1, ceil(t / sample_mm - 1e-9))`` sub-slabs, so a smaller
         ``sample_mm`` also costs more in z.
