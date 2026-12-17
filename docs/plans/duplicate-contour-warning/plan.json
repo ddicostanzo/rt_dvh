@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "task-01",
+      "title": "Private _count_duplicates helper (normalise, pre-filter, Booth canonical key)",
+      "depends_on": [],
+      "files": [
+        "src/rt_dvh/compute.py",
+        "tests/test_duplicate_contours.py"
+      ],
+      "file_ops": {
+        "src/rt_dvh/compute.py": "modify",
+        "tests/test_duplicate_contours.py": "create"
+      },
+      "test_approach": "Unit tests of _count_duplicates(planes) on in-memory numpy contours grouped as planes (list of lists of (N, 3) float64 arrays), written first and seen failing (ImportError/AttributeError) before the helper exists. compute_dvh is not touched in this task. Run in a venv on local disk whose rt_dvh.__file__ is inside this task's worktree.",
+      "criteria": [
+        "_count_duplicates(planes) exists in src/rt_dvh/compute.py as a private function taking the output shape of _group_planes and returning an int; compute_dvh does not call it yet and every existing test still passes",
+        "It counts 0 for distinct contours; 1 for an identical copy, a copy starting at another vertex, a reversed copy, a copy with an explicit closing vertex against one without, a copy with one extra consecutive repeated vertex, and a copy with -0.0 where the original has 0.0; 2 for three copies and 2 for two duplicated pairs on two planes; 0 for equal x/y contours on different planes",
+        "It counts 0 for two point contours (every vertex equal) at different positions on one plane and 1 for two at the same position (a normalised sequence always keeps at least one vertex)",
+        "Near misses count 0: one coordinate moved by one ULP (np.nextafter); the same set of at least 4 vertices in a different cyclic order; a different polygon with the same vertex count. Non-finite contours are not checked: two bit-identical contours that both contain a NaN count 0, and two bit-identical contours that both contain an inf count 0",
+        "Only x and y are compared: two copies on one plane whose z differ within the plane group count 1",
+        "The caller's arrays are unchanged after the call (a -0.0 stays -0.0; normalisation works on a copy, xy + 0.0, never +=)",
+        "Algorithm per spec 'Algorithm and cost': a plane with one checked contour is skipped with no sort; a numpy pre-filter groups by (normalised vertex count, tobytes of the lexsorted normalised vertices); only groups of two or more get the canonical key = min of forward and reversed tobytes() of the least rotation (Booth over per-contour ranks from np.unique(axis=0, return_inverse=True) raveled, looped as plain Python ints); keys are held one plane at a time",
+        "Cost test in the regular suite (not behind DVH_BENCH): one plane holding a 100,000-vertex contour with a period-4 vertex sequence and a rotated copy returns 1, and the same contour with its reversed copy returns 1; each call, timed alone with time.perf_counter, takes under 5 s",
+        "The library still imports only stdlib, numpy and pydicom (tests/test_isolation.py passes); no logging or warnings module",
+        "uv run ruff check src tests passes; docstring and comment lines this task adds are at most 120 characters"
+      ]
+    },
+    {
+      "id": "task-02",
+      "title": "WarningCode.DUPLICATE_CONTOURS wired into compute_dvh results, skips and MetricParseError",
+      "depends_on": [
+        "task-01"
+      ],
+      "files": [
+        "src/rt_dvh/compute.py",
+        "tests/test_duplicate_contours.py",
+        "tests/test_compute.py"
+      ],
+      "file_ops": {
+        "src/rt_dvh/compute.py": "modify",
+        "tests/test_duplicate_contours.py": "modify",
+        "tests/test_compute.py": "modify"
+      },
+      "test_approach": "Write the warning tests first and see them fail (RED), then wire _count_duplicates into compute_dvh (GREEN). The volume literals in the criteria were captured on the unmodified code before the plan was committed; pin them as given. Inputs are in-memory numpy geometry with a synthetic DoseGrid, plus one end-to-end case via rt_dvh.testing.phantoms.build_rtstruct with a duplicated ContourSpec. Run in a venv on local disk whose rt_dvh.__file__ is inside this task's worktree.",
+      "criteria": [
+        "WarningCode.DUPLICATE_CONTOURS == 'duplicate_contours'; DVHWarning(DUPLICATE_CONTOURS, count=n).message == f'{n:d} duplicate contour(s) on the same plane; identical contours cancel in the even-odd fill'; DVHWarning(DUPLICATE_CONTOURS) without a count, or with a fraction, raises ValueError; DUPLICATE_CONTOURS is appended after METRICS_WITHOUT_VALUE, so [c.name for c in WarningCode] keeps the existing three names in their current order",
+        "DVHWarning.message has an explicit branch per code (METRICS_WITHOUT_VALUE no longer the fall-through) and its last line after the four branches raises AssertionError; each of the four codes' message equals its fixed literal in a test",
+        "The WarningCode member-set pin in tests/test_compute.py includes DUPLICATE_CONTOURS; __all__, PUBLIC_API and PHANTOMS_API are unchanged",
+        "compute_dvh computes the count once, right after _group_planes and before slab, extent or fill work, and emits the warning only when count > 0; a test wrapping _count_duplicates shows it called exactly once per compute_dvh call that reaches _group_planes, including on the NO_SLAB_THICKNESS path",
+        "A single plane holding two bit-identical contours with a NaN x, on a single-frame grid, returns DVHSkip(SkipReason.NO_SLAB_THICKNESS) with warnings == ()",
+        "For an outer square on two planes written twice on one of them and for a ring (outer plus hole) on two planes with the hole written twice on one of them, in each of shape='interpolate', shape='extrude' and the legacy mode (z_sampling='plane', shape='extrude'): every numeric field (min/max/mean/stdev/median_dose_cgy, in_grid_fraction, total_volume_cc, in_grid_volume_cc) and every metric equals (==) a run with _count_duplicates monkeypatched to return 0",
+        "Pinned geometry (all coordinates in mm, contours as (N, 3) float64 squares centred at x = y = 0): outer case = a 20 x 20 square at z=6 and a 10 x 10 square written twice at z=9; ring case = on each of z=6 and z=9 a 20 x 20 outer and a 10 x 10 hole, with the hole written twice at z=9. Grid: x = y = np.arange(-40.0, 41.0, 2.0), frames z = np.arange(-10.0, 21.0, 2.0), dose = 1000 + 10 x + 5 y + z cGy, pixel_spacing (2.0, 2.0). total_volume_cc matches approx(rel=1e-12) these literals captured on the code before this change: outer interpolate 1.2275, outer extrude 1.2, outer legacy 1.2, ring interpolate 2.1, ring extrude 2.1, ring legacy 2.1. For extrude and legacy they also match the analytic volumes with approx(rel=1e-9): outer 400 mm2 x 3 mm = 1.2 cc (the duplicated plane adds 0 cc); ring 300 mm2 x 3 mm + 400 mm2 x 3 mm = 2.1 cc (the duplicated hole is filled in)",
+        "In each mode of the previous criteria, res.warnings[0] == DVHWarning(WarningCode.DUPLICATE_CONTOURS, count=1) (count 2 where the input has two extra copies)",
+        "An input with a duplicate, partial grid coverage and a Dxcc above the volume gives warning codes [DUPLICATE_CONTOURS, PARTIAL_GRID_COVERAGE, METRICS_WITHOUT_VALUE] in that order",
+        "Skips carry the warning: NO_SAMPLES for a single plane whose only contour appears twice on a grid of at least 2 frames; NO_SLAB_THICKNESS for a single plane with a duplicate on a single-frame grid; OUT_OF_GRID for a structure outside the grid that still has samples (three copies or a second plane); each DVHSkip.warnings == (DVHWarning(WarningCode.DUPLICATE_CONTOURS, count=<input's count>),)",
+        "A bad objective on an input with a duplicate that still has in-grid samples raises MetricParseError whose warnings start with the duplicate warning",
+        "End to end: an RTSTRUCT from rt_dvh.testing.phantoms.build_rtstruct with one ContourSpec written twice goes through read_contours (dropped == 0, no CONTOURS_DROPPED, both copies kept) and compute_dvh, which gives the duplicate warning; no DICOM file is committed",
+        "Existing tests that assert warnings == () pass unchanged",
+        "Docstrings updated: compute.py module docstring warnings paragraph, WarningCode, DVHWarning.count, DVHResult.warnings, DVHSkip.warnings, compute_dvh Returns/Raises (MetricParseError.warnings); added or edited lines at most 120 characters",
+        "Full suite and uv run ruff check src tests pass; uv run pytest tests/test_golden_core.py and DVH_GOLDEN_EXACT=1 pass with no golden file changed (git status shows nothing under tests/fixtures/dvh_golden/)"
+      ]
+    },
+    {
+      "id": "task-03",
+      "title": "Release v0.7.0: README row and install line, CHANGELOG, __version__",
+      "depends_on": [
+        "task-02"
+      ],
+      "files": [
+        "README.md",
+        "CHANGELOG.md",
+        "src/rt_dvh/__init__.py"
+      ],
+      "file_ops": {
+        "README.md": "modify",
+        "CHANGELOG.md": "modify",
+        "src/rt_dvh/__init__.py": "modify"
+      },
+      "test_approach": "Existing tests cover the version (tests/test_packaging.py compares the built wheel with __version__). Docs are checked by reading against the spec's Documentation section, plus an awk length test over the added lines of git diff main.",
+      "criteria": [
+        "__version__ == '0.7.0' in src/rt_dvh/__init__.py and the README install line reads @v0.7.0",
+        "README Conventions has a 'Duplicate contours' row after 'In-plane lattice' stating: the definition (normalisation incl. repeated-vertex collapse and -0.0, rotation or reversal, bit-exact x/y within a grouped plane, non-finite contours not checked) and the count; the per-shape effect (an even number of copies erase the contour from the plane's mask, an outer loses its area, a hole is filled in, an odd number fills like one; extrude and legacy use that mask for the slab; interpolate blends it but keeps the cancelled contour's edges in the signed distance); that results are not changed (warn only) and that dicompyler-core also XORs contour masks; the limits (a self-doubled contour is not detected, degenerate copies count); the warning code DUPLICATE_CONTOURS",
+        "CHANGELOG has a [0.7.0] entry dated the day of the release commit in the house style with an Added section (the warning, Refs #18) and a Numeric changes section: the new DUPLICATE_CONTOURS warning for inputs with duplicate contours, carried by DVHResult, DVHSkip and MetricParseError; no dose, volume or metric changes; golden corpus unchanged",
+        "No closing keyword (Closes/Fixes/Resolves #18) appears in any committed text; references use 'Refs #18'",
+        "Full suite (including tests/test_packaging.py) and uv run ruff check src tests pass; DVH_GOLDEN_EXACT=1 uv run pytest tests/test_golden_core.py passes with no golden file changed",
+        "Added or edited lines in README.md, CHANGELOG.md and src/ are at most 120 characters, except README table rows, which are single lines by design"
+      ]
+    }
+  ],
+  "groups": [
+    [
+      "task-01"
+    ],
+    [
+      "task-02"
+    ],
+    [
+      "task-03"
+    ]
+  ],
+  "metadata": {
+    "created": "2026-12-17",
+    "spec": "docs/specs/2026-12-17-duplicate-contour-warning.md",
+    "profile": "project-profile.yml",
+    "issue": 18,
+    "release": "v0.7.0",
+    "guardrails": [
+      "Each worktree uses its own venv on local disk (UV_PROJECT_ENVIRONMENT, uv sync --locked --extra dev -p 3.13, uv run --no-sync); check rt_dvh.__file__ is inside that worktree before trusting a test run",
+      "Never regenerate or hand-edit tests/fixtures/dvh_golden/; compute_slot_legacy.json is frozen",
+      "Warning text holds only the count and fixed words; no ROI names, UIDs or patient values",
+      "Test data synthetic only; no DICOM files committed",
+      "Refs #18 only, never a closing keyword; do not close #18 or push the v0.7.0 tag (user confirms)",
+      "Merge only when every PR check is green (gh pr checks): ubuntu/windows x py3.13/3.14, lowest-direct-deps, build, crosscheck",
+      "Vault: no relevant notes (vault-find, 2026-12-17)",
+      "After the merge, file one follow-up issue (label hardening) for partially overlapping islands on one plane (spec Deferred), with Refs #18; list it in the PR body",
+      "Merge mechanism: once gh pr checks is all green, merge with gh pr merge <N> --squash --subject \"feat: warn when exact-duplicate contours appear on one plane (#<N>); v0.7.0\" --body \"<summary, Refs #18, Co-Authored-By attribution>\" (always an explicit body), then git pull --ff-only in the main checkout; never a local git merge into main or a direct push to main"
+    ]
+  }
+}
