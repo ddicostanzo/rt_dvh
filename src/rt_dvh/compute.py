@@ -42,10 +42,10 @@ still contributes the blended parts facing a non-empty linked neighbour; only it
 
 Nothing here logs: warnings are returned as ``DVHWarning`` values whose text holds counts and fractions only, never
 an ROI name, label or DICOM value. Besides partial grid coverage and metrics without a value, ``compute_dvh`` warns
-(``DUPLICATE_CONTOURS``, counted by ``_count_duplicates``) when contours on one plane repeat an earlier contour exactly,
-as the same x/y vertex cycle from any start vertex in either direction. The even-odd fill cancels such a pair, so the
-warning changes no number. It comes first in ``DVHResult.warnings``, ``DVHSkip.warnings`` (every skip after the planes
-are grouped) and ``MetricParseError.warnings``.
+(``DUPLICATE_CONTOURS``) when contours on one plane repeat an earlier contour exactly, as the same x/y vertex cycle
+from any start vertex in either direction. An even number of copies cancel in the even-odd fill and an odd number fill
+like one; the check only reports, so no number changes. The warning comes first in ``DVHResult.warnings``,
+``DVHSkip.warnings`` (every skip after the planes are grouped) and ``MetricParseError.warnings``.
 """
 from __future__ import annotations
 
@@ -82,9 +82,10 @@ class SkipReason(str, Enum):  # noqa: UP042 - StrEnum would change str() and for
 class WarningCode(str, Enum):  # noqa: UP042 - StrEnum would change str() and format() of members (public API)
     """Kinds of ``DVHWarning``.
 
-    ``DUPLICATE_CONTOURS``: contours on one plane that repeat an earlier contour exactly (same x/y vertex cycle). The
-    even-odd fill cancels each pair, so the plane loses that contour's area (an outer) or fills a hole in. Only a
-    warning: no number changes.
+    ``DUPLICATE_CONTOURS``: contours on one plane that repeat an earlier contour exactly (same x/y vertex cycle). An
+    even number of copies removes that contour from the plane's even-odd mask (an outer loses its area, a hole is
+    filled in); an odd number fills like one. ``shape="extrude"`` and the legacy mode use that mask for the slab;
+    ``shape="interpolate"`` blends it and keeps the cancelled contour's edges. The warning itself changes no number.
     """
 
     CONTOURS_DROPPED = "contours_dropped"
@@ -452,18 +453,19 @@ def _canonical_key(xy: np.ndarray) -> bytes:
     keys = []
     for seq, ranked in ((xy, ranks), (xy[::-1], ranks[::-1])):
         k = _least_rotation(ranked)
-        keys.append(np.ascontiguousarray(np.concatenate((seq[k:], seq[:k]))).tobytes())
+        keys.append(np.concatenate((seq[k:], seq[:k])).tobytes())  # concatenate returns a C-contiguous copy
     return min(keys)
 
 
 def _count_duplicates(planes: list[list[np.ndarray]]) -> int:
     """Count contours that duplicate an earlier contour on the same plane, summed over all planes.
 
-    ``planes`` is the output of ``_group_planes``. Two contours on one plane are duplicates when their normalised x/y
-    vertex cycles are equal, bit for bit, read from some starting vertex in either direction. Only x and y are
-    compared. Normalisation works on a copy: ``+ 0.0`` turns -0.0 into 0.0, then runs of consecutive equal vertices
-    are collapsed cyclically (one vertex is kept for a point contour), which drops an explicit closing vertex and any
-    repeated vertex. A contour with a non-finite x or y is not checked and never matches.
+    ``planes`` is the output of ``_group_planes`` (every contour has at least one row). Two contours on one plane are
+    duplicates when their normalised x/y vertex cycles are equal, bit for bit, read from some starting vertex in either
+    direction. Only x and y are compared. Normalisation works on a copy: ``+ 0.0`` turns -0.0 into 0.0, then runs of
+    consecutive equal vertices are collapsed cyclically (one vertex is kept for a point contour), which drops an
+    explicit closing vertex and any repeated vertex. A contour with a non-finite x or y is not checked and never
+    matches.
 
     A plane with fewer than two checked contours is skipped. Otherwise contours are first grouped by (vertex count,
     bytes of the lexicographically sorted vertices), so a contour alone in its group costs one sort. Only groups of two
@@ -476,6 +478,8 @@ def _count_duplicates(planes: list[list[np.ndarray]]) -> int:
     """
     total = 0
     for plane in planes:
+        if len(plane) < 2:  # nothing to compare: skip the normalisation too
+            continue
         checked = []
         for c in plane:
             xy = np.add(c[:, :2], 0.0, dtype=np.float64)  # a new array: the caller's contour is never modified

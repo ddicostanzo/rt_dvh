@@ -17,13 +17,13 @@ A warning for exact duplicate contours on one plane (Refs #18).
   cancel in the even-odd fill: an outer contour loses its area and a hole is filled in. `shape="extrude"` and the
   legacy mode use that mask for the slab; `shape="interpolate"` blends it but keeps the cancelled edges in the signed
   distance (a 20 x 20 mm square at z = 6 with a 10 x 10 mm square written twice at z = 9 reads 1.2275 cc, against
-  1.2 cc for extrude). An odd number of copies fills like one but still counts.
+  1.2 cc for extrude). An odd number of copies fills like one but still counts. (Refs #18)
 - Detection, in `compute_dvh` right after the contours are grouped into planes: the same x/y vertex cycle, bit-exact
   with no tolerance, from any start vertex and in either direction, ignoring -0.0 against 0.0 and consecutive repeated
-  vertices (so a closing repeat is ignored). A numpy pre-filter (vertex count and sorted vertex set) means clean input
-  costs one sort per contour, and the canonical form of a contour is found in linear time (Booth's algorithm) only
-  where two contours on a plane pass the pre-filter. Contours with a non-finite x or y are not checked. Not detected:
-  a single contour that traces its polygon twice, and near-duplicates within a tolerance.
+  vertices (so a closing repeat is ignored). A numpy pre-filter (vertex count and sorted vertex list) means clean input
+  costs one sort per contour, and the canonical form of a contour is found in O(n log n) (a ranking sort, then Booth's
+  linear least rotation) only where two contours on a plane pass the pre-filter. Contours with a non-finite x or y are
+  not checked. Not detected: a single contour that traces its polygon twice, and near-duplicates within a tolerance.
 - Where it is reported: first in `DVHResult.warnings`, in every `DVHSkip` returned after the planes are grouped
   (`NO_SLAB_THICKNESS`, `NO_SAMPLES`, `OUT_OF_GRID`) and in `MetricParseError.warnings`. py_o3 needs no code change: it
   logs every warning through `.message`.

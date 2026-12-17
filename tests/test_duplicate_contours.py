@@ -233,7 +233,7 @@ class TestAlgorithm:
         rng = np.random.default_rng(7)
         for _ in range(200):
             n = int(rng.integers(3, 9))
-            # a small alphabet forces repeated and periodic sequences; drop consecutive equal vertices up front
+            # a small alphabet forces repeated and periodic sequences; _brute_equal normalises like the helper
             base = rng.integers(0, 3, size=(n, 2)).astype(np.float64)
             other = np.roll(base, int(rng.integers(0, n)), axis=0)
             if rng.random() < 0.5:
@@ -251,6 +251,7 @@ def test_least_rotation_matches_brute_force():
         n = int(rng.integers(1, 14))
         seq = rng.integers(0, int(rng.integers(1, 4)), size=n).tolist()
         k = _least_rotation(list(seq))
+        assert 0 <= k < n
         assert seq[k:] + seq[:k] == min(seq[i:] + seq[:i] for i in range(n))
 
 
@@ -422,10 +423,10 @@ class TestPinnedGeometry:
     @every_case
     @every_mode
     def test_warning_only_every_number_equals_the_run_without_the_count(self, monkeypatch, case, mode):
-        grid, contours = _grid(), CASES[case]()
-        warned = compute_dvh(contours, grid, OBJECTIVES, **MODE_KW[mode])
+        grid = _grid()
+        warned = compute_dvh(CASES[case](), grid, OBJECTIVES, **MODE_KW[mode])  # fresh arrays for each run
         monkeypatch.setattr(dvh_compute, "_count_duplicates", lambda planes: 0)
-        plain = compute_dvh(contours, grid, OBJECTIVES, **MODE_KW[mode])
+        plain = compute_dvh(CASES[case](), grid, OBJECTIVES, **MODE_KW[mode])
         assert isinstance(warned, DVHResult) and isinstance(plain, DVHResult)
         for name in NUMERIC:
             assert getattr(warned, name) == getattr(plain, name), name

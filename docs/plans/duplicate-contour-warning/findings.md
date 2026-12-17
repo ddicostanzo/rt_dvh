@@ -96,3 +96,32 @@ byte-exact, and ruff is clean. To fix in the review round:
   extrude) and the limits (self-doubled contour not detected, degenerate copies count).
 - Open for review: the compute.py module docstring (lines 46-47) still has the review-2 W2 wording;
   task-03 did not touch it.
+
+## review-integration
+
+Opus review of task-03 (a649e96) plus the seams between tasks: PASS. Every README and CHANGELOG claim was checked
+against the code, and no closing keyword for #18 appears anywhere. Notes: the README's "On a copy" wording, and the
+CHANGELOG's "sorted vertex set" and "linear time".
+
+## review-loop-pass-1
+
+The `/code-review` (high) of PR #43 had no important findings. The spec-axis review passed, with notes only. No
+BLOCKING finding, so no verification pass is needed. Trivial fixes in one `fix(review)` commit:
+- review-2 W1, W2 and N2: the module and `WarningCode` docstrings now describe the per-shape effect, and the module
+  docstring no longer names the private helper.
+- review-2 N1: the monkeypatch `==` test builds fresh arrays for each run.
+- review-1 N1: the docstring states that each contour has at least one row.
+- review-1 N2: a plane with fewer than 2 contours skips normalisation.
+- review-1 N3: the redundant `ascontiguousarray` is removed.
+- review-1 N4: the stale test comment is fixed.
+- review-1 N5: the Booth test asserts `0 <= k < n`.
+- Integration notes: README "Before comparing (on a working copy of the vertices)"; CHANGELOG "sorted vertex list" and
+  "O(n log n) (a ranking sort, then Booth's linear least rotation)".
+- Spec-axis N1: "(Refs #18)" is added to the first Added bullet.
+
+Dismissed:
+- review-1 N6: findings.md line lengths. It is a process file, outside the criteria.
+- Spec-axis N3 and N4: no fix needed.
+
+Deferred: none from the review. The spec's Deferred items (partially overlapping islands, self-doubled contours,
+near-duplicates) go into one follow-up issue after the merge.
