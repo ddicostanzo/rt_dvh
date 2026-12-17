@@ -88,7 +88,9 @@ be sized in advance.
    - p is inside at z_j when (1 - u) sd_k(p) + u sd_other(p) < 0 (strictly). Points inside both masks are inside
      and points outside both are outside by definition; exact distances are computed only for points inside
      exactly one mask, in bounded chunks. The brute-force reference in criterion 11 uses the same mask-derived
-     signs, so the shortcut and the definition agree, ties included.
+     signs and the same both-masks rule, so the shortcut and the definition agree, ties included. (#25: the rule
+     decides a point on an edge of both planes and inside both masks, where the blend is (1 - u)(-0) + u(-0) = 0
+     and the strict inequality alone would put it outside; the reference took the inequality alone until v0.5.5.)
    - A slab part facing an unlinked gap, and the outer halves of the structure's first and last planes, use the
      plane's own mask (extrusion), as today.
    - A piece present on plane k and absent on linked plane k+1 tapers inside the gap. Its taper rate is set by the

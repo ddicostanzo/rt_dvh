@@ -48,6 +48,10 @@ Releases up to v0.1.3 were mirrored from py_o3 (see `git log`).
 - `compute_slot_legacy.json` is frozen and never regenerated: it is a byte copy of v0.1.9's `compute_slot.json`
   (`z_sampling="plane", shape="extrude"`, which reproduces v0.1.9 bit for bit). It is not in `BUILDERS`;
   `compute_slot.json` is built with `compute_dvh`'s defaults and is the one that regenerates.
+  `compute_slot_legacy.json` was written with numpy 2.5 (`LEGACY_NUMPY` in tests/golden_core.py, which never moves),
+  so `DVH_GOLDEN_EXACT=1` byte-checks it only on numpy 2.5.x. After a numpy bump it gets the 64-ULP check, as the
+  rest of the corpus does on a foreign numpy. If that fails, the legacy arithmetic changed: fix the code, never the
+  file. "Bit for bit with v0.1.9" means on the same numpy.
 - Floats are stored as `float.hex()`. The files are `-text` in .gitattributes, so keep LF and never reformat them.
 
 ## Hard constraints (enforced by tests/test_isolation.py)
@@ -62,5 +66,8 @@ Releases up to v0.1.3 were mirrored from py_o3 (see `git log`).
   tests/test_isolation.py. py_o3 imports only these names.
 - Error/warning text is fixed and never contains ROI names, UIDs or patient values (except `MetricParseError`
   quoting the objective string).
-- Test data is synthetic only (`SYNTHETIC_` identifiers, built with `rt_dvh.testing.phantoms`). Never commit DICOM
-  files or real Eclipse exports. A test detects DICOM files by their `DICM` magic bytes.
+- Test data is synthetic only. DICOM objects (RTSTRUCT, RTDOSE, RTPLAN) are built with `rt_dvh.testing.phantoms` and
+  carry `SYNTHETIC_` identifiers; Eclipse export text uses `SYNTHETIC_` names too. In-memory geometry (contour
+  arrays, a `DoseGrid`) may be built directly with numpy, as in test_shape_interp.py, test_zsampling.py and
+  test_perf_memory.py. Never commit DICOM files or real Eclipse exports. A test detects DICOM files by their `DICM`
+  magic bytes.

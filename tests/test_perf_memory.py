@@ -9,6 +9,12 @@ rectangle, 160 x 100 mm, so the lattice holds 64 000 samples per plane). The str
 not depend on the number of planes: it grows at most ``GROWTH_BOUND`` from 20 to 40 planes. The default/legacy peak
 ratio at 20 planes is pinned at 1.5 x the measured value ``MEASURED_RATIO``.
 
+Both memory bounds run in every CI job (#23). ``tracemalloc`` counts the bytes Python and numpy request, not what the
+platform allocator reserves. On Windows, py3.13 and py3.14 with numpy 2.5.5 and py3.13 with numpy 2.1.0 gave the same
+peaks (legacy 13.62 MB on all three); ubuntu was not measured locally, but the bounds were green in every CI run
+since v0.2.0 (ubuntu and windows, py3.13/3.14, lowest-direct deps). If a numpy release or platform moves a peak past a
+bound, re-measure and update the numbers here.
+
 Inputs (contours, dose grid) are built before ``tracemalloc`` starts, so a peak is what ``compute_dvh`` itself holds.
 """
 from __future__ import annotations
@@ -31,7 +37,7 @@ BENCH = os.environ.get("DVH_BENCH") == "1"
 SPEED_BOUND = 5.0
 REPEATS = 3
 GROWTH_BOUND = 1.20
-MEASURED_RATIO = 1.35  # default / legacy tracemalloc peak at 20 planes, see ``test_default_to_legacy_peak_ratio_is_pinned``
+MEASURED_RATIO = 1.22  # default / legacy tracemalloc peak at 20 planes, see ``test_default_to_legacy_peak_ratio_is_pinned``
 RATIO_PIN = 1.5 * MEASURED_RATIO
 
 
@@ -268,12 +274,16 @@ def test_default_peak_grows_by_at_most_20_percent_from_20_to_40_planes(shift):
 def test_default_to_legacy_peak_ratio_is_pinned(shift):
     """Default / legacy ``tracemalloc`` peak at 20 planes stays under 1.5 x the measured ratio.
 
-    Measured on the final code (Windows, Python 3.13, numpy 2.x), 20 planes of the 4-vertex 160 x 100 mm rectangle:
-    legacy 13.63 MB, default 17.3-18.4 MB over repeated runs (the transient peak varies a little), so the ratio is 1.27-1.35
-    (constant cross-section, criterion 13) and 1.36 with every other plane shifted 12 mm in x (the blend has a band to
-    hold). At 40 planes the default peak is 17.4-18.6 MB, growth 0.94-1.005. The pin is ``RATIO_PIN`` = 1.5 x 1.35 = 2.03.
-    The default mode holds a few more arrays than legacy (two masks, the band distances, one sampler), never a number of
-    planes' worth.
+    Measured on v0.5.4 (Windows, 5 runs each), 20 planes of the 4-vertex 160 x 100 mm rectangle; legacy 13.62 MB on all:
+
+    - py3.13, numpy 2.5.5 (the lock): default 15.26-16.38 MB, ratio 1.120-1.202 (shifted 1.195), growth 0.937-1.005
+    - py3.14, numpy 2.5.5 (the lock): default 15.25-16.60 MB, ratio 1.119-1.219 (shifted 1.195), growth 0.923-1.005
+    - py3.13, numpy 2.1.0 (lowest-direct): default 15.25-16.40 MB, ratio 1.119-1.204 (shifted 1.195), growth 0.935-1.005
+
+    The transient default peak varies a little between runs; "shifted" moves every other plane 12 mm in x (the blend has
+    a band to hold). ``MEASURED_RATIO`` is the largest ratio, 1.22, and the pin is ``RATIO_PIN`` = 1.5 x 1.22 = 1.83.
+    (v0.2.0 measured 1.27-1.36 and pinned 2.03; the default peak is lower on v0.5.4.) The default mode holds a few more
+    arrays than legacy (two masks, the band distances, one sampler), never a number of planes' worth.
     """
     contours, grid = slab_contours(20, shift=shift), slab_grid(20)
     ratio = peak_bytes(contours, grid) / peak_bytes(contours, grid, **LEGACY)
