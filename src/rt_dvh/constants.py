@@ -12,6 +12,8 @@ PLANE_TOL_MM = 0.05  # contours (sorted by z) within this of the first contour o
 #                     also how far a plane may lie from the frame of a single-frame dose grid
 PLANAR_TOL_MM = 0.01  # a CLOSED_PLANAR contour must lie within this z spread (mm)
 GRID_EPS_MM = 1e-6  # tolerance for dose grid edges and frame offset comparisons (mm)
+_ON_PLANE_TOL_MM = 1e-6  # a sub-slab centre within this of its contour plane is on the plane (mm): it absorbs the
+#                          rounding of z - lo + (j + 0.5) t / n, which can miss the plane by an ULP (#25)
 _MAX_HIST_BINS = 10_000_000  # largest dose histogram (bins per cGy x max dose); the defaults need 1e6
 _MIN_SAMPLE_MM = 0.05  # smallest in-plane sample spacing compute_dvh accepts (mm); bounds samples per mm of extent
 _MAX_EXTENT_MM = 1000.0  # largest in-plane contour extent compute_dvh accepts (mm, per axis); no patient structure

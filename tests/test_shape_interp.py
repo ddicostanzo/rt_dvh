@@ -129,7 +129,9 @@ def _reference_slabs(planes, d, *, interpolate=True):
         for j in range(n):
             zc = zs[k] - below[k] + (j + 0.5) * t / n
             mask, u = masks[k], None
-            if interpolate and zc > zs[k] and k < len(zs) - 1 and linked[k]:
+            if abs(zc - zs[k]) <= 1e-6:  # literal: a centre within 1e-6 mm of its plane is on it (#25)
+                pass
+            elif interpolate and zc > zs[k] and k < len(zs) - 1 and linked[k]:
                 u = (zc - zs[k]) / gaps[k]
                 mask = ((1 - u) * sds[k] + u * sds[k + 1] < 0) | (masks[k] & masks[k + 1])
             elif interpolate and zc < zs[k] and k > 0 and linked[k - 1]:
@@ -297,6 +299,34 @@ class TestBlendIsTheDefinition:
         assert len(blended) == 4 and all(m[edge].all() for m in blended)
         slabs = _check_against_reference(monkeypatch, planes, 0.25)
         assert sum(int(m[edge].sum()) for m, _, _, _ in slabs) == 14 * len(slabs)
+
+    @pytest.mark.parametrize("top", [12.25, 8.0], ids=["larger-neighbour", "smaller-neighbour"])
+    def test_a_centre_that_misses_its_plane_by_rounding_uses_the_own_mask(self, monkeypatch, top):
+        """#25: the middle sub-slab of plane 1 (2.5 mm slab, 5 sub-slabs) is centred on z = -15.99 in exact arithmetic,
+        but ``z - lo + 2.5 t / 5`` rounds to 1.8e-15 mm above it. It counts as on the plane (within 1e-6 mm), so it uses
+        plane 1's own mask, not a blend with plane 2 at u ~ 1e-15.
+
+        The blend differs from the own mask only at lattice points on plane 1's edges (distance 0), which here run
+        through lattice centres (0.5 mm lattice from -14): with a larger plane 2 the right and top edges (outside the
+        half-open fill, inside plane 2) would be counted in; with a smaller plane 2 the left and bottom edges (inside
+        the fill, outside plane 2) would be dropped. Volume can move either way.
+        """
+        zs = [-18.49, -15.99, -13.49]
+        assert -15.99 - 1.25 + 2.5 * 2.5 / 5 != -15.99  # the rounding this test is about
+        planes = [(z, [_square(0, 0, 2 * h)]) for z, h in zip(zs, (14.0, 10.25, top), strict=True)]
+        slabs = _check_against_reference(monkeypatch, planes, 0.5)
+        plane1 = [(m, u) for m, _, k, u in slabs if k == 1]
+        assert len(plane1) == 5 and plane1[2][1] is None
+        _, _, gx, gy = _lattice(planes, 0.5)
+        own, nxt = _ref_inside([_square(0, 0, 20.5)], gx, gy), _ref_inside([_square(0, 0, 2 * top)], gx, gy)
+        assert np.array_equal(plane1[2][0], own)
+        side = 10.25 if top > 10.25 else -10.25
+        edge = ((gx == side) & (np.abs(gy) < 10.25)) | ((gy == side) & (np.abs(gx) < 10.25))
+        assert edge.sum() == 80
+        if top > 10.25:
+            assert not own[edge].any() and nxt[edge].all()
+        else:
+            assert own[edge].all() and not nxt[edge].any()
 
     def test_repeated_vertices_do_not_change_anything(self, monkeypatch):
         a, b = _shape_a(), _shape_b()

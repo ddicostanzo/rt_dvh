@@ -6,6 +6,32 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.6.0] - 2026-12-17
+
+A sub-slab centre that misses its plane by rounding counts as on the plane (#25, part 2).
+
+### Fixed
+- `shape="interpolate"`: the centre of a sub-slab, `z - lo + (j + 0.5) t / n`, is meant to sit exactly on its contour
+  plane for the middle sub-slab of a slab with equal halves and an odd count, but the floating-point sum can miss the
+  plane by about 1e-15 mm, and noise in the plane gaps (lo and hi differing by an ULP) does the same. Such a sub-slab
+  was blended with the neighbour at u ~ 1e-16 instead of using the plane's own mask. With DICOM-rounded plane
+  positions this hit about 9 % of such middle sub-slabs. A centre within 1e-6 mm of its plane now counts as on it
+  (`_ON_PLANE_TOL_MM`, private).
+
+### Numeric changes
+- `shape="interpolate"` (the default), both `z_sampling` modes: a sub-slab whose centre lies within 1e-6 mm of its
+  plane uses the plane's own mask. The old blend at u ~ 1e-16 differed from the own mask only at lattice points exactly
+  on a contour edge of that plane (distance 0), so volume can move either way: an edge point outside the half-open
+  fill but inside the neighbouring plane was counted in, and an edge point inside the fill but outside the neighbour
+  was dropped. Example: grid-aligned squares 28 and 20.5 mm wide on planes z = -18.49 and -15.99 mm (0.5 mm lattice)
+  with a third plane at -13.49 mm: 24.5 mm wide, 4.4674 -> 4.4575 cc (79 samples fewer); 16 mm wide, 3.6015 ->
+  3.6111 cc (77 more). Lattice points exactly on an edge need edge coordinates on the lattice, which is rare outside
+  grid-aligned synthetic geometry: in 108 runs (irregular structures and squares, DICOM-rounded z values, 0.25-0.5 mm
+  samples) 404 sub-slabs were reclassified and every result was identical bit for bit. The golden corpus is
+  unchanged and does not exercise this case; the new test in test_shape_interp.py pins it. `shape="extrude"`
+  (including the legacy mode) is not affected.
+- README Conventions (Shape between planes): a centre within 1e-6 mm of the plane counts as on it.
+
 ## [0.5.5] - 2026-12-17
 
 Test and documentation hardening deferred from the v0.2.0 review (#22, #23, #24, #25 part 1). No code path changes.
