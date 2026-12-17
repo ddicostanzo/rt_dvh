@@ -38,3 +38,16 @@ uv run --no-sync ruff check src tests
 - Existing helpers in tests/test_shape_interp.py: `_square`, `_grid_from_fn`. tests/test_compute.py:103 pins the
   `WarningCode` names.
 
+
+## task-01
+
+- Added private `_least_rotation` (Booth, plain Python ints), `_canonical_key` and `_count_duplicates` in compute.py, after
+  `_group_planes`. compute_dvh does not call it yet. Tests: tests/test_duplicate_contours.py (37 tests).
+- Normalisation: `np.add(c[:, :2], 0.0, dtype=np.float64)` (a new array, so -0.0 becomes 0.0 and the caller is untouched);
+  cyclic collapse by a boolean mask (`keep[1:] = xy[1:] != xy[:-1]`, `keep[0] = xy[0] != xy[-1]`, and `keep[0] = True`
+  when nothing survives, i.e. a point contour).
+- Pre-filter key: (len, `xy[np.lexsort((y, x))].tobytes()`). Canonical key runs only inside groups of two or more, and keys
+  are held per group (stricter than per plane).
+- `np.unique(axis=0, return_inverse=True)` inverse is raveled (shape differs between numpy versions).
+- Cost tests (100,000-vertex period-4 contour): rotated copy 0.79 s, reversed copy 0.77 s (limit 5 s), whole call incl. pre-filter.
+- Tests also cross-check Booth and the canonical key against brute force on random small-alphabet sequences.

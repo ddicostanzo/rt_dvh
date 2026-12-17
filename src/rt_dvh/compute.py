@@ -396,6 +396,97 @@ def _group_planes(contours: list[np.ndarray], tol_mm: float) -> list[list[np.nda
     return [[contours[i] for i in sorted(g)] for g in groups]
 
 
+def _least_rotation(ranks: list[int]) -> int:
+    """Start index of the lexicographically least rotation of ``ranks`` (Booth's algorithm, O(n)).
+
+    ``ranks`` holds plain Python ints. When the sequence is periodic several starts tie, and any of them gives the
+    same rotated sequence.
+    """
+    n = len(ranks)
+    s = ranks + ranks
+    fail = [-1] * (2 * n)
+    k = 0
+    for j in range(1, 2 * n):
+        sj = s[j]
+        i = fail[j - k - 1]
+        while i != -1 and sj != s[k + i + 1]:
+            if sj < s[k + i + 1]:
+                k = j - i - 1
+            i = fail[i]
+        if sj != s[k + i + 1]:  # here i == -1
+            if sj < s[k]:
+                k = j
+            fail[j - k] = -1
+        else:
+            fail[j - k] = i + 1
+    return k
+
+
+def _canonical_key(xy: np.ndarray) -> bytes:
+    """Bytes that are equal for two normalised vertex cycles exactly when one is a rotation or reversal of the other.
+
+    The key is the smaller of the forward and the reversed ``tobytes()`` of the float64 x/y array, each rotated to
+    its least rotation. Ranks (rows sorted by x, then y) only choose the rotation.
+    """
+    _, inverse = np.unique(xy, axis=0, return_inverse=True)
+    ranks = inverse.ravel().tolist()
+    keys = []
+    for seq, ranked in ((xy, ranks), (xy[::-1], ranks[::-1])):
+        k = _least_rotation(ranked)
+        keys.append(np.ascontiguousarray(np.concatenate((seq[k:], seq[:k]))).tobytes())
+    return min(keys)
+
+
+def _count_duplicates(planes: list[list[np.ndarray]]) -> int:
+    """Count contours that duplicate an earlier contour on the same plane, summed over all planes.
+
+    ``planes`` is the output of ``_group_planes``. Two contours on one plane are duplicates when their normalised x/y
+    vertex cycles are equal, bit for bit, read from some starting vertex in either direction. Only x and y are
+    compared. Normalisation works on a copy: ``+ 0.0`` turns -0.0 into 0.0, then runs of consecutive equal vertices
+    are collapsed cyclically (one vertex is kept for a point contour), which drops an explicit closing vertex and any
+    repeated vertex. A contour with a non-finite x or y is not checked and never matches.
+
+    A plane with fewer than two checked contours is skipped. Otherwise contours are first grouped by (vertex count,
+    bytes of the lexicographically sorted vertices), so a contour alone in its group costs one sort. Only groups of two
+    or more get the canonical key, and keys are held for one group at a time.
+
+    Returns
+    -------
+    int
+        Two copies give 1, three copies give 2. Contours on different planes never match.
+    """
+    total = 0
+    for plane in planes:
+        checked = []
+        for c in plane:
+            xy = np.add(c[:, :2], 0.0, dtype=np.float64)  # a new array: the caller's contour is never modified
+            if not np.isfinite(xy).all():
+                continue
+            keep = np.empty(len(xy), dtype=bool)
+            keep[1:] = (xy[1:] != xy[:-1]).any(axis=1)
+            keep[0] = (xy[0] != xy[-1]).any()
+            if not keep.any():
+                keep[0] = True
+            checked.append(xy[keep])
+        if len(checked) < 2:
+            continue
+        groups: dict[tuple[int, bytes], list[np.ndarray]] = {}
+        for xy in checked:
+            order = np.lexsort((xy[:, 1], xy[:, 0]))
+            groups.setdefault((len(xy), xy[order].tobytes()), []).append(xy)
+        for members in groups.values():
+            if len(members) < 2:
+                continue
+            seen: set[bytes] = set()
+            for xy in members:
+                key = _canonical_key(xy)
+                if key in seen:
+                    total += 1
+                else:
+                    seen.add(key)
+    return total
+
+
 def _accumulate_interpolated(
     acc: DoseAccumulator, grid: DoseGrid, planes: list[list[np.ndarray]], zs: np.ndarray, thickness: np.ndarray,
     below: np.ndarray, *, x0: float, y0: float, nx: int, ny: int, sample_mm: float, plane_tol_mm: float, z_sampling: str,
