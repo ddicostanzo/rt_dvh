@@ -51,3 +51,15 @@ uv run --no-sync ruff check src tests
 - `np.unique(axis=0, return_inverse=True)` inverse is raveled (shape differs between numpy versions).
 - Cost tests (100,000-vertex period-4 contour): rotated copy 0.79 s, reversed copy 0.77 s (limit 5 s), whole call incl. pre-filter.
 - Tests also cross-check Booth and the canonical key against brute force on random small-alphabet sequences.
+
+## review-1
+
+Opus wave review of task-01 (1de1af4): PASS, no BLOCKING and no WARNING. Brute-force checks of Booth, 20k random
+pairs and 3k random planes all agree with the definition. Notes, deferred to the review round:
+- N1: a 0-row contour would raise at `xy[0]`. It is unreachable because compute_dvh drops contours with fewer than 3
+  points first. task-02 must pass the filtered `planes`.
+- N2: skip normalisation when a plane has fewer than 2 contours.
+- N3: the `np.ascontiguousarray` is redundant.
+- N4: a stale test comment at tests/test_duplicate_contours.py:221.
+- N5: assert `0 <= k < n` in the Booth test.
+- N6: some findings.md lines are over 120 characters (markdown only).
