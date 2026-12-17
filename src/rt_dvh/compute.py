@@ -29,11 +29,11 @@ is connected (``_connected_gaps``: the median and neighbour tests, the same pred
 an edge of non-zero length (a plane of point contours only has no signed distance, so it is not linked). In the part of
 plane k's slab above k (sub-slab centre ``z_j > z_k``) facing a linked plane k+1, ``u = (z_j - z_k) / gap_k`` and p is
 inside when ``(1 - u) sd_k(p) + u sd_(k+1)(p) < 0`` (strictly); below k the same with ``u = (z_k - z_j) / gap_(k-1)``
-and plane k-1. A centre exactly at ``z_k`` uses plane k's own mask, as do parts facing an unlinked gap and the outer
-halves of the first and last planes (extrusion). Points inside both masks are inside and points outside both are outside
-by definition, so exact distances are computed only for lattice points inside exactly one of the two masks, in bounded
-chunks (``_seg_distance``); a pair of linked planes is processed with only its two masks and its band distances in
-memory.
+and plane k-1. A centre at ``z_k`` (within 1e-6 mm, so a centre that misses the plane by rounding counts as on it)
+uses plane k's own mask, as do parts facing an unlinked gap and the outer halves of the first and last planes
+(extrusion). Points inside both masks are inside and points outside both are outside by definition, so exact distances
+are computed only for lattice points inside exactly one of the two masks, in bounded chunks (``_seg_distance``); a pair
+of linked planes is processed with only its two masks and its band distances in memory.
 
 A piece present on plane k and absent on a linked plane tapers inside the gap at a rate set by its distance to the other
 contours of that plane; a small piece on a single plane, far from the other contours of its neighbours, vanishes before
@@ -56,6 +56,7 @@ from rt_dvh.accumulator import DoseAccumulator
 from rt_dvh.constants import (
     _MAX_EXTENT_MM,
     _MIN_SAMPLE_MM,
+    _ON_PLANE_TOL_MM,
     DEFAULT_BIN_WIDTH_CGY,
     DEFAULT_SAMPLE_MM,
     MAX_DOSE_CGY,
@@ -426,7 +427,9 @@ def _accumulate_interpolated(
         kinds = []
         for j in range(n):
             zc = float(z - lo + (j + 0.5) * t / n)
-            if zc > z and k < count - 1 and linked[k]:
+            if abs(zc - z) <= _ON_PLANE_TOL_MM:  # on the plane, also when the sum above misses it by rounding
+                kinds.append((zc, "own"))
+            elif zc > z and k < count - 1 and linked[k]:
                 kinds.append((zc, "up"))
             elif zc < z and k > 0 and linked[k - 1]:
                 kinds.append((zc, "down"))
@@ -571,15 +574,15 @@ def compute_dvh(
         the part of a slab above plane k facing the linked plane k+1, ``u = (z_j - z_k) / gap`` (z_j the sub-slab
         centre) and a lattice point is inside when ``(1 - u) sd_k + u sd_(k+1) < 0`` (strictly); below plane k the same
         with plane k-1. A point inside both planes' contours is inside and one outside both is outside, also on an edge
-        of both planes, where the blend is 0. A centre exactly at ``z_k`` uses plane k's own contour, as do slab parts
-        facing an unlinked gap and the outer halves of the first and last planes (extrusion). Exact distances are
-        computed only where the two planes' masks disagree. A piece present on plane k and absent on a linked plane
-        tapers inside the gap at a rate set by its distance to the other contours of that plane, so a small piece on a
-        single plane, far from the other contours of its neighbours, can contribute zero volume and zero DVH samples.
-        ``"extrude"`` uses each plane's own contour for its whole slab. ``z_sampling="plane"`` with ``shape="extrude"`` is the legacy mode: one sub-slab per
-        plane and bit-identical to v0.1.9, including its cap of every half-gap at half the median plane spacing. Any
-        other combination splits each slab into ``max(1, ceil(t / sample_mm - 1e-9))`` sub-slabs, so a smaller
-        ``sample_mm`` also costs more in z.
+        of both planes, where the blend is 0. A centre at ``z_k`` (within 1e-6 mm, absorbing rounding) uses plane k's
+        own contour, as do slab parts facing an unlinked gap and the outer halves of the first and last planes
+        (extrusion). Exact distances are computed only where the two planes' masks disagree. A piece present on plane k
+        and absent on a linked plane tapers inside the gap at a rate set by its distance to the other contours of that
+        plane, so a small piece on a single plane, far from the other contours of its neighbours, can contribute zero
+        volume and zero DVH samples. ``"extrude"`` uses each plane's own contour for its whole slab.
+        ``z_sampling="plane"`` with ``shape="extrude"`` is the legacy mode: one sub-slab per plane and bit-identical to
+        v0.1.9, including its cap of every half-gap at half the median plane spacing. Any other combination splits each
+        slab into ``max(1, ceil(t / sample_mm - 1e-9))`` sub-slabs, so a smaller ``sample_mm`` also costs more in z.
 
     Returns
     -------

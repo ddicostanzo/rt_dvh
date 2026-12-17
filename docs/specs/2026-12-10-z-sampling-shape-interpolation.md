@@ -83,7 +83,7 @@ be sized in advance.
      +inf everywhere, which would erase the facing halves of its neighbours.)
    - Upper part of plane k's slab (z_j > z_k), linked to k+1: u = (z_j - z_k) / gap_k; lower part (z_j < z_k), linked
      to k-1: u = (z_k - z_j) / gap_k-1, blending with plane k-1. A sub-slab centre exactly at z_k uses plane k's
-     own mask. Because half-gaps are capped at half the median, u <= 0.5 always (u <= 1/3 for a gap of 1.5 x the
+     own mask (#25, v0.6.0: within 1e-6 mm, so a centre that misses z_k by rounding counts as on it). Because half-gaps are capped at half the median, u <= 0.5 always (u <= 1/3 for a gap of 1.5 x the
      median).
    - p is inside at z_j when (1 - u) sd_k(p) + u sd_other(p) < 0 (strictly). Points inside both masks are inside
      and points outside both are outside by definition; exact distances are computed only for points inside
