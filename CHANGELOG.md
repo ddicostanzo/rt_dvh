@@ -17,9 +17,9 @@ Test and documentation hardening deferred from the v0.2.0 review (#22, #23, #24,
   legacy arithmetic changed and is fixed in the code, never in the file. AGENTS.md states the rule.
 - Memory bounds (#23): re-measured on v0.5.4 on py3.13 and py3.14 with the locked numpy 2.5.5 and on the lowest-direct
   numpy 2.1.0. The legacy peak is 13.62 MB on all three and the default/legacy ratio 1.12-1.22 (v0.2.0: 1.27-1.36).
-  `MEASURED_RATIO` is now 1.22 and the pin 1.83 (was 1.35 and 2.03). Both bounds keep running in every CI job: they
-  were green in every CI run since v0.2.0, and `tracemalloc` counts requested bytes, so the peaks follow the numpy
-  release rather than the platform allocator.
+  `MEASURED_RATIO` is now 1.22 and the pin 1.83 (was 1.35 and 2.03). All three were measured on Windows and gave the
+  same peaks; both bounds keep running in every CI job (ubuntu included), where they were green in every run since
+  v0.2.0.
 - Test data rule (#24): AGENTS.md now says DICOM objects are built with `rt_dvh.testing.phantoms` (`SYNTHETIC_`
   identifiers), while in-memory geometry (contour arrays, a `DoseGrid`) may be built directly with numpy, as several
   test modules do.

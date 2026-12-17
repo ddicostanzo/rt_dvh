@@ -596,8 +596,8 @@ def _warnings(items) -> list[dict]:
 # them for good; ``compute_slot.json`` is built with ``compute_dvh``'s defaults (regenerated for 0.2.0).
 LEGACY_KEYWORDS = {"z_sampling": "plane", "shape": "extrude"}
 LEGACY_NAME = "compute_slot_legacy"
-# numpy major.minor that wrote compute_slot_legacy.json (v0.1.9's compute_slot.json, made on Python 3.13 with the
-# locked numpy 2.5.5). Unlike GOLDEN_NUMPY it never moves, because the file is never regenerated (#22).
+# numpy major.minor that wrote compute_slot_legacy.json (v0.1.9's compute_slot.json, last written in v0.1.4 on Python
+# 3.13 with the locked numpy 2.5.5). Unlike GOLDEN_NUMPY it never moves, because the file is never regenerated (#22).
 LEGACY_NUMPY = "2.5"
 
 

@@ -7,7 +7,8 @@ and list the change under "Numeric changes" in the CHANGELOG.
 
 On the numpy release the JSON was generated with every comparison is byte-exact; on other releases floats may differ
 by at most ``GOLDEN_ULPS`` units in the last place (see ``golden_equal``). ``DVH_GOLDEN_EXACT=1`` demands byte-exact
-text everywhere. The default run never writes a golden file.
+text everywhere, except for the frozen ``compute_slot_legacy.json`` on a numpy other than ``LEGACY_NUMPY``, which keeps
+the 64-ULP comparison (``legacy_byte_check``, #22). The default run never writes a golden file.
 """
 from __future__ import annotations
 
