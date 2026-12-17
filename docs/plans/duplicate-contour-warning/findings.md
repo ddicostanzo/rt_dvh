@@ -77,3 +77,13 @@ pairs and 3k random planes all agree with the definition. Notes, deferred to the
 - Gotcha: the working copies are CRLF (autocrlf). Python text-mode writes on Windows keep CRLF; git normalises to LF.
 - Gotcha: `box_contours((0, 0, 15), (10, 10, 6))` has two planes (z 13.5 and 16.5), not three.
 - Full suite: 743 passed, 2 skipped. Golden: normal and DVH_GOLDEN_EXACT=1 pass; nothing under tests/fixtures.
+
+## review-2
+
+Opus wave review of task-02 (49114ea): PASS. All 15 criteria are met. Suite 743 passed, the golden corpus is
+byte-exact, and ruff is clean. To fix in the review round:
+- W1: the `WarningCode` docstring (compute.py:85-87) overstates the effect: it reads as plain area loss. Odd copies
+  fill like one, interpolate keeps the cancelled edges, and degenerate copies count.
+- W2: the module docstring (compute.py:46-47) draws a false cause ("cancels ... so the warning changes no number").
+- N1: the monkeypatch `==` test reuses the same arrays for both runs. Build them fresh per run.
+- N2: the public module docstring names the private `_count_duplicates`.
