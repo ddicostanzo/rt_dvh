@@ -41,7 +41,11 @@ the first sub-slab centre and contributes zero volume and no DVH samples. A plan
 still contributes the blended parts facing a non-empty linked neighbour; only its extruded parts contribute nothing.
 
 Nothing here logs: warnings are returned as ``DVHWarning`` values whose text holds counts and fractions only, never
-an ROI name, label or DICOM value.
+an ROI name, label or DICOM value. Besides partial grid coverage and metrics without a value, ``compute_dvh`` warns
+(``DUPLICATE_CONTOURS``, counted by ``_count_duplicates``) when contours on one plane repeat an earlier contour exactly,
+as the same x/y vertex cycle from any start vertex in either direction. The even-odd fill cancels such a pair, so the
+warning changes no number. It comes first in ``DVHResult.warnings``, ``DVHSkip.warnings`` (every skip after the planes
+are grouped) and ``MetricParseError.warnings``.
 """
 from __future__ import annotations
 
@@ -76,11 +80,17 @@ class SkipReason(str, Enum):  # noqa: UP042 - StrEnum would change str() and for
 
 
 class WarningCode(str, Enum):  # noqa: UP042 - StrEnum would change str() and format() of members (public API)
-    """Kinds of ``DVHWarning``."""
+    """Kinds of ``DVHWarning``.
+
+    ``DUPLICATE_CONTOURS``: contours on one plane that repeat an earlier contour exactly (same x/y vertex cycle). The
+    even-odd fill cancels each pair, so the plane loses that contour's area (an outer) or fills a hole in. Only a
+    warning: no number changes.
+    """
 
     CONTOURS_DROPPED = "contours_dropped"
     PARTIAL_GRID_COVERAGE = "partial_grid_coverage"
     METRICS_WITHOUT_VALUE = "metrics_without_value"
+    DUPLICATE_CONTOURS = "duplicate_contours"
 
 
 @dataclass(frozen=True)
@@ -92,7 +102,8 @@ class DVHWarning:
     code : WarningCode
         Kind of warning.
     count : int or None
-        Number of dropped contours (``CONTOURS_DROPPED``) or metrics without a value (``METRICS_WITHOUT_VALUE``).
+        Number of dropped contours (``CONTOURS_DROPPED``), metrics without a value (``METRICS_WITHOUT_VALUE``) or
+        extra copies of a contour on one plane (``DUPLICATE_CONTOURS``: two copies give 1, three give 2).
     fraction : float or None
         In-grid fraction of the structure volume (``PARTIAL_GRID_COVERAGE``).
     """
@@ -115,7 +126,12 @@ class DVHWarning:
             return f"{self.count:d} closed planar contour(s) unusable and not rasterized"
         if self.code is WarningCode.PARTIAL_GRID_COVERAGE:
             return f"dose grid covers {100.0 * self.fraction:.1f}% of the structure volume; DVH is for the in-grid part"
-        return f"{self.count:d} DVH metric(s) have no value (volume too small for a Dxcc)"
+        if self.code is WarningCode.METRICS_WITHOUT_VALUE:
+            return f"{self.count:d} DVH metric(s) have no value (volume too small for a Dxcc)"
+        if self.code is WarningCode.DUPLICATE_CONTOURS:
+            return (f"{self.count:d} duplicate contour(s) on the same plane; "
+                    "identical contours cancel in the even-odd fill")
+        raise AssertionError("unhandled WarningCode")
 
 
 @dataclass(frozen=True)
@@ -137,7 +153,8 @@ class DVHResult:
     accumulator : DoseAccumulator
         The filled accumulator, for further queries.
     warnings : tuple of DVHWarning
-        ``PARTIAL_GRID_COVERAGE`` and/or ``METRICS_WITHOUT_VALUE``, in that order.
+        ``DUPLICATE_CONTOURS``, ``PARTIAL_GRID_COVERAGE`` and/or ``METRICS_WITHOUT_VALUE``, in that order (each at most
+        once).
     """
 
     min_dose_cgy: float
@@ -162,7 +179,9 @@ class DVHSkip:
     reason : SkipReason
         Why.
     warnings : tuple of DVHWarning
-        Conditions found before the structure was skipped (same codes as ``DVHResult.warnings``).
+        Conditions found before the structure was skipped (same codes as ``DVHResult.warnings``). Every skip returned
+        after the contours are grouped into planes (``NO_SLAB_THICKNESS``, ``NO_SAMPLES``, ``OUT_OF_GRID``) carries
+        ``DUPLICATE_CONTOURS`` when there is one; ``NO_CONTOURS`` is returned before the check, with no warnings.
     """
 
     reason: SkipReason
@@ -678,6 +697,9 @@ def compute_dvh(
     Returns
     -------
     DVHResult or DVHSkip
+        ``warnings`` of either starts with ``DUPLICATE_CONTOURS`` when contours on one plane repeat an earlier contour
+        exactly (the count is the number of extra copies). It is counted once, right after the planes are grouped, so
+        every skip except ``NO_CONTOURS`` carries it too. It changes no volume or dose.
 
     Raises
     ------
@@ -689,7 +711,8 @@ def compute_dvh(
         When ``contours`` is neither a ``ContourSet`` nor a non-mapping iterable of arrays.
     MetricParseError
         When an objective does not parse. Its ``warnings`` attribute holds the warnings found before the metrics
-        were evaluated (a partial grid coverage), so a caller can still report them.
+        were evaluated (``DUPLICATE_CONTOURS`` and a partial grid coverage, in that order), so a caller can still
+        report them.
     """
     if not (math.isfinite(sample_mm) and sample_mm >= _MIN_SAMPLE_MM):
         raise ValueError(f"sample_mm must be finite and at least {_MIN_SAMPLE_MM} mm")
@@ -711,13 +734,16 @@ def compute_dvh(
         return DVHSkip(SkipReason.NO_CONTOURS)
 
     planes = _group_planes(contours, plane_tol_mm)
+    warnings: list[DVHWarning] = []
+    if (duplicates := _count_duplicates(planes)):  # warn only: the fill below is unchanged
+        warnings.append(DVHWarning(WarningCode.DUPLICATE_CONTOURS, count=duplicates))
     zs = np.array([np.mean([c[:, 2].mean() for c in plane]) for plane in planes])
     frame_spacing = float(np.median(np.diff(grid.z))) if len(grid.z) > 1 else None
     legacy = z_sampling == "plane" and shape == "extrude"
     thickness = _slab_thickness(zs, frame_spacing, cap_at_median=legacy)
     halves = _slab_halves(zs, frame_spacing, cap_at_median=legacy)
     if thickness is None or halves is None:
-        return DVHSkip(SkipReason.NO_SLAB_THICKNESS)
+        return DVHSkip(SkipReason.NO_SLAB_THICKNESS, tuple(warnings))
     below = halves[0]  # slab extent below each plane; the extent above is ``thickness - below``
     z_first, z_last = float(grid.z[0]), float(grid.z[-1])
 
@@ -762,12 +788,11 @@ def compute_dvh(
                     doses = sampler.at(height) if sampler is not None else grid.sample(pts_in, z_tol_mm=plane_tol_mm)
                     acc.add(doses, np.full(n_in, w))
     if total_cc == 0:  # contours enclose no lattice sample (slivers, tiny structures)
-        return DVHSkip(SkipReason.NO_SAMPLES)
+        return DVHSkip(SkipReason.NO_SAMPLES, tuple(warnings))
     if acc.empty:
-        return DVHSkip(SkipReason.OUT_OF_GRID)
+        return DVHSkip(SkipReason.OUT_OF_GRID, tuple(warnings))
 
     fraction = 1.0 if excluded == 0 else in_cc / total_cc  # integer count decides "below 100%", not float noise
-    warnings: list[DVHWarning] = []
     if excluded:
         warnings.append(DVHWarning(WarningCode.PARTIAL_GRID_COVERAGE, fraction=float(fraction)))
     try:

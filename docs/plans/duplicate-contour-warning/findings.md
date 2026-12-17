@@ -63,3 +63,17 @@ pairs and 3k random planes all agree with the definition. Notes, deferred to the
 - N4: a stale test comment at tests/test_duplicate_contours.py:221.
 - N5: assert `0 <= k < n` in the Booth test.
 - N6: some findings.md lines are over 120 characters (markdown only).
+
+## task-02
+
+- compute_dvh builds `warnings` right after `_group_planes` (duplicate first); PARTIAL_GRID_COVERAGE and
+  METRICS_WITHOUT_VALUE append after it. The three post-grouping DVHSkips and MetricParseError get `tuple(warnings)`.
+- `_count_duplicates` gets the filtered `planes` (>= 3-point contours only), so review-1 note N1 cannot occur.
+- DVHWarning.message: one `if` per code, last line `raise AssertionError("unhandled WarningCode")`. Tested by
+  forcing a bogus `code` with `object.__setattr__` on the frozen dataclass.
+- The pinned volume literals reproduce as given (interpolate outer 1.2275; the rest 1.2 or 2.1).
+- Tests added to tests/test_duplicate_contours.py (WarningType, PinnedGeometry, OrderAndCalls, SkipsCarryTheWarning,
+  MetricParseError, EndToEnd); tests/test_compute.py only has the WarningCode name pin updated.
+- Gotcha: the working copies are CRLF (autocrlf). Python text-mode writes on Windows keep CRLF; git normalises to LF.
+- Gotcha: `box_contours((0, 0, 15), (10, 10, 6))` has two planes (z 13.5 and 16.5), not three.
+- Full suite: 743 passed, 2 skipped. Golden: normal and DVH_GOLDEN_EXACT=1 pass; nothing under tests/fixtures.
