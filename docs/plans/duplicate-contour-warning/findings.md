@@ -10,7 +10,7 @@ The U: share venv fails to load numpy's DLLs. Each worktree uses its own venv on
 worktree root:
 
 ```powershell
-$env:UV_PROJECT_ENVIRONMENT = 'C:\Users\dico01\AppData\Local\Temp\1\claude\s\738224204033\scratchpad\venv-<task-id>'
+$env:UV_PROJECT_ENVIRONMENT = '<local disk path>\venv-<task-id>'
 uv sync --locked --extra dev -p 3.13
 uv run --no-sync python -c "import rt_dvh; print(rt_dvh.__file__)"   # MUST point into THIS worktree's src
 uv run --no-sync pytest -q --tb=short
