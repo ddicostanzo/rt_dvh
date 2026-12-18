@@ -56,6 +56,10 @@ from enum import Enum
 
 import numpy as np
 
+from rt_dvh._contour_checks import (
+    _canonical_key,
+    _least_rotation,  # noqa: F401 - imported by tests/test_duplicate_contours.py
+)
 from rt_dvh.accumulator import DoseAccumulator
 from rt_dvh.constants import (
     _MAX_EXTENT_MM,
@@ -414,47 +418,6 @@ def _group_planes(contours: list[np.ndarray], tol_mm: float) -> list[list[np.nda
             groups.append([])
         groups[-1].append(i)
     return [[contours[i] for i in sorted(g)] for g in groups]
-
-
-def _least_rotation(ranks: list[int]) -> int:
-    """Start index of the lexicographically least rotation of ``ranks`` (Booth's algorithm, O(n)).
-
-    ``ranks`` holds plain Python ints. When the sequence is periodic several starts tie, and any of them gives the
-    same rotated sequence.
-    """
-    n = len(ranks)
-    s = ranks + ranks
-    fail = [-1] * (2 * n)
-    k = 0
-    for j in range(1, 2 * n):
-        sj = s[j]
-        i = fail[j - k - 1]
-        while i != -1 and sj != s[k + i + 1]:
-            if sj < s[k + i + 1]:
-                k = j - i - 1
-            i = fail[i]
-        if sj != s[k + i + 1]:  # here i == -1
-            if sj < s[k]:
-                k = j
-            fail[j - k] = -1
-        else:
-            fail[j - k] = i + 1
-    return k
-
-
-def _canonical_key(xy: np.ndarray) -> bytes:
-    """Bytes that are equal for two normalised vertex cycles exactly when one is a rotation or reversal of the other.
-
-    The key is the smaller of the forward and the reversed ``tobytes()`` of the float64 x/y array, each rotated to
-    its least rotation. Ranks (rows sorted by x, then y) only choose the rotation.
-    """
-    _, inverse = np.unique(xy, axis=0, return_inverse=True)
-    ranks = inverse.ravel().tolist()
-    keys = []
-    for seq, ranked in ((xy, ranks), (xy[::-1], ranks[::-1])):
-        k = _least_rotation(ranked)
-        keys.append(np.concatenate((seq[k:], seq[:k])).tobytes())  # concatenate returns a C-contiguous copy
-    return min(keys)
 
 
 def _count_duplicates(planes: list[list[np.ndarray]]) -> int:
