@@ -1,0 +1,231 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "task-01",
+      "title": "Geometry core, brute-force reference and timing spike (_contour_checks.py)",
+      "depends_on": [],
+      "files": [
+        "src/rt_dvh/_contour_checks.py",
+        "src/rt_dvh/constants.py",
+        "src/rt_dvh/compute.py",
+        "tests/contour_reference.py",
+        "tests/test_contour_core.py",
+        "docs/plans/contour-overlap-warnings/prototype/spike.py"
+      ],
+      "file_ops": {
+        "src/rt_dvh/_contour_checks.py": "create",
+        "src/rt_dvh/constants.py": "modify",
+        "src/rt_dvh/compute.py": "modify",
+        "tests/contour_reference.py": "create",
+        "tests/test_contour_core.py": "create",
+        "docs/plans/contour-overlap-warnings/prototype/spike.py": "create"
+      },
+      "test_approach": "Spec docs/specs/2026-12-18-contour-overlap-warnings.md, sections Shared terms and Algorithm and cost. Port the round-3 reviewer's brute-force reference of the final rules (docs/plans/contour-overlap-warnings/prototype/ref3.py and ref4.py) into tests/contour_reference.py: plain numpy, all-pairs, no spatial index, readable over fast. The reviewer's fast numpy prototype (fast.py, fast2.py, time14.py, time14b.py in the same folder) is prior art for the fast primitives. Write the tests first and see them fail (ImportError) before src/rt_dvh/_contour_checks.py exists. Tests compare each fast primitive with the reference on seeded random inputs (rng = np.random.default_rng(<fixed seed>)): random polygons, lattice-aligned polygons, rotated and 0.01 mm-rounded touching configurations. Run in a local-disk venv whose rt_dvh.__file__ is inside this task's worktree. The port is one self-contained module with no module-level mutation. It applies these deltas from the prototype: ctol fixed at 0.02 everywhere (drop ref3's set_ctol/FLOOR); ntol = max(plane_tol_mm, 2 * ctol) (ref4.py and fast.py use max(tol, ctol), which is stale); back-trace rule 'every distinct vertex appears exactly twice' (ref3's default '2d' is stale); split contact sample points on; all-pairs only (drop ref3's grid branch). Arithmetic is pinned and shared by the reference and the fast path: t = clip(((px - ax) * abx + (py - ay) * aby) / L2, 0, 1) with t = 0 when L2 == 0; dx = px - (ax + t * abx), dy likewise; the unit normal from sqrt(L2); split points a + ((t_k + t_k+1) / 2) * ab. The timing spike script is committed next to the prototype as docs/plans/contour-overlap-warnings/prototype/spike.py (not part of the library or the suite), so tasks 03-05 can rebuild from it. The reference applies no box mask: every contact, crossing, strictness, probe-drop and near-duplicate decision comes from squared distances and orient over all pairs. Every fast-path box, cell or row query feeding a ctol or ntol decision is padded by the tolerance plus 1e-6 mm, so it can only over-include; proper-crossing candidates may use unpadded raw-coordinate boxes. The squared bounds are computed once as ctol * ctol and ntol * ntol in both.",
+      "criteria": [
+        "src/rt_dvh/_contour_checks.py exists, imports only stdlib, numpy and rt_dvh.constants (tests/test_isolation.py passes unchanged), and is not exported: rt_dvh.__all__ and PUBLIC_API are unchanged",
+        "constants.py defines the private _CONTACT_TOL_MM = 0.02; rt_dvh.__all__ is unchanged",
+        "_least_rotation and _canonical_key move into _contour_checks.py unchanged; _canonical_key still makes exactly one call to np.unique through the numpy module attribute (the v0.7.0 tests patch np.unique and np.lexsort and count the calls); _count_duplicates stays in compute.py; compute.py imports both names back (_least_rotation with '# noqa: F401 - imported by tests/test_duplicate_contours.py'); tests/test_duplicate_contours.py passes unchanged",
+        "_contour_checks.py provides the spec's Shared terms as functions: normalisation identical to _count_duplicates (a copy; + 0.0; cyclic collapse of consecutive equal vertices; one vertex kept for a point contour; non-finite contours skipped), sample points (vertices and edge midpoints), squared point-to-segment distance with the projection clamped to [0, 1], contact (smallest of the four end-point-to-segment squared distances <= ctol**2), proper crossing (not a contact and strict opposite orientation signs both ways), winding number by signed upward/downward ray crossings, and even-odd strict inside/outside (farther than ctol from every edge)",
+        "A spatial index (uniform grid with cells at least 2 * ctol wide and a capped cell count, plus a row index for ray casts) gives candidate edge pairs and point-edge pairs; on at least 200 seeded random inputs per primitive, the indexed primitives return exactly the same results as the all-pairs reference in tests/contour_reference.py. Each comparison runs twice: once as shipped and once with the small-plane threshold (a module constant) monkeypatched to 0 so the indexed path runs. Random inputs use plane_tol_mm in {0, 0.03, 0.05, 2.0} and at most about 60 vertices per contour, so the all-pairs reference stays fast. The brute-force/indexed switch is one module constant, _BRUTE_FORCE_MAX_EDGES: the indexed path runs whenever a plane's (or contour's) edge count exceeds it. It is the only such switch in _contour_checks.py; tasks 03-05 patch this name and add no other switch.",
+        "tests/contour_reference.py itself reproduces every literal count of spec criteria 1-3, and with plane_tol_mm = 0 gives (1, 0, 0) for S, S + (0.03, 0) and for S, S + (0.017, 0.017) (the 0.04 floor)",
+        "Spike (docs/plans/contour-overlap-warnings/prototype/spike.py, outside the library and the suite): compose the task-01 primitives in the spec's rule order, as docs/plans/contour-overlap-warnings/prototype/fast2.py composes check_plane, and time one call per spec criterion-14 workload and the 100-plane input with time.perf_counter, inputs built outside the timed region. Each is under its spec bound (5 s; 3 s for the 100 planes) and returns its criterion-14 count ((0, 0, 0) for the 100 planes); a wrong count fails the spike like a missed bound. Every time is recorded in findings.md, and any workload above 60 % of its bound is marked as a CI risk for the PR body. The curl input is built as docs/plans/contour-overlap-warnings/prototype/time14b.py curl_dense with one change: sp = 2*pi*50/N; remove k = int(2 / sp) + 1 circle vertices on each side of angle 0; insert the loop (50, -1), (52, 1), (52.5, 0), (52, -1), (50, 1), each segment resampled with linspace(0, 1, m, endpoint=False), m = floor(L / sp); if a diagonal segment ((50, -1)->(52, 1) or (52, -1)->(50, 1)) has even m, add 1 (so no vertex lands on the crossing (51, 0)); append the final vertex (50, 1). The 100-plane input is an outer circle r 50 and a reversed hole circle r 20, 1,000 vertices each, planes z = 0, 3, ..., 297, one call of check_planes over all 100 planes. The spike also reports the full-suite wall time (uv run --no-sync pytest -q) before the change, for task-06 to compare.",
+        "If a spike bound cannot be met with the pre-approved optimisations of the spec (brute-force path for small inputs, early stop, unpadded crossing candidates, vertex-within-ctol contact test, v0.7.0 pre-filter before any canonical key), the task is FAILED with the measured times and the run halts; no bound is loosened, probe placement does not change, and no sub-budget is a halt condition",
+        "Nothing in the library writes files, logs, or emits a RuntimeWarning: all primitives run under np.errstate(all='ignore')",
+        "_contour_checks.py imports only stdlib, numpy and rt_dvh.constants, and uses no numpy API or keyword newer than numpy 2.1 (every np.unique inverse is .ravel()-ed)"
+      ]
+    },
+    {
+      "id": "task-02",
+      "title": "Three WarningCode members and their DVHWarning messages",
+      "depends_on": [
+        "task-01"
+      ],
+      "files": [
+        "src/rt_dvh/compute.py",
+        "tests/test_compute.py",
+        "tests/test_duplicate_contours.py",
+        "tests/test_contour_warnings.py"
+      ],
+      "file_ops": {
+        "src/rt_dvh/compute.py": "modify",
+        "tests/test_compute.py": "modify",
+        "tests/test_duplicate_contours.py": "modify",
+        "tests/test_contour_warnings.py": "create"
+      },
+      "test_approach": "Spec sections Constraints (member pins), Warnings (table) and criterion 17. Update the two existing pins first and add message tests in tests/test_contour_warnings.py; see them fail, then add the members and message branches. compute_dvh is not changed in this task.",
+      "criteria": [
+        "WarningCode gains NEAR_DUPLICATE_CONTOURS = 'near_duplicate_contours', SELF_INTERSECTING_CONTOURS = 'self_intersecting_contours', OVERLAPPING_CONTOURS = 'overlapping_contours', declared after DUPLICATE_CONTOURS in that order",
+        "The only existing-test edits are the two pins named in the spec: the member set at tests/test_compute.py:103 and the ordered list in tests/test_duplicate_contours.py test_code_value_and_order",
+        "DVHWarning.message has an explicit branch for each new code and returns exactly the spec's Warnings-table text with the count formatted with :d; each message holds only the count and fixed words",
+        "Each new code without a count, with a negative count, or with a fraction raises ValueError (the existing __post_init__ rule)",
+        "WarningCode docstring and DVHWarning.count docstring describe the three codes; added docstring and comment lines are at most 120 characters"
+      ]
+    },
+    {
+      "id": "task-03",
+      "title": "Near-duplicate check with order-independent groups",
+      "depends_on": [
+        "task-01"
+      ],
+      "files": [
+        "src/rt_dvh/_contour_checks.py",
+        "tests/test_contour_checks.py"
+      ],
+      "file_ops": {
+        "src/rt_dvh/_contour_checks.py": "modify",
+        "tests/test_contour_checks.py": "create"
+      },
+      "test_approach": "Spec section Near-duplicate contours and criterion 1 with the literal Inputs list. Tests first (seen failing), on in-memory numpy (N, 3) contours grouped as planes. Every criterion-1 item is a separate parametrised case, plus a seeded comparison with tests/contour_reference.py.",
+      "criteria": [
+        "A function in _contour_checks.py returns the near-duplicate count of one plane using ntol = max(plane_tol_mm, 2 * _CONTACT_TOL_MM), sample points (vertices and edge midpoints), squared distances <= ntol**2, exact classes from _canonical_key as nodes, and connected groups adding k - 1",
+        "Every count of spec criterion 1 holds for its literal input, including the A, B, C chain in all 6 orders (count 2), the inclusive 0.0625 bound, the plane_tol_mm = 0 float-noise copy (count 1) and the square against the bowtie through its vertices (count 0)",
+        "Exact duplicates contribute 0 here (one node per exact class); contours on different planes are never compared",
+        "The bounding-box pre-filter (each side within ntol plus a small slack) is applied before any distance, and on at least 200 seeded random planes the count equals tests/contour_reference.py. Each comparison runs twice: once as shipped and once with _BRUTE_FORCE_MAX_EDGES monkeypatched to 0 so the indexed path runs. Random inputs use plane_tol_mm in {0, 0.03, 0.05, 2.0} and at most about 60 vertices per contour, so the all-pairs reference stays fast.",
+        "The 20,000-vertex circle (r 50) against a copy at radius 50.01 at the same angles gives 1, timed locally with time.perf_counter and reported in findings.md (the committed timing tests live only in task-05). A bound that cannot be met with the pre-approved optimisations makes the task FAILED with the measured times; it is never loosened.",
+        "With plane_tol_mm = 0: S and S + (0.03, 0) give near-duplicate 1, and S and S + (0.017, 0.017) give 1 (a 0.02 floor would give 0)"
+      ]
+    },
+    {
+      "id": "task-04",
+      "title": "Self-intersection check (retrace, back-trace, proper self-crossing, winding fallback)",
+      "depends_on": [
+        "task-03"
+      ],
+      "files": [
+        "src/rt_dvh/_contour_checks.py",
+        "tests/test_contour_checks.py"
+      ],
+      "file_ops": {
+        "src/rt_dvh/_contour_checks.py": "modify",
+        "tests/test_contour_checks.py": "modify"
+      },
+      "test_approach": "Spec section Self-intersecting contours and criterion 2 with the literal Inputs list. Tests first (seen failing). Each criterion-2 item is a separate parametrised case, the rounded rotations included, plus a seeded comparison with tests/contour_reference.py.",
+      "criteria": [
+        "A function in _contour_checks.py decides whether one normalised contour self-intersects: d >= 3 and (retrace by the KMP smallest period p < n with n % p == 0, or back-trace = cycle equals its reversal from some start and every distinct vertex appears exactly twice, or a proper crossing of two non-adjacent edges, or the winding fallback: probes at each non-zero-length edge midpoint +- 2 * ctol along the unit normal, probes within ctol of any edge dropped, counted when the non-zero windings are not all one s in {+1, -1})",
+        "Every count-1 and count-0 item of spec criterion 2 holds for its literal input, including C9015 and the limacon (winding only), the small bowtie (proper crossing only), vstack([sqc, sqc[::-1]]) (1) against the open form vstack([sq, sq[::-1]]) (0), KEY_SAME (1) against KEY, KEY[::-1] and KEY2 (0), and T, KEY, KEY2 and F8 under each rounded rotation (0)",
+        "On at least 200 seeded random contours (simple polygons, polygons with loops, retraced and back-traced polygons) the result equals tests/contour_reference.py. Each comparison runs twice: once as shipped and once with _BRUTE_FORCE_MAX_EDGES monkeypatched to 0 so the indexed path runs. Random inputs use plane_tol_mm in {0, 0.03, 0.05, 2.0} and at most about 60 vertices per contour, so the all-pairs reference stays fast.",
+        "The 100,000-vertex circle (0), the same with the criterion-14 curl (1), the 100,000-vertex limacon (1) and the square with 25,000 vertices per side (0) are timed locally and reported in findings.md, each under 5 s (the committed timing tests live only in task-05). The curl input is built as docs/plans/contour-overlap-warnings/prototype/time14b.py curl_dense with one change: sp = 2*pi*50/N; remove k = int(2 / sp) + 1 circle vertices on each side of angle 0; insert the loop (50, -1), (52, 1), (52.5, 0), (52, -1), (50, 1), each segment resampled with linspace(0, 1, m, endpoint=False), m = floor(L / sp); if a diagonal segment ((50, -1)->(52, 1) or (52, -1)->(50, 1)) has even m, add 1 (so no vertex lands on the crossing (51, 0)); append the final vertex (50, 1). A bound that cannot be met with the pre-approved optimisations makes the task FAILED with the measured times; it is never loosened."
+      ]
+    },
+    {
+      "id": "task-05",
+      "title": "Overlap check and the per-plane entry point check_planes",
+      "depends_on": [
+        "task-04"
+      ],
+      "files": [
+        "src/rt_dvh/_contour_checks.py",
+        "tests/test_contour_checks.py"
+      ],
+      "file_ops": {
+        "src/rt_dvh/_contour_checks.py": "modify",
+        "tests/test_contour_checks.py": "modify"
+      },
+      "test_approach": "Spec sections Overlapping contours, Large plane guard and Algorithm and cost; criteria 3, 10, 11, 14 (all items) with the literal Inputs list. Tests first (seen failing), plus a seeded comparison of the whole entry point with tests/contour_reference.py.",
+      "criteria": [
+        "check_planes(planes, plane_tol_mm) -> tuple[int, int, int] returns (near_duplicates, self_intersecting, overlapping) summed over planes, skipping non-finite contours and any plane whose checked contours span more than _MAX_EXTENT_MM in x or y",
+        "Overlap: pairs in different near-duplicate groups overlap on a proper crossing, or on a contact with split contact sample points (edges split at the other contour's vertices within ctol) including a point strictly inside and a point strictly outside the other; pairs with neither are never classified; the count is over contour pairs i < j with every copy counted",
+        "Every count of spec criterion 3 holds for its literal input, including the collinear-edge pair, the triangle with two vertices on the square's edges, the L-shapes (only with the split), S against S + (0.04, 0.04) (1), [0,10]^2 twice plus [5,15]x[3,13] (2), the three mutually overlapping squares (3) and every rotated pair base at t = 0, 0.37, 1.0, 2.2 (0)",
+        "The caller's arrays are unchanged afterwards (a -0.0 stays -0.0; contents and dtype unchanged), and a contour with a NaN or inf in x or y is skipped by all three checks",
+        "check_planes never raises and never emits a RuntimeWarning (tested with warnings as errors): a plane holding a finite coordinate at 1e200 or +-1.7e308 counts 0",
+        "On at least 300 seeded random planes (random polygons, lattice-aligned outlines, rotated and 0.01 mm-rounded touching sets, noisy copies) check_planes equals tests/contour_reference.py. Each comparison runs twice: once as shipped and once with _BRUTE_FORCE_MAX_EDGES monkeypatched to 0 so the indexed path runs. Random inputs use plane_tol_mm in {0, 0.03, 0.05, 2.0} and at most about 60 vertices per contour, so the all-pairs reference stays fast.",
+        "Every workload of spec criterion 14 gives its stated count in under 5 s, each call of check_planes timed alone with time.perf_counter, and the 100-plane input gives (0, 0, 0) in under 3 s; inputs are built before t0; one timed call per workload; local times go into findings.md and the PR body. The curl input is built as docs/plans/contour-overlap-warnings/prototype/time14b.py curl_dense with one change: sp = 2*pi*50/N; remove k = int(2 / sp) + 1 circle vertices on each side of angle 0; insert the loop (50, -1), (52, 1), (52.5, 0), (52, -1), (50, 1), each segment resampled with linspace(0, 1, m, endpoint=False), m = floor(L / sp); if a diagonal segment ((50, -1)->(52, 1) or (52, -1)->(50, 1)) has even m, add 1 (so no vertex lands on the crossing (51, 0)); append the final vertex (50, 1). The 100-plane input is an outer circle r 50 and a reversed hole circle r 20, 1,000 vertices each, planes z = 0, 3, ..., 297, one call of check_planes over all 100 planes. A bound that cannot be met with the pre-approved optimisations makes the task FAILED with the measured times; it is never loosened. A CI job that fails only on a criterion-14 bound halts the run with a report (no loosening, no retry-until-green).",
+        "Two exact copies of the bowtie [(0, 0), (2, 2), (2, 0), (0, 2)] on one plane give (0, 2, 0); the A, B, C chain of spec criterion 1 gives (2, 0, 0) in each of its 6 input orders; S twice gives (0, 0, 0) and _count_duplicates gives 1; S and S + (1/32, 1/32) on different planes with plane_tol_mm = 0.0625 give (0, 0, 0)",
+        "With plane_tol_mm = 0, check_planes gives (1, 0, 0) for S, S + (0.03, 0) and for S, S + (0.017, 0.017)",
+        "check_planes([]), check_planes([[]]) and a plane whose contours are all non-finite give (0, 0, 0)",
+        "Cell cap: a plane holding a 720-vertex circle (r 50) with one extra vertex at (900, 900) inside the contour sequence (a mixed-scale input within the 1000 mm guard) gives the same counts as tests/contour_reference.py in under 5 s, and the grid's cell count stays below its cap"
+      ]
+    },
+    {
+      "id": "task-06",
+      "title": "Wire check_planes into compute_dvh",
+      "depends_on": [
+        "task-02",
+        "task-05"
+      ],
+      "files": [
+        "src/rt_dvh/compute.py",
+        "tests/test_contour_warnings.py"
+      ],
+      "file_ops": {
+        "src/rt_dvh/compute.py": "modify",
+        "tests/test_contour_warnings.py": "modify"
+      },
+      "test_approach": "Spec sections Warnings (where reported), Failure handling; criteria 4-9, 12, 13 and 16. Tests first (seen failing) through compute_dvh with in-memory contours and DoseGrid/phantom grids, monkeypatching rt_dvh.compute._check_planes where a criterion needs it; the end-to-end test builds an RTSTRUCT with rt_dvh.testing.phantoms.build_rtstruct (SYNTHETIC_ identifiers).",
+      "criteria": [
+        "compute.py imports check_planes as _check_planes and compute_dvh calls it exactly once per call that reaches plane grouping, right after the existing single _count_duplicates(planes) call, with the grouped planes and plane_tol_mm; it is not called on NO_CONTOURS or a parameter error, and _count_duplicates is still called exactly once (the v0.7.0 spy tests pass unchanged); the call count is spied on the default path, on NO_SLAB_THICKNESS and on a MetricParseError",
+        "Warnings appear in the order DUPLICATE_CONTOURS, NEAR_DUPLICATE_CONTOURS, SELF_INTERSECTING_CONTOURS, OVERLAPPING_CONTOURS, PARTIAL_GRID_COVERAGE, METRICS_WITHOUT_VALUE in DVHResult.warnings, every DVHSkip after grouping (NO_SLAB_THICKNESS, NO_SAMPLES, OUT_OF_GRID) and MetricParseError.warnings; each new code is emitted only when its count is > 0",
+        "Criterion 4: for one input per new code, in shape='interpolate', shape='extrude' and the legacy mode (z_sampling='plane', shape='extrude'), every numeric field and metric equals (==) a run with _check_planes monkeypatched to return (0, 0, 0)",
+        "Criteria 5-8: each new code appears with its expected count and fixed message for one input each; one input combining an exact duplicate, a near-duplicate, a self-crossing contour, an overlapping pair, partial grid coverage and a Dxcc above the volume gives the codes in the order above; NO_SLAB_THICKNESS (single plane, single-frame grid, overlapping pair), NO_SAMPLES and OUT_OF_GRID each carry at least one new code; MetricParseError.warnings starts with the geometry warnings in order",
+        "Criterion 12: the #128 input of tests/test_compute.py with a dense contour (a 720-vertex circle plus one vertex at x = 1e7) and an input with a finite coordinate at 1e200 still raise the extent ValueError with its fixed text, each within 5 s, with no RuntimeWarning (warnings as errors)",
+        "Criterion 13: an RTSTRUCT from rt_dvh.testing.phantoms.build_rtstruct holding [0,10]^2 and [5,15]x[3,13] on one plane goes through read_contours (no CONTOURS_DROPPED) and compute_dvh gives OVERLAPPING_CONTOURS with count 1",
+        "The full suite passes with only the two pin edits of task-02 changed in existing tests; tests/test_golden_core.py passes plain and with DVH_GOLDEN_EXACT=1 without regeneration",
+        "compute.py module docstring (warnings paragraph), DVHResult.warnings, DVHSkip.warnings and compute_dvh Returns/Raises describe the new codes and their order; added docstring and comment lines are at most 120 characters",
+        "tests/test_perf_memory.py passes unchanged (its memory bounds run in every job), and with DVH_BENCH=1 locally; the full-suite wall time after the change is recorded in findings.md next to task-01's before value, and a growth above 50 % is reported as a finding"
+      ]
+    },
+    {
+      "id": "task-07",
+      "title": "README Conventions rows, CHANGELOG and v0.8.0 release metadata",
+      "depends_on": [
+        "task-06"
+      ],
+      "files": [
+        "README.md",
+        "CHANGELOG.md",
+        "src/rt_dvh/__init__.py"
+      ],
+      "file_ops": {
+        "README.md": "modify",
+        "CHANGELOG.md": "modify",
+        "src/rt_dvh/__init__.py": "modify"
+      },
+      "test_approach": "Spec section Documentation and criterion 18. tests/test_packaging.py check the version; review the README rows against the spec's Design text.",
+      "criteria": [
+        "__version__ == '0.8.0' and the README install line names v0.8.0; tests/test_packaging.py passes (it skips only when uv is not on PATH)",
+        "README.md contains @v0.8.0 in the install line and no @v0.7.0 (checked with grep)",
+        "README Conventions has three rows after Duplicate contours (Near-duplicate contours, Self-intersecting contours, Overlapping contours), each with the definition (ctol 0.02 mm, ntol = max(plane_tol_mm, 0.04 mm), sample points, groups, retrace/back-trace/proper crossing/winding fallback, contact sample points), the count, the even-odd effect per shape, that results are not changed, and the spec's documented limits (including the same-direction keyhole and the large plane_tol_mm effect)",
+        "The Duplicate contours row's limit about a contour tracing its polygon twice now points to the Self-intersecting contours row",
+        "CHANGELOG [0.8.0] has an Added section for the three warnings and a Numeric changes section: three new warnings for the same input, also carried by DVHSkip (after grouping) and MetricParseError; no dose, volume or metric change; golden corpus unchanged; the README Conventions rows",
+        "uv run ruff check src tests passes and the full suite passes",
+        "The CHANGELOG Numeric changes section notes that py_o3 must re-check its adapter goldens (log lines) when it bumps its pin",
+        "Every added line in src/ and tests/ of git diff main (CR stripped) is at most 120 characters (an awk length check), including _contour_checks.py and the new test files",
+        "The full suite passes once in a throwaway local venv installed with uv pip install --resolution lowest-direct -e .[dev] (numpy 2.1)"
+      ]
+    }
+  ],
+  "groups": [
+    [
+      "task-01"
+    ],
+    [
+      "task-02",
+      "task-03"
+    ],
+    [
+      "task-04"
+    ],
+    [
+      "task-05"
+    ],
+    [
+      "task-06"
+    ],
+    [
+      "task-07"
+    ]
+  ],
+  "metadata": {
+    "created": "2026-12-18",
+    "spec": "docs/specs/2026-12-18-contour-overlap-warnings.md",
+    "profile": "project-profile.yml",
+    "issue": "#44 (Refs only; closed by hand after the user confirms, with the v0.8.0 tag)",
+    "release": "v0.8.0",
+    "merge_gate": "auto-merge after a clean review and green PR checks (squash, --match-head-commit, 'Refs #44'); pushing the v0.8.0 tag and closing #44 wait for the user",
+    "cost_rule": "a timing bound that cannot be met with the pre-approved optimisations halts the run; never loosened",
+    "prototype": "docs/plans/contour-overlap-warnings/prototype (ref3.py, ref4.py, fast.py, fast2.py, time14*.py, crit4.py, wind.py; see its README for stale parts)",
+    "environment": "local-disk venv per worktree via UV_PROJECT_ENVIRONMENT; uv sync --locked --extra dev -p 3.13; uv run --no-sync; check rt_dvh.__file__; use no numpy API or keyword newer than 2.1; before the PR, run the suite once in a throwaway local venv with uv pip install --resolution lowest-direct -e .[dev]",
+    "timing_merge_rule": "user: merge on green; criterion-14 workloads above 60 % of their bound are listed in the PR body as a CI risk but do not block the merge"
+  }
+}
