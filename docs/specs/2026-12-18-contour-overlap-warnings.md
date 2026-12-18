@@ -132,7 +132,10 @@ edges in the signed distance (as for exact duplicates, README Duplicate contours
   a vertex, a T-junction and collinear overlap are contacts. A contact is never a proper crossing.
 - **Proper crossing** of segments ab and cd: not a contact, and `orient(a, b, c)` and `orient(a, b, d)` are non-zero with
   opposite signs, and `orient(c, d, a)` and `orient(c, d, b)` are non-zero with opposite signs, where
-  `orient(p, q, r) = (q.x - p.x)(r.y - p.y) - (q.y - p.y)(r.x - p.x)` in float64. A zero-length edge never crosses.
+  `orient(p, q, r) = (q.x - p.x)(r.y - p.y) - (q.y - p.y)(r.x - p.x)` in float64, and the closed axis-aligned boxes
+  of the two segments intersect (compared on the raw coordinates, so exact). A zero-length edge never crosses.
+  The box condition holds for every exact proper crossing; it removes float-noise signs on far-apart collinear
+  segments, which otherwise made the brute-force and indexed paths disagree (task-01, Phase 2).
   Since every end point is farther than `ctol` from the other segment, rounding at the 0.01 mm DICOM level cannot flip a
   touching configuration into a crossing (review rounds 2 and 3, rotated and rounded inputs).
 - **Winding number** of a closed contour at a point p: the signed count of its edges crossing the horizontal ray from p
