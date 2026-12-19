@@ -90,12 +90,21 @@ class WarningCode(str, Enum):  # noqa: UP042 - StrEnum would change str() and fo
     even number of copies removes that contour from the plane's even-odd mask (an outer loses its area, a hole is
     filled in); an odd number fills like one. ``shape="extrude"`` and the legacy mode use that mask for the slab;
     ``shape="interpolate"`` blends it and keeps the cancelled contour's edges. The warning itself changes no number.
+
+    ``NEAR_DUPLICATE_CONTOURS``: contours on one plane that nearly coincide (a re-exported copy with float noise), so
+    they nearly cancel in the even-odd fill. ``SELF_INTERSECTING_CONTOURS``: single contours that cross or retrace
+    themselves, so an area they enclose twice can drop out. ``OVERLAPPING_CONTOURS``: pairs of contours on one plane
+    that overlap without nesting, so their common area can drop out. Like ``DUPLICATE_CONTOURS``, these three only
+    report and change no number.
     """
 
     CONTOURS_DROPPED = "contours_dropped"
     PARTIAL_GRID_COVERAGE = "partial_grid_coverage"
     METRICS_WITHOUT_VALUE = "metrics_without_value"
     DUPLICATE_CONTOURS = "duplicate_contours"
+    NEAR_DUPLICATE_CONTOURS = "near_duplicate_contours"
+    SELF_INTERSECTING_CONTOURS = "self_intersecting_contours"
+    OVERLAPPING_CONTOURS = "overlapping_contours"
 
 
 @dataclass(frozen=True)
@@ -108,7 +117,10 @@ class DVHWarning:
         Kind of warning.
     count : int or None
         Number of dropped contours (``CONTOURS_DROPPED``), metrics without a value (``METRICS_WITHOUT_VALUE``) or
-        extra copies of a contour on one plane (``DUPLICATE_CONTOURS``: two copies give 1, three give 2).
+        extra copies of a contour on one plane (``DUPLICATE_CONTOURS``: two copies give 1, three give 2). Also the
+        extra members of each group of near-duplicate contours (``NEAR_DUPLICATE_CONTOURS``), the contours that
+        cross or retrace themselves (``SELF_INTERSECTING_CONTOURS``) and the pairs of contours that overlap without
+        nesting (``OVERLAPPING_CONTOURS``).
     fraction : float or None
         In-grid fraction of the structure volume (``PARTIAL_GRID_COVERAGE``).
     """
@@ -136,6 +148,15 @@ class DVHWarning:
         if self.code is WarningCode.DUPLICATE_CONTOURS:
             return (f"{self.count:d} duplicate contour(s) on the same plane; "
                     "identical contours cancel in the even-odd fill")
+        if self.code is WarningCode.NEAR_DUPLICATE_CONTOURS:
+            return (f"{self.count:d} near-duplicate contour(s) on the same plane; "
+                    "contours that nearly coincide can cancel in the even-odd fill")
+        if self.code is WarningCode.SELF_INTERSECTING_CONTOURS:
+            return (f"{self.count:d} contour(s) cross or retrace themselves; "
+                    "areas enclosed twice can drop out in the even-odd fill")
+        if self.code is WarningCode.OVERLAPPING_CONTOURS:
+            return (f"{self.count:d} pair(s) of contours on the same plane overlap without nesting; "
+                    "their overlap can drop out in the even-odd fill")
         raise AssertionError("unhandled WarningCode")
 
 

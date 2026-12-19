@@ -322,3 +322,26 @@ Verdict: BLOCKING (1)
 - Findings 6 and 7: no change. The spec amendment (daf4006) goes in the PR body.
 - Verification: 351 targeted tests pass, the full suite has 939 passed and 2 skipped with DVH_GOLDEN_EXACT=1, and ruff
   is clean. The spike's 94 literal cases equal the reference and all counts are as expected.
+
+## task-02 (three WarningCode members and their messages)
+
+Files: src/rt_dvh/compute.py (members, `WarningCode` / `DVHWarning.count` docstrings, three `message` branches),
+tests/test_compute.py and tests/test_duplicate_contours.py (the two pins only: one added line each),
+tests/test_contour_warnings.py (new), this file. `compute_dvh` is untouched: nothing calls the checks yet (task-06).
+
+Results: full suite 981 passed, 2 skipped (230 s); `DVH_GOLDEN_EXACT=1` golden test 18 passed; ruff and compileall
+clean; no added line over 120 characters.
+
+Decisions and gotchas:
+- Members are declared after `DUPLICATE_CONTOURS` as NEAR_DUPLICATE_CONTOURS, SELF_INTERSECTING_CONTOURS,
+  OVERLAPPING_CONTOURS. The existing `__post_init__` rule (count required, >= 0, no fraction) already covers them, so
+  it is unchanged. A float count such as 1.5 passes `__post_init__` (as for the existing codes) and fails at
+  `message` through `:d`; the new tests accept ValueError or TypeError there.
+- The message text is the spec's Warnings table verbatim. A scratch check parsed the table out of the spec and
+  compared it with the code for counts 0, 1 and 7: equal.
+- The module docstring paragraph of compute.py (warnings) and `DVHResult.warnings` / `DVHSkip.warnings` /
+  `compute_dvh` Returns/Raises still describe only DUPLICATE_CONTOURS: the spec's Documentation list puts them with the
+  wiring, so they belong to task-06 (the codes are not emitted yet, so describing them there now would be wrong).
+- test_contour_warnings.py covers only the enum and messages; task-06 adds the wiring tests to the same file.
+- Environment: `rt_dvh.__file__` printed the UNC form of the worktree path (U: is that share); it is inside the
+  worktree.
