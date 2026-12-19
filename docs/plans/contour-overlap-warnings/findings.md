@@ -1232,3 +1232,77 @@ Verdict: PASS (no BLOCKING)
 - NOTE 2: task-06 states the caller contract (float64 rows, at least 3 points) in the check_planes docstring. The
   README describes the guard as a span limit per plane, not an offset limit.
 - NOTE 3 and NOTE 4 are deferred: optional test hardening, filed with the PR's deferred findings.
+
+## task-06 (wire `check_planes` into `compute_dvh`)
+
+Files: src/rt_dvh/compute.py, tests/test_contour_warnings.py (about 370 lines added), src/rt_dvh/_contour_checks.py (one
+docstring, the caller contract), this file. No other test file changed.
+
+compute.py: module-level `from rt_dvh._contour_checks import check_planes as _check_planes` (its own import line, so
+`monkeypatch.setattr(rt_dvh.compute, "_check_planes", ...)` works). Right after the single `_count_duplicates(planes)`
+call: `near, selfx, over = _check_planes(planes, plane_tol_mm)`, then a four-line loop appends
+NEAR_DUPLICATE, SELF_INTERSECTING, OVERLAPPING in that order, each only when its count is above 0. The later appends
+(PARTIAL_GRID_COVERAGE, METRICS_WITHOUT_VALUE) are untouched, so the order is DUPLICATE, NEAR, SELF, OVER, PARTIAL,
+METRICS. The list is already what every skip after grouping and `MetricParseError.warnings` read, so no other code
+changed. Docstrings updated: module warnings paragraph, `DVHResult.warnings`, `DVHSkip.warnings`, compute_dvh Returns
+and Raises, and `DVHWarning.count` (group-2 NOTE 1; the new wording says exact copies count once: two noisy copies
+give 1,
+three give 2). `check_planes` docstring states the caller contract (group-4 NOTE 2).
+
+Red state, shown first: the new tests against the unchanged compute.py gave 64 failed, 51 passed (115 collected in
+test_contour_warnings.py; the 51 passes are the task-02 message tests and the guards that hold before and after, for
+example the extent `ValueError` inputs of criterion 12). After the implementation all pass.
+
+Test expectation changed after the implementation existed (one, reported): in
+`TestNumbersAreUnchanged.test_every_number_equals_the_run_with_the_check_returning_zero` I wrote the expected tuple as
+`plain.warnings + (new code,)`. The objective list holds a D100cc, so `plain.warnings` already ends with
+METRICS_WITHOUT_VALUE and the new code correctly comes before it: 9 failures, all in my expectation, none in the
+library.
+It is now `(new code, *plain.warnings)`.
+
+Mutation check (compute.py mutated, test_contour_warnings.py run with -x): SELF and OVERLAPPING swapped, emission
+without the `if count`, a second `_check_planes` call, and a hard-coded 0.05 instead of `plane_tol_mm`: all 4 killed.
+
+Criterion 16, the `_shape_b()` runs. A recording autouse fixture (scratchpad plugin, not committed) wrapped
+`rt_dvh.compute._check_planes` over the whole of tests/test_shape_interp.py (39 passed, no edit to the file). Eleven
+test runs now carry warnings, and every one carries only `OVERLAPPING_CONTOURS` (NEAR and SELF are 0 in all of them):
+- `test_star_with_hole_blended_with_a_shifted_scaled_copy_at_several_u[0.5]` and `[0.4]`: overlap 1 each;
+- `test_linking_and_halves_follow_the_rule` for `at_1.5`, `above_1.5`, `within_tol`, `centre_on_plane` and
+  `neighbour_test_6mm`: overlap 1 each; `uneven`: 2 (two `_shape_b` planes); `neighbour_test_two_pieces`: 3;
+- `test_repeated_vertices_do_not_change_anything`: overlap 1;
+- `TestBand::test_distances_are_computed_only_where_exactly_one_mask_is_set`: overlap 1.
+That is the 11 runs of the spec (2 + 7 + 1 + 1). I recorded only tests/test_shape_interp.py; the other
+existing test files pass unchanged in the full suite and the golden corpus (which stores warnings) is unchanged, which
+is all I measured for them (the spec's round-3 brute-force run covers every plane of the suite). None of the 11 asserts
+on warnings, so nothing needed editing; the input stays as the spec says.
+
+Criterion 12 (warnings as errors, `time.perf_counter`): the #128 input with a 720-vertex circle and a vertex at
+x = 1e7, and the 1e200 input, each raise "contours span more than 1000 mm in x or y" with no RuntimeWarning; both tests
+pass inside the 5 s bound (the whole file runs in about 6 s), and the NaN input still raises "finite".
+
+Full-suite wall time AFTER, run alone on this tree (nothing else running, local venv), 1533 passed, 2 skipped:
+- first run 371.5 s (cold: the venv and the share were just used; not a warm figure);
+- second run, warm, on the final tree: 287.3 s. This is the AFTER value to put next to task-01's BEFORE of 181 s (warm,
+  748 tests). Task-05 measured 284 s for 1459 tests, so the wiring adds about 3 s here (74 tests), within the noise.
+- like for like with task-01's BEFORE (everything except test_contour_core.py and test_contour_checks.py):
+  865 passed, 2 skipped in 176.4 s against 181 s. The 117 extra tests are test_contour_warnings.py (115 collected, about
+  41 of them task-02's message tests that were not in the 748) and 2 isolation parametrisations.
+So the raw whole-suite figure is 1.59 x task-01's before (287.3 s against 181 s), above the 50 % line (2.05 x for the
+cold run): it comes from the new test files of tasks 01-05 (test_contour_core.py about 25 s, test_contour_checks.py
+with its criterion-14 timing tests), not from this wiring. The pre-change tests plus this task's tests take 176 s, no
+growth. The wiring adds one `_check_planes` call per `compute_dvh` call; no existing compute-heavy test slowed down
+measurably. Reported as a finding for the orchestrator: the 50 % rule trips on the raw number only.
+
+Other checks: `compileall -q src tests` and `ruff check src tests` clean; golden test 18 passed plain and with
+`DVH_GOLDEN_EXACT=1` (no regeneration, no fixture touched); `DVH_BENCH=1 pytest tests/test_perf_memory.py` 16 passed;
+no added line over 120 characters; the three changed files are `i/lf w/lf`.
+
+Gotchas:
+- A planned order assertion needs every geometry code on one input: `_combined()` in the test file puts a duplicate
+  pair,
+  a 0.03 shifted copy, a bowtie, an overlapping pair and a square half outside the grid far apart on one plane, so no
+  pair interacts; a helper test pins its counts to (1, 1, 1) with one duplicate on the library itself.
+- `uv` run once without `UV_PROJECT_ENVIRONMENT` (my slip, one command) created `.venv` inside the worktree; I
+  deleted it
+  at once (it is git-ignored and was never in the tree). Always export the variable in the same command.
+- An exact retrace `vstack([sq, sq])` is the cheap input for a NO_SAMPLES skip that carries SELF_INTERSECTING.

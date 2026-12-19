@@ -982,7 +982,9 @@ def check_planes(planes, plane_tol_mm: float) -> tuple[int, int, int]:
     ``(N, 3)`` contours): the per-plane entry point of the contour-overlap warnings.
 
     Contours on different planes are never compared. It never raises and never warns on floating-point trouble, leaves
-    the caller's arrays alone and returns plain ints.
+    the caller's arrays alone and returns plain ints. Caller contract: every contour is a float array with at least 3
+    rows and x, y in its first two columns; a non-finite contour is skipped and a plane spanning more than
+    ``_MAX_EXTENT_MM`` in x or y is not checked (it counts 0).
     """
     total = [0, 0, 0]
     for plane in planes:

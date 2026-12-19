@@ -44,8 +44,12 @@ Nothing here logs: warnings are returned as ``DVHWarning`` values whose text hol
 an ROI name, label or DICOM value. Besides partial grid coverage and metrics without a value, ``compute_dvh`` warns
 (``DUPLICATE_CONTOURS``) when contours on one plane repeat an earlier contour exactly, as the same x/y vertex cycle
 from any start vertex in either direction. An even number of copies cancel in the even-odd fill and an odd number fill
-like one; the check only reports, so no number changes. The warning comes first in ``DVHResult.warnings``,
-``DVHSkip.warnings`` (every skip after the planes are grouped) and ``MetricParseError.warnings``.
+like one. Three more checks run on each plane (``rt_dvh._contour_checks.check_planes``, called once right after the
+duplicate count): ``NEAR_DUPLICATE_CONTOURS`` (contours that nearly coincide), ``SELF_INTERSECTING_CONTOURS`` (a contour
+that crosses or retraces itself) and ``OVERLAPPING_CONTOURS`` (pairs that overlap without nesting). They only report,
+so no number changes. The geometry warnings come first, in that order, then ``PARTIAL_GRID_COVERAGE`` and
+``METRICS_WITHOUT_VALUE``, in ``DVHResult.warnings``, ``DVHSkip.warnings`` (every skip after the planes are grouped)
+and ``MetricParseError.warnings``; each is present only when its count is above 0.
 """
 from __future__ import annotations
 
@@ -60,6 +64,7 @@ from rt_dvh._contour_checks import (
     _canonical_key,
     _least_rotation,  # noqa: F401 - imported by tests/test_duplicate_contours.py
 )
+from rt_dvh._contour_checks import check_planes as _check_planes
 from rt_dvh.accumulator import DoseAccumulator
 from rt_dvh.constants import (
     _MAX_EXTENT_MM,
@@ -118,9 +123,10 @@ class DVHWarning:
     count : int or None
         Number of dropped contours (``CONTOURS_DROPPED``), metrics without a value (``METRICS_WITHOUT_VALUE``) or
         extra copies of a contour on one plane (``DUPLICATE_CONTOURS``: two copies give 1, three give 2). Also the
-        extra members of each group of near-duplicate contours (``NEAR_DUPLICATE_CONTOURS``), the contours that
-        cross or retrace themselves (``SELF_INTERSECTING_CONTOURS``) and the pairs of contours that overlap without
-        nesting (``OVERLAPPING_CONTOURS``).
+        extra contours of each group of near-duplicate contours, exact copies counted once
+        (``NEAR_DUPLICATE_CONTOURS``: two noisy copies give 1, three give 2), the contours that cross or retrace
+        themselves (``SELF_INTERSECTING_CONTOURS``) and the pairs of contours that overlap without nesting
+        (``OVERLAPPING_CONTOURS``).
     fraction : float or None
         In-grid fraction of the structure volume (``PARTIAL_GRID_COVERAGE``).
     """
@@ -179,8 +185,9 @@ class DVHResult:
     accumulator : DoseAccumulator
         The filled accumulator, for further queries.
     warnings : tuple of DVHWarning
-        ``DUPLICATE_CONTOURS``, ``PARTIAL_GRID_COVERAGE`` and/or ``METRICS_WITHOUT_VALUE``, in that order (each at most
-        once).
+        ``DUPLICATE_CONTOURS``, ``NEAR_DUPLICATE_CONTOURS``, ``SELF_INTERSECTING_CONTOURS``, ``OVERLAPPING_CONTOURS``,
+        ``PARTIAL_GRID_COVERAGE`` and/or ``METRICS_WITHOUT_VALUE``, in that order (each at most once; a code with a
+        count is present only when the count is above 0).
     """
 
     min_dose_cgy: float
@@ -207,7 +214,9 @@ class DVHSkip:
     warnings : tuple of DVHWarning
         Conditions found before the structure was skipped (same codes as ``DVHResult.warnings``). Every skip returned
         after the contours are grouped into planes (``NO_SLAB_THICKNESS``, ``NO_SAMPLES``, ``OUT_OF_GRID``) carries
-        ``DUPLICATE_CONTOURS`` when there is one; ``NO_CONTOURS`` is returned before the check, with no warnings.
+        the geometry warnings (``DUPLICATE_CONTOURS``, ``NEAR_DUPLICATE_CONTOURS``, ``SELF_INTERSECTING_CONTOURS``,
+        ``OVERLAPPING_CONTOURS``, in that order) that apply; ``NO_CONTOURS`` is returned before the checks, with no
+        warnings.
     """
 
     reason: SkipReason
@@ -685,9 +694,12 @@ def compute_dvh(
     Returns
     -------
     DVHResult or DVHSkip
-        ``warnings`` of either starts with ``DUPLICATE_CONTOURS`` when contours on one plane repeat an earlier contour
-        exactly (the count is the number of extra copies). It is counted once, right after the planes are grouped, so
-        every skip except ``NO_CONTOURS`` carries it too. It changes no volume or dose.
+        ``warnings`` of either starts with the geometry warnings that apply, in this order: ``DUPLICATE_CONTOURS``
+        (contours on one plane that repeat an earlier contour exactly; the count is the number of extra copies),
+        ``NEAR_DUPLICATE_CONTOURS``, ``SELF_INTERSECTING_CONTOURS`` and ``OVERLAPPING_CONTOURS`` (see ``WarningCode``).
+        They are counted once, right after the planes are grouped, so every skip except ``NO_CONTOURS`` carries them
+        too. A ``DVHResult`` then adds ``PARTIAL_GRID_COVERAGE`` and ``METRICS_WITHOUT_VALUE`` when they apply. None
+        of them changes a volume or dose.
 
     Raises
     ------
@@ -699,7 +711,7 @@ def compute_dvh(
         When ``contours`` is neither a ``ContourSet`` nor a non-mapping iterable of arrays.
     MetricParseError
         When an objective does not parse. Its ``warnings`` attribute holds the warnings found before the metrics
-        were evaluated (``DUPLICATE_CONTOURS`` and a partial grid coverage, in that order), so a caller can still
+        were evaluated (the geometry warnings in the order above, then a partial grid coverage), so a caller can still
         report them.
     """
     if not (math.isfinite(sample_mm) and sample_mm >= _MIN_SAMPLE_MM):
@@ -725,6 +737,14 @@ def compute_dvh(
     warnings: list[DVHWarning] = []
     if (duplicates := _count_duplicates(planes)):  # warn only: the fill below is unchanged
         warnings.append(DVHWarning(WarningCode.DUPLICATE_CONTOURS, count=duplicates))
+    near_duplicates, self_intersecting, overlapping = _check_planes(planes, plane_tol_mm)  # warn only, never raises
+    for code, count in (
+        (WarningCode.NEAR_DUPLICATE_CONTOURS, near_duplicates),
+        (WarningCode.SELF_INTERSECTING_CONTOURS, self_intersecting),
+        (WarningCode.OVERLAPPING_CONTOURS, overlapping),
+    ):
+        if count:
+            warnings.append(DVHWarning(code, count=count))
     zs = np.array([np.mean([c[:, 2].mean() for c in plane]) for plane in planes])
     frame_spacing = float(np.median(np.diff(grid.z))) if len(grid.z) > 1 else None
     legacy = z_sampling == "plane" and shape == "extrude"
