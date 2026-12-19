@@ -1717,3 +1717,245 @@ Verdict: BLOCKING (2)
 - B2: an even number of passes, or forward-then-back, fills nothing; an odd number fills like one but still counts.
 - W2 to W4, N1, N2, N3 (value strings), N4, N5, N6 (non-zero length) and N8 (the network path) are fixed. N7 (the
   repeated sentences) is left as style.
+
+## review-integration
+
+Scope: PR #45, `git diff main...HEAD` at 2702814, read-only. This is a thin pass over the seams between tasks 01-07,
+the shared interfaces, and whether each group 1-6 decision landed. Earlier findings are not repeated.
+
+What I ran (scratch venv, py3.13, numpy 2.5.5, which is the uv.lock version):
+- `DVH_GOLDEN_EXACT=1 pytest tests/test_golden_core.py tests/test_isolation.py tests/test_contour_warnings.py
+  tests/test_duplicate_contours.py tests/test_packaging.py`: 297 passed. `ruff check src tests`: clean.
+- `pytest -k criterion_14 -rP tests/test_contour_checks.py`, alone: 11 passed (times under Spec axis, criterion 14).
+- A probe script (scratch `review-int/probe.py`):
+  - Cache sharing: 60 random mid-size planes (70-400 vertices per contour, so the index path runs). `check_plane` on
+    shared `Checked` objects was compared with each decider run on fresh objects, and with `ref.check_planes`.
+    Result: 0 mismatches. Running the deciders in reverse order on shared objects (overlap queries first, then near,
+    then self) also gave 0 mismatches out of 30.
+  - Cache keys: after the near-duplicate check at `plane_tol_mm = 2`, `bd._grids` holds one key (2.000001). After
+    the self check it holds two: 0.020001 and 2.000001.
+- Grep of the added lines, all commit messages (`git log main..HEAD`) and the PR body. I looked for local paths,
+  host names and closing keywords.
+
+### Seams and shared interfaces: no defect found
+
+- **Caches on `Boundary`.** No check can poison another. The proof is below, and the probe agrees.
+  - `bd._grids` is keyed by `pad = tol + _SLACK_MM`. Its value is a pure function of `bd.prox`, `pad` and the module
+    caps, so a different tolerance always builds a different grid. ntol >= 0.04 > ctol, so the ntol grid and the ctol
+    grid can never share a key.
+  - `split_points` builds its grid on `bx.prox` and indexes `bx.edges`. Those are the same object whenever n >= 2,
+    and for n < 2 the function returns before building any grid.
+  - `bd._rows` depends only on `bd.edges`. The ray casts for winding (self check) and for even-odd classification
+    (overlap check) therefore share an identical index. The `False` sentinel falls back to all pairs, as the group-1
+    fix requires.
+  - Neither cache is read unless `_use_index` is true at call time, so a cached index cannot override the switch.
+- **Tolerances and padding.**
+  - Every ctol decision uses `_CT2`, or `tol * tol` with `tol = _CONTACT_TOL_MM`. Every ntol decision uses
+    `near_tolerance(plane_tol_mm)`.
+  - Grid boxes are padded by `tol + _SLACK_MM`, and the pre-filters by `ntol + _SLACK_MM` (`_boxes_close`) and
+    `ctol + _SLACK_MM` (`_boxes_touch`). Crossing grids are unpadded, and the kernel tests closed boxes.
+  - I found no mismatch between a primitive and a decider.
+- **compute.py and `_contour_checks`.**
+  - The normalisation in `normalise` and in `_count_duplicates` is the same operation, operation for operation.
+  - Both use the same (n, sorted bytes) pre-filter and `_canonical_key`, so an exact class in `exact_classes` is
+    exactly a duplicate class in `_count_duplicates`. NEAR therefore never re-counts a DUPLICATE.
+  - The overlap check skips pairs with the same label, and exact copies share a label.
+- **Constants.** Every constant is used: `_CHUNK_*`, `_FIRST_CHUNK_POINTS`, `_MAX_GRID_*`, `_MAX_ROWS`,
+  `_PROBE_CHUNK_EDGES`, `_SLACK_MM` and `_CT2`.
+
+### Decisions of groups 1-6: applied in code
+
+- Group 1:
+  - F1: `_row_chunks` falls back to all pairs (`_contour_checks.py:544`).
+  - F3: the row index's entries are capped (`:512`).
+  - F5: the check reads `~(near <= _CT2)` (`:455`).
+  - F8: `normalise` is under `@_quiet`.
+  - F2: the long lines are rewrapped.
+- Group 2:
+  - NOTE 1: the `DVHWarning.count` wording is fixed.
+  - NOTE 8: `ranks_and_counts` is used by `self_intersects`.
+  - NOTE 9: the guard runs before the deciders, and the groups are computed once (`check_plane`).
+  - NOTEs 2 and 3: the chain overlap and the different-planes test run through `check_planes`
+    (`test_contour_checks.py:1045`).
+  - NOTE 10: `_chain` builds C as `b + 0.03` (`contour_reference.py:414`).
+- Group 3:
+  - NOTE 1: rank-decided rows assert `(mode.grid, mode.rows) == (0, 0)` (`test_contour_checks.py:510`).
+  - NOTE 2: `n < 4` returns before the winding fallback (`:906`).
+- Group 4: NOTE 1 (the curl comment, `test_contour_checks.py:1532`) and NOTE 2 (the caller contract in the
+  `check_planes` docstring) are both applied.
+- Group 5: NOTE 2 (the call-site comment), NOTE 4 (the renamed test, which pins `(DUP 1, SELF 1, OVER 4)`) and NOTE 7
+  ("finite contours") are applied.
+- Group 6: B1/W1, B2, W2-W4, N1-N6 and the line-1549 part of N8 are applied in README.md and CHANGELOG.md.
+
+These decisions are not applied (findings below): the rest of group-6 N8 (I-1), and the PR-body items deferred by
+groups 4 and 5 (I-2).
+
+### Findings
+
+**I-1 BLOCKING: a local Windows login path and an internal file-server name are committed to a public repo.**
+- Where: docs/plans/contour-overlap-warnings/findings.md:12, :169, :431 and :967 hold the Windows login path (the
+  scratch and venv paths, under the user-profile temp directory). findings.md:1708 holds the internal file-server
+  name.
+- Scenario:
+  - The repo is PUBLIC (`gh repo view`), and `git grep` finds neither string on main today. A CLEAN verdict triggers
+    the auto-merge, and the squash puts both strings into main's history for good.
+  - This repo's own precedent: the weak-median-gaps plan made "added lines contain no local user path (the public
+    repo must not carry the Windows login)" an acceptance criterion.
+  - Group-6 N8 was marked fixed, but only line 1549 changed. The review's own text at :1708 still quotes the server
+    name.
+- Why BLOCKING: it is an information disclosure (a security issue under the classification), it becomes permanent
+  after the merge, and the fix is docs-only. The orchestrator may lower it to WARNING if the user accepts the
+  disclosure.
+- Fix:
+  - In findings.md, replace each scratch path with a neutral form such as `<scratchpad>/review-g1/`. At :1708, quote
+    only the redacted form `\\<server>\...`.
+  - Re-run `git diff main...HEAD | grep '^+' | grep -E 'Users[/\\]|AppData[/\\]'`, plus the server-name grep, until
+    both return nothing. Commit messages and the PR body are already clean (checked).
+  - When this review is appended to findings.md, keep its scratch paths out too.
+
+**I-2 WARNING: the PR body does not contain the deferred findings that the group-4 and group-5 decisions placed
+there.**
+- Where: the PR body, section "Review findings", which says "Deferred findings: filed after the `/code-review` round
+  (see below)". Nothing follows it.
+- What is owed:
+  - Group-4 decision: NOTE 3 (the cell-cap test never engages the cell cap) and NOTE 4 (`-rP` timings are lost in CI)
+    are "filed with the PR's deferred findings".
+  - Group-5 decision: NOTE 1 (full checks before a later global `ValueError`), NOTE 3 (a NaN z merges planes), NOTE 5
+    (compare the accumulator histogram) and NOTE 6 (the extent-subtraction overflow `RuntimeWarning`) are "named in the
+    PR body". Group-5 NOTE 1 also asked for an explicit mention.
+- Scenario: with the auto-merge, the user never sees these, because the body only promises them.
+- Fix: before the merge, add a "Deferred findings" list with those six items, and the hardening issue number once it
+  is filed.
+
+**I-3 NOTE: the PR body's list of extra short-circuits is incomplete.**
+- `near_duplicate_groups` skips a candidate pair whose classes are already in one group (`_contour_checks.py:804-806`,
+  `ri != rj and ...`). That is an exact short-circuit (union-find components cannot change). It is neither on the
+  user's pre-approved list nor in the PR body.
+- The body lists a "per-chunk early stop in `within_all`". `within_all` in fact has no per-chunk stop. What it has is
+  the exit for a point with no candidate edge (`need_all_candidates`, `:366-368`, `:400-401`), which is also exact.
+- `self_proper_crossing`'s return on the first crossing chunk (`:485-486`) is covered only implicitly, through
+  `_crossing_any`.
+- Every other early exit is either pre-approved or inherent to the rule's OR/AND structure:
+  - pre-approved: the `inside_and_outside` stop (with its `_FIRST_CHUNK_POINTS` ramp) and the v0.7.0 lone-contour
+    pre-filter;
+  - inherent: `contact_between`, `_near_distances`, the second direction of `overlap_pair`, and the rank tests before
+    the geometry in `self_intersects`.
+- Fix: add the union-find skip to the body's list, and describe the `within_all` item as "exit when a point has no
+  candidate edge".
+
+**I-4 NOTE: stale module docstring.**
+- Where: tests/test_contour_checks.py:1-7.
+- The docstring still reads "Near-duplicate check ... task-03. Spec: Near-duplicate contours and criterion 1". The
+  file now also holds the self-intersection tests (task-04), the overlap and `check_planes` tests and the criterion-14
+  timing tests (task-05).
+- Fix: describe all three checks, the entry point and the timing section.
+
+**I-5 NOTE: the docstring's claim about index boxes is imprecise for crossing grids.**
+- Where: src/rt_dvh/_contour_checks.py:13-14.
+- It says the index's "boxes are padded by the tolerance plus `_SLACK_MM`, so it can only over-include". The crossing
+  grids (`:464`, `:477`) use pad 0.0. They are exact because the kernel tests closed raw-coordinate boxes and the floor
+  cell mapping is monotone, not because of padding.
+- Fix: add "(crossing candidates use the unpadded closed boxes that the crossing predicate itself requires)".
+
+**I-6 NOTE: some helpers are test-only.**
+- `segment_d2` (`:207`), `crossing_counts` (`:585`), `classify_points` (`:603`), `near_pair` (`:766`) and
+  `near_duplicate_count` (`:814`) have no caller in the library. Only the tests and the reference use them.
+- This is acceptable: task-01 criterion 4 and task-03 criterion 1 ask for these functions.
+- One risk: `near_pair` repeats the composition that `near_duplicate_groups` inlines (`:802-805`). A later change to
+  one side would not show up in tests that call the other.
+- Fix (optional): add "test entry point; the library composes X directly" to these docstrings, or have
+  `near_duplicate_groups` call `near_pair` for its distance step.
+
+**I-7 NOTE: the CHANGELOG has a ragged wrap left over from the group-6 rewrite.**
+- Where: CHANGELOG.md:38-40. The line "first). Not detected: partial retraces, one contour entirely" stops at about 60
+  characters, and the next line carries on.
+- Fix: rewrap the paragraph.
+
+**I-8 NOTE: the squash subject will be wrong if GitHub's default is used.**
+- The PR title is `feat: warn on ... contours; v0.8.0`. GitHub's default squash subject appends ` (#45)` after
+  `v0.8.0`.
+- The AGENTS.md style and spec Delivery require `feat: warn on near-duplicate, self-intersecting and overlapping
+  contours (#45); v0.8.0`.
+- Fix: retitle the PR, or pass `--subject` explicitly at the merge.
+
+## review-spec-axis
+
+Checked against plan.json (the criteria of tasks 01-07) and spec docs/specs/2026-12-18-contour-overlap-warnings.md
+(criteria 1-18, Design and Documentation). Items in Deferred are not counted as missing.
+
+### Criteria
+
+| # | Status | Evidence (spot checks marked *) |
+| --- | --- | --- |
+| 1-3 | met | `ref.CRIT1/2/3` (94 rows) in both modes through `check_planes`. Groups 2-4 verified them; not re-run. |
+| 4 | met | `TestNumbersAreUnchanged`: 3 inputs x 3 modes; 8 scalar fields, `metrics` and the accumulator volume compared with `==`. |
+| 5-8 | met | `TestEmission`, `TestOrder` (the `_combined` input gives DUP, NEAR, SELF, OVER, PARTIAL, MISSING), `TestSkipsCarryTheWarnings` and `TestMetricParseError` pass. |
+| 9* | met | compute.py:741 is a single call, after `_count_duplicates` (:738) and after every parameter check, the `TypeError` and `NO_CONTOURS` (:718-734). Spies cover the default path in 3 modes, NO_SLAB_THICKNESS, NO_SAMPLES, OUT_OF_GRID, MetricParseError and the later extent raise; NO_CONTOURS (empty and fewer than 3 points), 7 parameter errors and `TypeError` see no call. The test asserts `planes is dup_calls[0]` and `tol == 0.07`, and `_count_duplicates` is called once. |
+| 10-11 | met | Tested on the helper (group 4). `compute_dvh` still raises "finite" with no `RuntimeWarning` (`test_contour_warnings.py:456`). |
+| 12 | met | The 720-vertex circle with x = 1e7 (the vertex is replaced, as in the #128 test itself) and the 1e200 input both raise under `simplefilter("error")`, within a 5 s `perf_counter` bound, with an exact-text check. |
+| 13 | met | `build_rtstruct` gives `SYNTHETIC_ROI` and `[0,10]^2` + `[5,15]x[3,13]`; `read_contours` returns `dropped == 0`; the result is `(OVER, 1)`. |
+| 14* | met | Each workload matches its criterion: 100k circle r 50; curl built per the plan (101,239 vertices, both diagonals odd, no vertex at (51, 0)); 100k limacon `5 + 10 cos t`; square with 25k per side; two 100k circles offset (30, 20); 100 x 100 squares with 20k per side, sharing an edge and shifted 1 into the first; 20k circle against r + 0.01 at tol 0.05; 100 planes of r 50 outer and reversed r 20 hole, 1,000 vertices each, z = 0..297. Inputs are built before t0, with one timed call each. There is no skip or environment gate, so the tests run in the regular suite. Run alone here: 0.88, 0.36, 0.79, 0.66, 1.90, 1.59, 0.72, 0.37 s (at most 38 % of 5 s), and 1.05 s for the 100 planes (35 % of 3 s). Every CI job is green at 2702814, including windows py3.14 and lowest-direct. |
+| 15* | met | `git diff main -- tests/fixtures` and `git diff main...HEAD -- tests/fixtures` are both empty. `DVH_GOLDEN_EXACT=1` passes on py3.13 with the locked numpy 2.5.5, with no regeneration. |
+| 16* | met | The diff stat shows that existing test files changed only at tests/test_compute.py (+1 line, the member set) and tests/test_duplicate_contours.py (+1 line, the ordered list). The other test files are new. The 11 `_shape_b` runs are reported in the PR body. |
+| 17* | met | Messages equal the spec table for counts 0, 1, 2, 17 and 12345. Only the count is a digit. No count, `fraction`, count plus fraction, or a negative count each raise `ValueError`. Old codes keep their existing literal tests. |
+| 18* | met so far | `__version__` is "0.8.0" (test_packaging passes, not skipped); the README has `@v0.8.0` and no `@v0.7.0`; CHANGELOG `[0.8.0]` has **Numeric changes**; ruff is clean. Every added line in src/ and tests/ is at most 120 characters (awk, CR stripped: 0 over). All 7 PR checks are green, and #44 is OPEN. "Green before the merge" and "#44 open after it" still apply at merge time. |
+
+No criterion is missing, only partly met, or met in appearance only.
+
+### Behaviour nobody asked for
+
+**S-1 NOTE: a zero-area contour that crosses another contour counts as `OVERLAPPING_CONTOURS`, and this is not
+documented.**
+- Inputs: `[0,10]^2` with the sliver `[(-5, 5), (5, 5), (-5, 5)]` gives (0, 0, 1). So does `[0,10]^2` with the
+  collinear 3-point contour `[(-5, 5), (0, 5), (5, 5)]`. The reference agrees.
+- This follows the spec's literal proper-crossing rule, so it is not a bug. But nothing drops out of the fill: the
+  sliver covers no area.
+- The README already documents the analogue for the other codes: the Duplicate row says "copies of a degenerate
+  contour (zero area) count although nothing cancels", and the Near-duplicate row covers contours smaller than `ntol`.
+  The Overlapping row's Limits do not cover it.
+- Real exports do contain 3-point "line" contours tagged CLOSED_PLANAR, so py_o3's log could see this.
+- Fix: add to README Conventions, Overlapping contours, Limits: "a zero-area contour (a sliver or collinear points)
+  that crosses another contour counts although nothing drops out". Alternatively, file it with the deferred
+  minimum-size item.
+
+The other unrequested items are already known:
+- the `_MAX_GRID_SPAN_MM` fallback (group-1 NOTE 7, accepted);
+- the extra exact short-circuits, including the unlisted one in I-3.
+
+### Known orchestrator decisions
+
+- **The proper-crossing box amendment (daf4006) is reflected correctly** in:
+  - spec Shared terms (lines 133-138);
+  - the code (`_crossing_any`, `_contour_checks.py:431-436`, closed raw-coordinate boxes before the orient tests);
+  - the reference's docstring and predicate;
+  - the README Self-intersecting row ("the segments' bounding boxes intersecting"), which the Overlapping row reuses;
+  - the PR body's Decisions log, flagged for the maintainer to confirm.
+- **The extra exact short-circuits are kept and listed in the PR body, but the list is incomplete (I-3).**
+  - Correctly listed: the winding early stop, the strided probe chunks, and the stops in `within_any` and
+    `_crossing_any`.
+  - The PR body's claim that "the timing bounds do not rely on them" matches group 3's measurement.
+  - Missing: the union-find skip.
+  - Mislabelled: the `within_all` item (a no-candidate exit, not a per-chunk stop).
+
+Verdict: BLOCKING (1)
+
+## review-loop-pass-1 (/code-review high, orchestrator decisions)
+
+- **The /code-review cost finding (important) is confirmed and blocks the auto-merge.**
+  - The per-contour and per-touching-pair Python overhead of the checks makes `compute_dvh` much slower on planes with
+    many contours. Measured on this machine, through `compute_dvh` with the checks on against patched to (0, 0, 0):
+    - 10 planes x 1,000 edge-sharing 1 mm squares: 46.1 s against 0.9 s;
+    - 10 planes x 300 touching 40-vertex circles: 23.7 s against 0.4 s.
+  - `check_planes` alone grows linearly with contours: 0.44, 1.31 and 4.67 s for 100, 300 and 1,000 squares. Separate
+    100-vertex islands cost about 1.7 ms each. Realistic structures cost about 1 s per structure: 100 planes of a
+    2,000-vertex outline take 1.01 s, and 100 planes of outer + hole + island at 200 vertices take 0.66 s.
+  - The profile of a 1,000-square plane puts 6.3 of 7.2 s in `_overlap_count`. That is 3,811 touching pairs, each
+    classified in both directions (`split_points` and `inside_and_outside` about 0.6 ms per direction), plus about
+    0.64 ms per contour in `self_intersects`.
+  - Criterion 14 has no many-contours workload, so the user never decided this cost. Under the cost rule ("optimise,
+    then halt") and with a count-neutral fix needing a batched design (not a trivial change), the run halts for the
+    user's decision. The README and CHANGELOG now state the per-contour and per-pair cost.
+- **The /code-review redaction nit and integration I-1 (BLOCKING) are fixed in f0e70b0.** The paths and the server name
+  were in commits already pushed to the PR branch, so they stay visible in PR #45's commit history (the repo is public).
+- **I-3, I-4, I-5, I-7 and S-1 are fixed here.** I-8: the PR is retitled with `(#45)`. I-2: the deferred list is filed
+  as one hardening issue and linked from the PR body.

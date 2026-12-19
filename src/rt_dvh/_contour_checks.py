@@ -11,7 +11,8 @@ in tests/contour_reference.py repeats operation for operation: ``t = clip(((px -
 0, 1)`` with ``t = 0`` when ``L2 == 0``, ``dx = px - (ax + t * abx)`` (``dy`` likewise), squared bounds computed once as
 ``tol * tol``, ``orient`` in the form of the spec. Nothing uses ``hypot`` or a square root for a decision. A spatial
 index only chooses which pairs get that arithmetic (its boxes are padded by the tolerance plus ``_SLACK_MM``, so it
-can only over-include); the arithmetic itself is the same code for small and large inputs.
+can only over-include; the proper-crossing grids use unpadded boxes, which the crossing kernel tests itself); the
+arithmetic itself is the same code for small and large inputs.
 
 Switch. ``_BRUTE_FORCE_MAX_EDGES`` is the only brute-force/indexed switch: a primitive builds an index only when the
 edge count of the queried boundary (of both contours, for a pair) exceeds it, read at call time. The caller bounds the

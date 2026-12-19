@@ -1,6 +1,6 @@
-"""Near-duplicate check of the contour-overlap warnings (#44): ``rt_dvh._contour_checks`` deciders, task-03.
+"""Deciders of the contour-overlap warnings (#44): near-duplicates, self-intersection, overlap and ``check_planes``.
 
-Spec: Near-duplicate contours and criterion 1. Contours are in-memory numpy ``(N, 3)`` arrays grouped as planes. Every
+Spec: criteria 1-3, 10, 11 and 14 (tasks 03-05). Contours are in-memory numpy ``(N, 3)`` arrays grouped as planes. Every
 literal count of criterion 1 is a separate case (``tests/contour_reference.CRIT1``, one table row each) and runs twice:
 once as shipped (small inputs take the brute-force path) and once with ``_BRUTE_FORCE_MAX_EDGES`` monkeypatched to 0 so
 the indexed path runs. Seeded random planes compare the count with the all-pairs reference, in both modes.
