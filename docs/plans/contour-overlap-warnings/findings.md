@@ -1546,5 +1546,174 @@ Gotchas:
 - The full suite takes about 4.5 minutes here, past the 120 s foreground timeout: run it in the background.
 - The lowest-direct run prints 19,518 DeprecationWarnings (pytest 7.0.0's assertion rewriter uses `ast.Str` on
   py3.13); they come from the pinned minimum pytest, not from the library.
-- `rt_dvh.__file__` resolves to the UNC form of the worktree path (`\\osumc.edu\dfs\...`), which is inside the
+- `rt_dvh.__file__` resolves to the UNC form of the worktree path (a network share), which is inside the
   worktree.
+
+## review-group-6
+
+Scope: task-07, `git diff befdf72..f7497c1` in the worktree on branch feat/contour-overlap-warnings (README.md, CHANGELOG.md,
+`src/rt_dvh/__init__.py`, findings.md). The README and CHANGELOG were checked against plan.json task-07, the spec
+(docs/specs/2026-12-18-contour-overlap-warnings.md), AGENTS.md, and the code in `src/rt_dvh/_contour_checks.py` and
+`src/rt_dvh/compute.py`.
+
+### Verified true
+- Version: `__version__ = "0.8.0"`, README line 19 `@v0.8.0`, no `@v0.7.0` left in README, CHANGELOG heading `## [0.8.0] - 2026-12-19`.
+- Thresholds: `ctol` 0.02 (`_CONTACT_TOL_MM`), `ntol = max(plane_tol_mm, 2 * ctol)` (`near_tolerance`), and the inclusive
+  squared bound (`_hits`: `<= tol * tol`). The guard is `span.max() > _MAX_EXTENT_MM` (1000.0) over the checked (finite)
+  contours, so "more than 1000 mm" and "finite contours" are both correct.
+- The probes (midpoint +/- 2 x ctol along the unit normal, dropped within ctol, non-zero windings not all one s) match
+  `winding_fallback`. The contact sample points match `split_points`. The pairwise test (box pre-filter, then proper
+  crossing, then contact plus inside and outside) matches `overlap_pair`. Groups use exact classes as nodes
+  (`near_duplicate_groups`), and `_overlap_count` skips pairs that share a group label.
+- Examples: `[0,10]^2` with `[5,15] x [0,10]` gives union 150 and overlap 50, so even-odd fills 100 mm^2 (true).
+  "A, A plus B gives 1 under DUPLICATE and 2 here" is true: A and its copy are one class and one label, and each copy is
+  tested against B. "Three mutually overlapping give 3" and "at 2 mm two 1 mm islands 0.5 mm apart are near-duplicates"
+  are true; the farthest sample point is 1.5 mm away, inside both the box pre-filter and the distance bound.
+- Precedence, the silent shapes, the same-direction keyhole, the large `plane_tol_mm` effect (Near row, with pointers in
+  the other two rows), the cost limits (Self row, with a pointer from the Overlap row) and the per-shape even-odd effect
+  (extrude/legacy and interpolate) are all present.
+- Warning order: `compute.py` lines 738-748 add DUPLICATE, then NEAR, SELF and OVERLAP. PARTIAL_GRID_COVERAGE comes at
+  line 806 and METRICS_WITHOUT_VALUE after the metrics. `MetricParseError.warnings` is the list up to that point.
+- The Duplicate row's limit now points to the Self-intersecting row.
+- CHANGELOG has Added and **Numeric changes**: three new warnings, the DVHSkip (after grouping) and MetricParseError
+  carriers, no dose/volume/metric change, golden corpus unchanged, the README rows, and the py_o3 adapter-goldens note.
+  `git diff main --stat -- tests/fixtures` is empty. Each code has its own message branch (compute.py lines 157-163).
+- No text names a patient, ROI or UID.
+- `WarningCode` declares DUPLICATE, NEAR, SELF, OVERLAP in that order (compute.py lines 109-112), as the CHANGELOG says.
+- "The boundary of a point contour is its point" is true: for n == 1, `Boundary.__init__` sets `prox = _Edges(xy, xy)`,
+  a zero-length segment at the point.
+
+### Not verified here (read-only review)
+The execution criteria of task-07 were not re-run: the full suite, `ruff check`, test_packaging, the 120-character awk
+check and the lowest-direct venv run. Their results are taken from findings.md (1533 passed, 2 skipped; ruff clean;
+lowest-direct 1533 passed). The verdict covers only the documentation and metadata claims.
+
+### BLOCKING
+
+**B1. The extent `ValueError` is not raised when the structure is skipped first.**
+README.md:59, :60, :61 say: "a plane whose finite contours span more than 1000 mm in x or y is not checked (it counts 0
+for all three geometry warnings, and `compute_dvh` still raises its extent `ValueError` later, as before)".
+CHANGELOG.md:37-38 says: "A plane whose finite contours span more than 1000 mm in x or y is not checked (`compute_dvh`
+still raises its extent `ValueError`)."
+
+This is false for one input. In `compute_dvh` the `NO_SLAB_THICKNESS` return (compute.py:755) comes before the extent
+check (compute.py:764-765). Take a single plane with a single-frame grid: `_slab_thickness` returns None when
+`len(zs) == 1` and `frame_spacing is None` (compute.py:297-298). Such a plane spanning more than 1000 mm returns
+`DVHSkip(NO_SLAB_THICKNESS)` with no geometry warnings from that plane, and raises no `ValueError`. The existing Contour
+extent row (README.md:80) states the condition correctly ("For a structure that is not skipped"). The spec's "as now"
+(spec line 147) is imprecise in the same way, so the fix also covers that wording.
+
+Corrected text (merged with W1; this replaces the whole parenthesis, so paste it verbatim in all three rows):
+- README.md:59, :60, :61: "a plane whose finite contours span more than 1000 mm in x or y is not checked (it counts 0
+  for `NEAR_DUPLICATE_CONTOURS`, `SELF_INTERSECTING_CONTOURS` and `OVERLAPPING_CONTOURS`, while `DUPLICATE_CONTOURS` is
+  still counted; unless the structure is skipped first, `compute_dvh` then raises its extent `ValueError`, as before,
+  see Contour extent); this is a limit on the span of a plane's contours, not on where they sit."
+- CHANGELOG.md:37-38: "A plane whose finite contours span more than 1000 mm in x or y is not checked (unless the
+  structure is skipped first, `compute_dvh` still raises its extent `ValueError`, as before)."
+
+**B2. "A retrace fills nothing" is false for a triple pass, which the same row counts as a retrace.**
+README.md:60 says: "Effect: a retrace crosses every row twice per edge and fills nothing, and a region enclosed twice
+drops out of the even-odd fill". The same row defines Retrace as "a whole repetition of a shorter cycle (... and a triple
+pass)". A triple pass crosses each row three times per edge. That is odd parity, so under even-odd it fills like one
+pass. Only an even number of passes fills nothing. The code confirms it. `_fill_mask` (compute.py:248-256) sorts a row's
+crossings and fills them in consecutive pairs. For `vstack([sq, sq, sq])` a row has crossings 0, 0, 0, 4, 4, 4, so the
+pairs are (0, 0), (0, 4) and (4, 4), and [0, 4] is filled. (The spec's status quo, line 34, says this of
+`vstack([sq, sq])` only.)
+
+Corrected text: "Effect: a contour traced twice (or any even number of times), or forward and then back, crosses every
+row an even number of times per edge and fills nothing; an odd number of passes fills like one but still counts; and a
+region enclosed twice drops out of the even-odd fill (...)".
+
+### WARNING
+
+**W1. "All three geometry warnings" conflicts with "the geometry codes", which are four.**
+README.md:59, :60, :61 say "it counts 0 for all three geometry warnings". The same rows then say "The geometry codes come
+first, in the order `DUPLICATE_CONTOURS`, `NEAR_DUPLICATE_CONTOURS`, ...", which lists four. `_count_duplicates` has no
+extent guard, so `DUPLICATE_CONTOURS` is still counted on that plane. A reader can take "all three geometry warnings" to
+include DUPLICATE.
+Corrected text: see B1, whose replacement sentence names the three codes. (It cannot say "the three warnings above",
+because in the Near-duplicate row the other two rows are below.)
+
+**W4. "A shifted copy that still overlaps its original is never silent" contradicts the same row's ctol limit.**
+README.md:61 says: "A copy offset by more than `ntol` along one axis counts here, and a copy offset by up to `ntol` counts
+as a near-duplicate, so a shifted copy that still overlaps its original is never silent." A thin contour gives a
+counterexample: the sliver `[0,10] x [0,0.055]` and its copy shifted by (0, 0.045), at `plane_tol_mm = 0` (`ntol` 0.04).
+- It is not a near-duplicate: vertex (0, 0) is 0.045 from the copy's boundary, more than `ntol`.
+- No proper crossing: every crossing is at a corner where an end point lies on the other edge, which is a contact.
+- The overlap is 0.01 mm deep, so every point of the intersection is within `ctol` of an edge. No contact sample point
+  is strictly inside, and the pair is silent.
+
+This is the row's own documented limit ("an overlap no deeper than `ctol`"). The "never" sentence contradicts it and
+holds only for copies whose overlap is deeper than `ctol` (the spec's "no silent band" is measured on the 20 x 20 `S`).
+Corrected text: "...so a shifted copy whose overlap with its original is deeper than `ctol` is never silent."
+
+**W2. "A contact shallower than that is silent".**
+CHANGELOG.md:35 says: "absorbs float and DICOM decimal rounding: a contact shallower than that is silent." A contact is a
+touch and has no depth; the silent case is an overlap. The spec (line 124 and Not detected) says "Overlaps shallower than
+`ctol` are silent" and "an overlap no deeper than `ctol`".
+Corrected text: "...absorbs float and DICOM decimal rounding: an overlap no deeper than that is silent, and a touch
+within it is never a crossing."
+
+**W3. The sawtooth cost limit is put on the wrong structure.**
+README.md:60 says: "Cost: a cluster of many tiny edges in one cell next to long edges can make that cell quadratic, and
+so can a sawtooth contour whose edges all span the same rows." A sawtooth makes the ray-casting row index quadratic, not
+a grid cell (spec line 270: "the row index for ray casts is quadratic on sawtooth contours whose edges all span the same
+rows").
+Corrected text: "...can make that cell quadratic, and the row index used for ray casts is quadratic on a sawtooth
+contour whose edges all span the same rows."
+
+### NOTE
+
+**N1. `_shape_b` in a user-facing CHANGELOG.**
+CHANGELOG.md:49 says: "such as `_shape_b` in the test suite (a hole that crosses its star outer), now carry
+`OVERLAPPING_CONTOURS`". `_shape_b` (tests/test_shape_interp.py:52) is a private test helper that a CHANGELOG reader or
+py_o3 cannot see. The useful information is the geometry.
+Corrected text: "for example a hole contour that crosses its outer contour instead of nesting inside it now carries
+`OVERLAPPING_CONTOURS`."
+
+**N2. "Now returns X ... for the same input" reads awkwardly.**
+CHANGELOG.md:46-47 says: "an input with near-duplicate, self-intersecting or overlapping contours on a plane now returns
+`NEAR_DUPLICATE_CONTOURS`, `SELF_INTERSECTING_CONTOURS` or `OVERLAPPING_CONTOURS` for the same input."
+Corrected text: "New warnings for the same input: an input with ... on a plane now carries `NEAR_DUPLICATE_CONTOURS`, ...
+or `OVERLAPPING_CONTOURS`."
+
+**N3. No value strings or message text, unlike the [0.7.0] entry.**
+[0.7.0] listed `"duplicate_contours"` and its message text. py_o3's adapter goldens hold log lines, so the three
+`.message` texts (spec Warnings table) are what its re-check will diff against. Consider adding the three values and
+messages to the Added bullets. This is optional; the spec does not require it.
+
+**N4. The Self row's `plane_tol_mm` sentence is mostly irrelevant.**
+README.md:60 says: "A large `plane_tol_mm` does not blunt this check (`ctol` is fixed), but it can put more contours on
+one plane." The check works per contour, so sharing a plane only matters through the 1000 mm span guard.
+Corrected text: "A large `plane_tol_mm` does not change this check (`ctol` is fixed; the check is per contour)."
+
+**N5. The README cites a spec-internal name.**
+README.md:60 says "(`KEY_SAME` in the spec)". The plain words around it already describe the case, so the parenthesis
+can go.
+
+**N6. Small wording points in the Self row (README.md:60).**
+- "two probe points per non-zero edge" should read "per edge of non-zero length".
+- Retrace omits "bit-exact after normalisation" (spec line 174). Adding it makes clear that a noise-shifted second pass
+  is caught by the winding fallback, not the retrace test.
+- The not-counted list omits the spec's spike star (`X, P, X, Y, X, P`, spec lines 194-195). It is arguably covered by
+  "a path traced there and back", so this is optional.
+
+**N7. The same two sentences appear in all three rows.**
+The guard sentence and the warning-order sentence are repeated verbatim in all three rows (README.md:59-61). Stating
+them once (for example in the Near-duplicate row, with "see Near-duplicate contours" in the other two) would shorten the
+rows. Style only.
+
+**N8. findings.md commits an internal host path.**
+docs/plans/contour-overlap-warnings/findings.md:1549 says: "resolves to the UNC form of the worktree path
+(`\\osumc.edu\dfs\...`)". It is not a patient, ROI or UID, but it names an internal file server in a committed file.
+Corrected text: "resolves to the UNC form of the worktree path (a `\\<server>\...` path)".
+
+Verdict: BLOCKING (2)
+
+### review-group-6 fixes (orchestrator)
+
+- B1 and W1: the three README guard sentences and the CHANGELOG name the three codes, say `DUPLICATE_CONTOURS` is still
+  counted, and say the extent `ValueError` comes "unless the structure is skipped first" (see Contour extent).
+- B2: an even number of passes, or forward-then-back, fills nothing; an odd number fills like one but still counts.
+- W2 to W4, N1, N2, N3 (value strings), N4, N5, N6 (non-zero length) and N8 (the network path) are fixed. N7 (the
+  repeated sentences) is left as style.

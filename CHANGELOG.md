@@ -32,10 +32,11 @@ Warnings for near-duplicate, self-intersecting and overlapping contours on one p
   corner are silent. `count` is the number of pairs i < j on a plane, every copy counted. Each pair lands in at most one
   of exact duplicate, near-duplicate and overlap, in that order of precedence.
 - Contact tolerance `ctol` = 0.02 mm, a fixed private constant (not exported, independent of `plane_tol_mm`), absorbs
-  float and DICOM decimal rounding: a contact shallower than that is silent.
+  float and DICOM decimal rounding: an overlap no deeper than that is silent.
 - Detection runs in `compute_dvh` right after the `DUPLICATE_CONTOURS` check, in a new private module with a spatial
   edge index, so clean input stays near-linear. A plane whose finite contours span more than 1000 mm in x or y is not
-  checked (`compute_dvh` still raises its extent `ValueError`). Not detected: partial retraces, one contour entirely
+  checked for these three (`compute_dvh` then raises its extent `ValueError` unless the structure is skipped
+  first). Not detected: partial retraces, one contour entirely
   inside another meant as a second island, overlaps no deeper than `ctol`; see README Conventions for all limits.
 - Where they are reported: after `DUPLICATE_CONTOURS` and before `PARTIAL_GRID_COVERAGE` in `DVHResult.warnings`, in
   every `DVHSkip` returned after the planes are grouped, and in `MetricParseError.warnings`. py_o3 needs no code
@@ -43,11 +44,11 @@ Warnings for near-duplicate, self-intersecting and overlapping contours on one p
 - `DVHWarning.message` has an explicit branch for each new code.
 
 ### Numeric changes
-- New warnings: an input with near-duplicate, self-intersecting or overlapping contours on a plane now returns
-  `NEAR_DUPLICATE_CONTOURS`, `SELF_INTERSECTING_CONTOURS` or `OVERLAPPING_CONTOURS` for the same input. `DVHSkip` (after
-  grouping) and `MetricParseError` carry them too. Inputs that were silent before can now warn: for example shapes
-  that overlap without nesting, such as `_shape_b` in the test suite (a hole that crosses its star outer), now carry
-  `OVERLAPPING_CONTOURS`.
+- New warnings: the same input now gets `NEAR_DUPLICATE_CONTOURS`, `SELF_INTERSECTING_CONTOURS` or
+  `OVERLAPPING_CONTOURS` when it has near-duplicate, self-intersecting or overlapping contours on a plane.
+  `DVHSkip` (after grouping) and `MetricParseError` carry them too. Inputs that were silent before can now warn: for
+  example a hole that crosses its outer contour now carries `OVERLAPPING_CONTOURS`. Values:
+  `near_duplicate_contours`, `self_intersecting_contours`, `overlapping_contours`.
 - No dose, volume or metric changes: the contours still combine under the even-odd fill as before. The golden corpus
   is unchanged and no golden input trips a new check.
 - README Conventions gains the Near-duplicate contours, Self-intersecting contours and Overlapping contours rows, and
