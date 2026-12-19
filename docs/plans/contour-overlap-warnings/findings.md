@@ -663,3 +663,168 @@ holds the `Boundary`, so the grid and row index built for the self-crossing are 
 contour (`bd._grids` caches per padding; the self-crossing grid is the unpadded edge-box grid and is not cached, the
 winding probes use the `ctol` proximity grid and the row index, which are). Tests for the shipped mode must not assume
 a small contour builds no index once it is above 64 edges (the 2,000-vertex limacon row builds one as shipped).
+
+## review-group-3
+
+Scope: task-04 (`git diff 97f5199..97d422f`): the self-intersection section of src/rt_dvh/_contour_checks.py
+(`smallest_period`, `is_back_trace`, `_as_boundary`, `winding_fallback`, `self_intersects`, `_PROBE_CHUNK_EDGES`),
+120 new tests in tests/test_contour_checks.py, and the `## task-04` section of findings.md. Read-only. Venv:
+scratchpad venv-rt_dvh-overlap (numpy 2.5.5); `rt_dvh.__file__` is in the worktree; worktree clean, no stray `.venv`.
+
+### What I ran
+
+- Targeted: `pytest tests/test_contour_checks.py -k "not criterion_1 and not near"`: 166 passed. `tests/test_isolation.py`:
+  63 passed. `ruff check src tests`: clean. No added line over 120 characters.
+- Independent differential fuzz (scratch `fuzz.py`, not committed), `cc.self_intersects(Checked)` against
+  `ref.self_intersects`, 1,400 contours x 4 configurations (shipped; `_BRUTE_FORCE_MAX_EDGES = 0` with
+  `_CHUNK_PAIRS = 24`, `_CHUNK_POINTS = 5`; that plus `_PROBE_CHUNK_EDGES = 3`; shipped with `_PROBE_CHUNK_EDGES = 1`),
+  two seeds: 0 mismatches in 5,600 comparisons, about 57 % fired. The generators go beyond the committed ones: 65-250
+  vertex stars (the shipped index path), random walks up to 150 vertices, partial retraces, back-traces with one
+  vertex nudged by 1e-12, 0.01 or 0.03, integer-lattice polygons that revisit vertices, rounded and rotated dense loops
+  at scales of 0.02-0.5 mm, curls resampled 1-40 times with the moved vertex between 8.95 and 9.05, 2-4 passes shifted
+  by 0, 1e-9, 0.01, 0.019, 0.021, 0.04 or 0.05, spike stars, bowties pinched at their centre, two concentric passes in the
+  same or opposite direction, and rotated or rounded KEY/KEY2/KEY_SAME/T/F8.
+- Large offsets (scratch `fuzz_offset.py`): the same generators shifted by +-1e4, 1e5, 1e7, 1e10 or 1e13 per axis,
+  with `warnings.simplefilter("error")`, 600 contours x 3 configurations (shipped, indexed, indexed with
+  `_PROBE_CHUNK_EDGES = 3`). Result: 0 mismatches, 0 raises.
+- The reference is independent of the code under test. `tests/contour_reference.py` imports only `_canonical_key`
+  from compute.py, which the self-intersection part does not use. Its `smallest_period` is a brute-force
+  `np.roll` / `array_equal` over divisors. Its `is_back_trace` checks every rotation of the reversal and uses
+  `np.unique` counts. Neither uses KMP, Booth or `ranks_and_counts`, so the differential tests are not vacuous on these
+  branches.
+- Ranks (scratch `ranks.py`): `ranks_and_counts` equals `np.unique(axis=0, return_inverse, return_counts)` on 2,000
+  lattice arrays with -0.0 sprinkled in. -0.0 and 0.0 get the same rank, and the -0.0 is folded by `normalise`
+  before that anyway. A retrace whose second pass starts at (-0.0, -0.0) counts both normalised and raw. Of 3,000
+  random triangles (about 30 % of them collinear-degenerate), none fires in either implementation.
+- Rank-decided rows (scratch `rankrows.py`, indexed mode, spies on `_build_grid` and `_build_row_index`): the three
+  retraces and the closed back-trace of criterion 2 build no index. A 2 x 100k retrace is decided in 0.06 s and a 100k
+  closed back-trace (200k vertices) in 0.33 s.
+- Timing (scratch `timing.py`, run alone; `self_intersects` on a fresh `Checked`, twice each): circle 0.94/0.94 s (False),
+  curl 0.35/0.35 s (True; 101,239 vertices, as findings says), limacon 0.87/0.83 s (True), square 0.71/0.75 s (False).
+  These agree with findings.md (1.04 / 0.40 / 0.94 / 0.78 worst) to within about 10 %, and the claims are plausible.
+  Without the early stop and chunking (`_PROBE_CHUNK_EDGES = 10**9`), the fallback alone takes 0.72 s on the curl and
+  2.10 s on the limacon (plus 0.54 s of proper crossing). Every bound still holds.
+
+### Criteria (plan task-04)
+
+1. Decider: **met.** `self_intersects` gates on d = `len(counts) >= 3`. It runs the KMP period (`p = n - fail[-1]`,
+   accepted only when `n % p == 0`) and the back-trace (all counts == 2, and the forward and reversed rank cycles equal
+   at their Booth least rotations, which is "rev is a rotation of fwd"), both behind `n >= 4`. Then it runs
+   `self_proper_crossing` (task-01: closed unpadded-box test, strict orient signs both ways, no contact, adjacency
+   excluded) and `winding_fallback`. The probes repeat `ref.edge_probes` operation for operation, so they are
+   bit-identical: `ok = l2 > 0`, normal `(-aby, abx) / sqrt(l2)`, `mid = (a + b) / 2`, `mid +- (2 * ctol) * normal`. Probes
+   with distance² `<= ctol²` to any edge (`within_mask`, inclusive) are dropped. The test fires unless `seen <= {1}` or
+   `seen <= {-1}`. Ranks are taken on the normalised `bd.xy`, so rank equality is bit equality (no -0.0, no NaN).
+2. Criterion-2 literals: **met.** `ref.CRIT2` matches the spec's Inputs: 16 count-1 rows, 15 count-0 rows, 12 rounded
+   rotations and the two-bowtie row (44, pinned). The literal arrays are pinned by
+   `test_the_criterion_2_inputs_are_what_the_spec_lists`. Each row is its own parametrised case in both modes. The
+   "only" claims are pinned by `test_the_branches_fire_where_the_spec_says`: small bowtie proper only; C9015, the
+   limacon, KEY_SAME and the centre-vertex bowtie winding only; C903 both.
+3. Seeded random comparison: **met.** 240 planes (about 495 contours), cycling plane_tol_mm through {0, 0.03, 0.05, 2.0}
+   with at most 64 normalised vertices. Per-contour results equal the reference in both modes, the per-plane sum equals
+   `ref.check_planes(...)[1]`, and branch coverage is asserted.
+4. Four 100k workloads timed and reported: **met.** My run reproduces the numbers above. The 100k curl is decided by
+   the winding fallback (`self_proper_crossing` is False at 100k: the vertices near (51, 0) are within ctol). That is
+   allowed, because the spec expects the fallback to catch dense loops.
+
+### Checks requested
+
+- n >= 4 gating: it matches the spec wording. It is redundant, since n == 3 with d == 3 has no repetition and no
+  doubled vertex, so the surviving `n >= 5` mutant is equivalent, as the author says.
+- Zero-length edges: skipped for probes (`ok = l2 > 0`, the same filter as the reference). They still count for the
+  probe drop through `bd.prox` (t = 0, the distance to the vertex). That changes nothing, because the vertex is also an
+  end point of a neighbouring edge. The normals are unit to float precision. For subnormal `l2` (edges of about
+  1e-160 mm) `sqrt` loses relative precision, but the reference does the identical arithmetic and such edges are not
+  physical, so it is not a finding.
+- Early stop: `seen` only grows, and "not within {+1} and not within {-1}" is monotone under supersets. The stop
+  therefore ends an existence query and can never turn a True into a False or the reverse. Strided chunking
+  `ok[c::steps]` for c in range(steps) partitions `ok` exactly, with at most ceil(len/steps) <= 8192 edges per chunk,
+  so every probe is evaluated unless the query has already stopped. The probe-multiset spy at sizes 1, 3 and 8192 pins
+  this.
+- Brute-force against the indexed path: neither changed a count on anything tested. The fuzz shows 0 mismatches in
+  7,400 comparisons across both paths and probe chunk sizes 1, 3 and 8192, at offsets from about 60 mm up to 1e13 mm.
+  This is evidence over that range, not a proof: `_SLACK_MM` stops over-including once the float spacing exceeds
+  1e-6, and the large-plane guard bounds the span, not the offset. The fallback test (`_MAX_GRID_SPAN_MM = 0`,
+  `_build_row_index` returning None) keeps every criterion-2 count, and `built` shows that the index was asked for.
+- Changed test expectations:
+  - The criterion-2 grid expectation in indexed mode was relaxed for rows decided on ranks. **Legitimate.** The
+    retrace and back-trace return before `self_proper_crossing`, so no index can be built for those rows. I confirmed
+    with spies that none is. Every other row still asserts `grid=True`, and the shipped mode still asserts that no
+    index is built for contours of 64 edges or fewer. See NOTE 1 for a stronger form.
+  - The coverage tally now runs after `mode.finish`. **Legitimate, and stricter.** `_branches` calls
+    `self_proper_crossing` and `winding_fallback` on its own. Running it first would have built the grid and row index
+    in indexed mode and made `finish(grid=True, rows=True)` pass even if `self_intersects` never built them. Now the
+    assertion is about the decider itself.
+- Spies: `_spy_probes` patches `cc.within_mask`, the decider's only `within_mask` call. The `winding_numbers` and
+  `ranks_and_counts` spies patch module globals that the functions look up at call time. None of these spies is
+  vacuous: each asserts a non-trivial count (8 finite probes; 1 call against more than 1; 20 calls).
+- `smallest_period` and `is_back_trace` without `@_quiet`: **does not matter.** They do no float arithmetic (Python int
+  lists, plus `counts == 2` on an int64 array), so `np.errstate` has nothing to suppress. Their only library caller,
+  `self_intersects`, is under `@_quiet`.
+
+### Findings
+
+No BLOCKING. One WARNING.
+
+- WARNING 1 (src/rt_dvh/_contour_checks.py:867-891, the `seen` early return and the `ok[c::steps]` loop, and the
+  findings.md `## task-04` sentence "Only the pre-approved optimisations are used (the index, the early stops that end
+  existence queries, the strided probe chunks)"): the spec's Algorithm and cost section makes the pre-approved list the
+  user's ("Pre-approved optimisations (user)"), and that list does not name a winding early stop or strided probe
+  chunks. As written, the findings sentence is not accurate. Both are count-neutral (see Early stop above), and the
+  bounds hold without them: the fallback alone takes 0.72 s on the curl and 2.10 s on the limacon, plus 0.54 s of
+  proper crossing, all under 5 s. So nothing blocks, but whether to keep them is the user's decision, not the
+  implementer's. Fix: either (a) correct the findings.md sentence and the PR body to say these are two extra exact
+  short-circuits outside the pre-approved list that the bounds do not rely on, and ask the user to acknowledge them, or
+  (b) remove them (one chunk of all `ok` edges, no early return). Option (b) also needs the chunk-size tests and the
+  early-stop test dropped.
+- NOTE 1 (tests/test_contour_checks.py:492-499, `test_criterion_2_literal_counts`): the indexed-mode relaxation only
+  drops the assertion. The cost property "a retrace or back-trace is decided on the ranks before any index" is stated in
+  findings.md but no test pins it. A mutant that runs `self_proper_crossing` before the rank tests survives, because it
+  is count-equivalent. That mutant costs a grid build on a 200k-vertex retrace, where today the retrace is decided in
+  0.06 s. Fix: for rank-decided rows in indexed mode, assert `mode.grid == mode.rows == 0`, e.g.
+  `elif mode.name == "indexed": assert (mode.grid, mode.rows) == (0, 0)` when every contour has d < 3 or is decided on
+  ranks.
+- NOTE 2 (src/rt_dvh/_contour_checks.py:906-910): the spec's Algorithm line says self-intersection runs for d >= 3 and
+  n >= 4, but `winding_fallback` also runs for triangles (n == 3). `self_proper_crossing` already returns early for
+  them. This is count-neutral: 0 of 3,000 random and degenerate triangles fire, and the reference does the same. Fix
+  (optional): return False when `n < 4` right after the d check. It saves a probe pass per triangle and matches the
+  wording, and the reference still agrees.
+- NOTE 3 (src/rt_dvh/_contour_checks.py:829-846): `smallest_period([])` raises IndexError (`fail[-1]`). The docstring
+  states the precondition and the only caller guarantees n >= 3, so there is no failing input through the API. Fix
+  (optional): `if n == 0: return 0`, or leave it as documented.
+
+### Carry-forward
+
+- task-05:
+  - `check_planes` sums `self_intersects(item)` over each plane's `Checked` items, after the `_MAX_EXTENT_MM` guard and
+    under `np.errstate`. It needs no `plane_tol_mm`.
+  - The two-exact-bowties row still owes its overlap half (`(0, 2, 0)`, `ref.CRIT2` `expected[2] == 0`).
+  - The committed criterion-14 timing tests are owed here. The self part costs at most about 1 s per workload on this
+    machine, so the time left for the bounds goes to overlap and near-duplicates.
+  - Reuse `_circle`, `_curl_dense` and `_square_n`. Do not assert `self_proper_crossing` on the 100k curl: it is False
+    there, and the winding fallback decides it.
+  - Do not assume that a shipped contour above 64 edges builds no index.
+  - The `bd._grids` cache is shared with overlap queries on the same `Checked`. The unpadded self-crossing grid is
+    not cached.
+  - Optionally, NOTE 1's index-free assertion.
+- task-06 / task-07: nothing new from task-04 beyond the documented "Counted / Not counted" lists for the README
+  Self-intersecting row (task-07), which should state the winding-fallback cases: a second pass shifted by noise, and
+  KEY_SAME.
+- Before the PR: the user's decision on WARNING 1 (acknowledge the two extras, or remove them), and the corrected
+  findings.md sentence.
+- Large offsets: task-05's seeded `check_planes` comparison could add offsets of 1e4-1e7 mm in the indexed mode. Today
+  only this review's scratch fuzz covers them, and the extreme-coordinate test runs on tiny shapes without the `mode`
+  fixture.
+
+Verdict: PASS (no BLOCKING)
+
+### review-group-3 decision (orchestrator)
+
+- WARNING 1: the winding early stop and the strided probe chunks stay. They are exact short-circuits of an existence
+  query: `seen` only grows, and the chunks partition the probes. Neither is on the user's pre-approved list, and the
+  bounds do not rely on them (without them, the fallback takes 0.72 s on the curl and 2.10 s on the limacon). The
+  task-04 sentence "only the pre-approved optimisations are used" is therefore inaccurate: these are two extras outside
+  the list. The same holds for task-01's per-chunk early stops in `within_any`, `within_all` and `_crossing_any`. The
+  PR body lists all of them for the user to acknowledge or reject.
+- NOTE 1 (pin "rank-decided rows build no index") and NOTE 2 (return False for n < 4 before the winding fallback, as
+  the spec words it) are carried into task-05, which touches the same two files. NOTE 3 is left as documented.
