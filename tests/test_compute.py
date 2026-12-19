@@ -102,6 +102,7 @@ class TestTypes:
         assert {r.name for r in SkipReason} == {"NO_CONTOURS", "OUT_OF_GRID", "NO_SAMPLES", "NO_SLAB_THICKNESS"}
         assert {c.name for c in WarningCode} == {
             "CONTOURS_DROPPED", "PARTIAL_GRID_COVERAGE", "METRICS_WITHOUT_VALUE", "DUPLICATE_CONTOURS",
+            "NEAR_DUPLICATE_CONTOURS", "SELF_INTERSECTING_CONTOURS", "OVERLAPPING_CONTOURS",
         }
 
     def test_accepts_a_contour_set(self, tmp_path, grid):
