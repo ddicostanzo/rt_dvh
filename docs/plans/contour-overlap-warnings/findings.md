@@ -9,7 +9,7 @@ imported into compute.py as `_check_planes` and called once right after `_count_
 changes, golden corpus unchanged. ctol = 0.02 mm (`_CONTACT_TOL_MM`), ntol = max(plane_tol_mm, 0.04 mm).
 
 Environment (every task): the U: share venv cannot load numpy. Use a local venv per worktree,
-`UV_PROJECT_ENVIRONMENT=C:/Users/dico01/AppData/Local/Temp/1/claude/s/251000003173/scratchpad/venv-<task-id>`, then
+`UV_PROJECT_ENVIRONMENT=<scratchpad>/venv-<task-id>`, then
 `uv sync --locked --extra dev -p 3.13` and `uv run --no-sync ...`; check `rt_dvh.__file__` points into the worktree. In
 Git Bash never pipe a heredoc into `python -` (it hangs); run `uv run --no-sync python <file>`. Ruff does not enforce
 E501: keep added lines at most 120 characters by hand.
@@ -166,7 +166,7 @@ on the reference alone and through the spike composition: no literal count chang
 Scope: `git diff abdb1f8..2f49382` (daf4006 spec amendment, 2f49382 task-01). Read-only review. I checked it against the
 task-01 criteria and test_approach, the spec's Shared terms and Algorithm and cost, the AGENTS.md hard constraints, and
 findings.md `## task-01`. Environment: local venv, py3.13, numpy 2.5.5, `rt_dvh.__file__` inside the worktree.
-Scratch scripts are in C:/Users/dico01/AppData/Local/Temp/1/claude/s/251000003173/scratchpad/review-g1/.
+Scratch scripts are in <scratchpad>/review-g1/.
 
 What I ran:
 - `pytest tests/test_contour_core.py tests/test_duplicate_contours.py tests/test_isolation.py`: 346 passed in 79 s.
@@ -428,7 +428,7 @@ keys twice (the groups function would need a variant that takes them; none exist
 
 Scope: `git diff 1455dd2..c62f43e`. That is b6cbc99 (task-02: WarningCode members and messages) and c62f43e (task-03:
 near-duplicate check). Reviewed read-only in the worktree. `rt_dvh.__file__` resolved inside the worktree (UNC form).
-Scratch scripts are in C:/Users/dico01/AppData/Local/Temp/1/claude/s/251000003173/scratchpad/review-g2/.
+Scratch scripts are in <scratchpad>/review-g2/.
 
 ### Criteria
 
@@ -964,7 +964,7 @@ Scope: task-05 (`git diff 2fbd674..b838a42`): `overlap_pair`, `_boxes_touch`, `_
 `check_planes`, the `n < 4` change to `self_intersects`, tests/test_contour_checks.py (+589 lines, timing tests
 included), and the `## task-05` section of findings.md. This was a read-only review: I made no edit, commit or push, and
 `git status` in the worktree is clean at b838a42. The scratch probes are in
-C:/Users/dico01/AppData/Local/Temp/1/claude/s/251000003173/scratchpad/review-g4/: `probe_robust.py`,
+<scratchpad>/review-g4/: `probe_robust.py`,
 `probe_extreme_indexed.py`, `probe_midsize.py` and `probe_misc.py`.
 
 ### What I ran
@@ -1705,7 +1705,7 @@ rows. Style only.
 
 **N8. findings.md commits an internal host path.**
 docs/plans/contour-overlap-warnings/findings.md:1549 says: "resolves to the UNC form of the worktree path
-(`\\osumc.edu\dfs\...`)". It is not a patient, ROI or UID, but it names an internal file server in a committed file.
+(an internal network share path)". It is not a patient, ROI or UID, but it names an internal file server in a committed file.
 Corrected text: "resolves to the UNC form of the worktree path (a `\\<server>\...` path)".
 
 Verdict: BLOCKING (2)
