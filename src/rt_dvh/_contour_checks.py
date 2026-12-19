@@ -3,8 +3,8 @@
 Everything here works on *normalised* x/y vertex cycles (see ``normalise``) and follows the Shared terms of
 docs/specs/2026-12-18-contour-overlap-warnings.md. The primitives answer one question each about points and segments:
 squared point-to-segment distance, contact, proper crossing, winding number, strictly inside or outside. The deciders
-built on them follow: the near-duplicate groups (``near_duplicate_count``) and the self-intersection decider
-(``self_intersects``) are here; overlap and the per-plane entry point are added by a later task.
+built on them follow: the near-duplicate groups (``near_duplicate_groups``), the self-intersection decider
+(``self_intersects``), the overlap decider (``overlap_pair``) and the per-plane entry point (``check_planes``).
 
 Exactness. Every decision is a comparison of float64 values computed by pinned arithmetic that the brute-force reference
 in tests/contour_reference.py repeats operation for operation: ``t = clip(((px - ax) * abx + (py - ay) * aby) / L2,
@@ -27,7 +27,7 @@ import functools
 
 import numpy as np
 
-from rt_dvh.constants import _CONTACT_TOL_MM
+from rt_dvh.constants import _CONTACT_TOL_MM, _MAX_EXTENT_MM
 
 _BRUTE_FORCE_MAX_EDGES = 64  # edges; more than this and a primitive uses the spatial index (measured crossover)
 _CHUNK_PAIRS = 1 << 19  # candidate pairs held at once (bounds memory, and lets an early stop skip the rest)
@@ -896,15 +896,96 @@ def winding_fallback(x) -> bool:
 def self_intersects(x) -> bool:
     """One normalised contour (a ``Checked``, a ``Boundary`` or an ``(n, 2)`` array) retraces or crosses itself.
 
-    It needs d >= 3 distinct vertices and counts on a retrace (a whole repetition of a shorter cycle), a back-trace, a
-    proper crossing of two non-adjacent edges, or the winding fallback; the cheap list tests run first. None of it
-    depends on ``plane_tol_mm``.
+    It needs d >= 3 distinct vertices and n >= 4 (else False). It counts on a retrace (a whole repetition of a shorter
+    cycle), a back-trace, a proper crossing of two non-adjacent edges, or the winding fallback; the cheap list tests
+    run first. None of it depends on ``plane_tol_mm``.
     """
     bd = _as_boundary(x)
     n = bd.n
     ranks, counts = ranks_and_counts(bd.xy)
-    if len(counts) < 3:
+    if len(counts) < 3 or n < 4:  # d >= 3 and n >= 4: a triangle has no non-adjacent edges and cannot wind twice
         return False
-    if n >= 4 and (smallest_period(ranks) < n or is_back_trace(ranks, counts)):
+    if smallest_period(ranks) < n or is_back_trace(ranks, counts):
         return True
     return self_proper_crossing(bd) or winding_fallback(bd)
+
+
+# --- overlapping contours and the per-plane entry point --------------------------------------------------------------
+
+
+def _boxes_touch(lo_a, hi_a, lo_b, hi_b):
+    """The contour-pair pre-filter: the bounding boxes, each expanded by ``ctol + _SLACK_MM``, intersect (arrays
+    broadcast on the leading axes of ``(..., 2)`` corners). A proper crossing needs the boxes to meet and a contact
+    needs them within ctol, so it only skips pairs that can have neither."""
+    pad = _CONTACT_TOL_MM + _SLACK_MM
+    return ((lo_a - pad) <= (hi_b + pad)).all(axis=-1) & ((lo_b - pad) <= (hi_a + pad)).all(axis=-1)
+
+
+@_quiet
+def overlap_pair(a: Checked, b: Checked) -> bool:
+    """A and B overlap: a proper crossing, or a contact whose contact sample points (one contour's, split at the other's
+    vertices within ctol) include both a point strictly inside and a point strictly outside the other contour.
+
+    The group test (near-duplicates never overlap) is the caller's. A pair with neither a crossing nor a contact is
+    nested or disjoint and never gets a point classification; the classification of a direction stops as soon as both
+    sides are found, and the second direction is skipped when the first decides.
+    """
+    if not bool(_boxes_touch(a.lo, a.hi, b.lo, b.hi)):
+        return False
+    if proper_crossing_between(a.bd, b.bd):
+        return True
+    if not contact_between(a.bd, b.bd):
+        return False
+    for p, q in ((a, b), (b, a)):
+        inside, outside = inside_and_outside(split_points(p.bd, q.bd), q.bd)
+        if inside and outside:
+            return True
+    return False
+
+
+def _overlap_count(items: list[Checked], labels: list[int]) -> int:
+    """Overlapping pairs i < j of one plane: different near-duplicate groups and boxes that touch (vectorised per i)."""
+    lo, hi = np.array([x.lo for x in items]), np.array([x.hi for x in items])
+    group = np.asarray(labels)
+    total = 0
+    for i in range(len(items) - 1):
+        cand = (group[i + 1:] != group[i]) & _boxes_touch(lo[i], hi[i], lo[i + 1:], hi[i + 1:])
+        for j in (np.flatnonzero(cand) + i + 1).tolist():
+            total += bool(overlap_pair(items[i], items[j]))
+    return total
+
+
+@_quiet
+def check_plane(plane, plane_tol_mm: float) -> tuple[int, int, int]:
+    """(near-duplicates, self-intersecting, overlapping) of one plane: a list of ``(N, 3)`` contours.
+
+    Non-finite contours are skipped. A plane whose checked contours span more than ``_MAX_EXTENT_MM`` in x or y counts 0
+    (the guard comes before every decider). The near-duplicate groups are computed once and their labels decide which
+    pairs are never tested for overlap.
+    """
+    items = checked_contours(plane)
+    if not items:
+        return 0, 0, 0
+    span = np.max([x.hi for x in items], axis=0) - np.min([x.lo for x in items], axis=0)
+    if bool(span.max() > _MAX_EXTENT_MM):  # also true when max - min overflows to inf
+        return 0, 0, 0
+    nself = sum(bool(self_intersects(x)) for x in items)
+    if len(items) < 2:
+        return 0, nself, 0
+    labels, nnear = near_duplicate_groups(items, near_tolerance(plane_tol_mm))
+    return int(nnear), int(nself), int(_overlap_count(items, labels))
+
+
+@_quiet
+def check_planes(planes, plane_tol_mm: float) -> tuple[int, int, int]:
+    """(near-duplicates, self-intersecting, overlapping) summed over ``planes`` (a list of planes, each a list of
+    ``(N, 3)`` contours): the per-plane entry point of the contour-overlap warnings.
+
+    Contours on different planes are never compared. It never raises and never warns on floating-point trouble, leaves
+    the caller's arrays alone and returns plain ints.
+    """
+    total = [0, 0, 0]
+    for plane in planes:
+        for k, v in enumerate(check_plane(plane, plane_tol_mm)):
+            total[k] += v
+    return total[0], total[1], total[2]

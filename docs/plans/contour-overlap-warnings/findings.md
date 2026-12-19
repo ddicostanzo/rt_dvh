@@ -828,3 +828,132 @@ Verdict: PASS (no BLOCKING)
   PR body lists all of them for the user to acknowledge or reject.
 - NOTE 1 (pin "rank-decided rows build no index") and NOTE 2 (return False for n < 4 before the winding fallback, as
   the spec words it) are carried into task-05, which touches the same two files. NOTE 3 is left as documented.
+
+## task-05 (overlap check and the per-plane entry point `check_planes`)
+
+Files: src/rt_dvh/_contour_checks.py (modified), tests/test_contour_checks.py (modified, about 600 lines added), this
+file. `compute.py`, `contour_reference.py`, `test_contour_core.py` and `spike.py` are untouched.
+
+Results: full suite 1459 passed, 2 skipped in 284 s, run alone with `-rP` on the final tree (task-04 left 1194 passed;
+the 265 new are this task's tests and their parametrised cases). `DVH_GOLDEN_EXACT=1` golden test 18 passed;
+`ruff check src tests` and `compileall -q src` clean; no added line over 120 characters (checked on the whole diff,
+this file included, counted in characters); all three files `i/lf w/lf`.
+
+Red state, shown first: with the new tests and the unchanged module, `tests/test_contour_checks.py` collected 471
+cases (a first draft shadowed two task-03 tests by name, see below) and gave 262 failed, 209 passed. The 262 are 252
+cases that call `check_planes`, 8 that call `overlap_pair` (both AttributeError) and the two reds of the carry-forward
+`n < 4` item: the `zero_triangle` row of `test_criterion_2_literal_counts` in indexed mode (`assert (1, 1) == (0, 0)`)
+and the winding-fallback spy for a triangle. After the implementation: all pass.
+
+New names in `rt_dvh._contour_checks`:
+- `overlap_pair(a: Checked, b: Checked) -> bool` (`@_quiet`): contour-box pre-filter, `proper_crossing_between`,
+  `contact_between`, then for each direction `inside_and_outside(split_points(p.bd, q.bd), q.bd)`; True when a
+  direction has both. The group test is the caller's.
+- `_boxes_touch(lo_a, hi_a, lo_b, hi_b)` (broadcasting; both boxes padded by `ctol + _SLACK_MM`; used by `overlap_pair`
+  and, vectorised, by `_overlap_count`) and `_overlap_count(items, labels) -> int`.
+- `check_plane(plane, plane_tol_mm) -> tuple[int, int, int]` and
+  `check_planes(planes, plane_tol_mm) -> tuple[int, int, int]` (both `@_quiet`, plain ints, summed over planes).
+- `self_intersects`: `if len(counts) < 3 or n < 4: return False` (the carry-forward NOTE 2); the `n >= 4 and` on the
+  rank tests is gone (redundant now).
+- `_MAX_EXTENT_MM` is imported from `rt_dvh.constants`.
+
+Order inside `check_plane`: `checked_contours` (skips non-finite), the span of the checked contours (`max(hi) - min(lo)`
+under `@_quiet`, `> _MAX_EXTENT_MM`, so exactly 1000 mm is checked and an overflow to inf is skipped), then
+`self_intersects` per contour, then (two or more contours) ONE `near_duplicate_groups` call whose labels decide which
+pairs are tested for overlap, so `exact_classes` and the canonical keys run once per plane (tested by spies).
+
+Decisions and gotchas:
+- Short-circuits in `overlap_pair`, each with the spec line that covers it (so the orchestrator can rule on them):
+  - the contour-box pre-filter: spec Algorithm and cost, "Contour pairs: crossing and contact are tested only for pairs
+    whose bounding boxes (expanded by ctol) overlap" (here both boxes are padded by `ctol + 1e-6`, so it only
+    over-includes);
+  - a proper crossing returns before any contact test, because the rule is an OR (spec Overlapping contours);
+  - no contact returns before any classification (spec: "pairs with neither are never classified");
+  - classification stops once a strictly inside and a strictly outside point are found: pre-approved (Algorithm and
+    cost);
+  - the second direction is skipped when the first decides, because the rule is an OR over the two directions (spec:
+    "the contact sample points of one contour include ...");
+  - the label skip (a pair in one near-duplicate group is never tested) is the spec's own Overlap rule.
+
+  I added no short-circuit outside these lines. The extras of earlier tasks (the winding early stop, the strided probe
+  chunks, the per-chunk early stops of `within_any` / `within_all` / `_crossing_any`) are unchanged and still go in
+  the PR body for the user's acknowledgement.
+- `check_planes` has no blanket `try/except`: it never raises because every primitive runs under `np.errstate`, the
+  guard comes before every decider, non-finite contours are skipped, a grid is capped and an index that cannot be
+  built falls back to all pairs. A `MemoryError` is not handled (nothing in the spec asks for it).
+- `checked_contours` builds a `Checked` (edge columns, not the grids) for every contour before the guard looks at the
+  span, so a rejected plane still pays O(n) for the copies; `compute_dvh` raises on such a plane later anyway.
+- The pair threshold is the SUM of the two contours' edges (`proper_crossing_between` uses
+  `_use_index(e1.n + e2.n)`): two 59-vertex contours index as shipped. The "no index as shipped" assertions are
+  therefore per plane and only where the two largest contours sum to at most 64 (the random test counts more than 100
+  such planes), and per literal row where every contour has at most 32 vertices.
+- The random-plane generators for `check_planes` are new (`_overlap_rich`): whole rotated/rounded touching sets,
+  copies shifted 0.5-5 mm, lattice polygons, `_random_pair`, nested stars (holes inside, touching, crossing), the
+  existing near-duplicate-rich and self-intersection-rich planes. 25 % of the planes get an offset of 1e4 to 1e7 mm
+  on one or both axes (carry-forward item 6; both modes; the reference gets the same shifted coordinates); 83 of 320
+  planes are beyond 1e3 mm. Reference distribution (asserted with margin): near 0/1/2+ = 251/52/17, self 0/1+ =
+  200/120, overlap 0/1/2+ = 194/63/63. Zero mismatches in both modes, including at the offsets.
+- Test expectation changes made after the implementation existed (reported, not silent):
+  1. `test_exact_classes_run_once_per_plane_and_canonical_keys_are_not_computed_twice`: I wrote (1, 0, 3) and the
+     implementation gave (1, 0, 4). My arithmetic was wrong: in `[S, S + 0.03, S, sq2]` the exact copy of S is a
+     separate contour and counts its own pair with `sq2` (3 pairs), and plane 4 adds one. `ref.check_planes` gives
+     the same (1, 0, 4). Nothing in the library changed.
+  2. Not after the implementation (part of the red state): the indexed-mode assertion of
+     `test_criterion_2_literal_counts` now says that d < 3, n < 4, a retrace or a back-trace build no grid and no row
+     index, `(mode.grid, mode.rows) == (0, 0)` (carry-forward item 4; the `zero_triangle` row moved to that class
+     with item 3). The old relaxation is gone.
+  3. `test_the_a_b_c_chain_gives_2_in_every_input_order_and_no_overlap` (task-03) now asserts the LIBRARY's overlap
+     count (`cc.check_planes(...)[2] == 0`) instead of the reference's (group-2 NOTE 2). `_square_n` gained optional
+     `x0`, `y0` (the defaults give bit-identical arrays for the existing calls).
+- Added assertion after review: `test_two_exact_copies_of_the_bowtie_give_two_self_intersecting_and_no_overlap`
+  asserts `(0, 2, 0)` literally (criterion 2's two-bowties row; the table row only carried `(None, 2, 0)`).
+- Two test names of task-03 (`test_random_planes_*`) were shadowed by my first draft (same names); ruff F811 caught
+  it. The new ones are `test_check_planes_equals_the_reference_on_random_planes_in_both_modes` and
+  `test_check_planes_does_not_depend_on_the_input_order_of_random_planes`.
+- tests/contour_reference.py NOTE 10 (`_chain` builds C as `S + 0.06`) is not touched (the file is not in this task);
+  the new chain test builds `c = b + 0.03` literally and asserts (2, 0, 0) in all 6 orders through `check_planes`.
+- Criterion 3's "L-shapes only with the split" is pinned by patching `split_points` to plain sample points (count 0),
+  and the "never classified" rows by a spy on `inside_and_outside` (no call for hole inside, island in a hole,
+  disjoint, near-duplicate pair, exact copies, nor for a proper crossing; a call for each contact pair).
+- Mutation check (module mutated, `test_contour_checks.py` without the timing tests, run with -x): no group skip, guard
+  `>=`, guard after the self check, `or` for `and` in the inside/outside rule, one direction only, no contact gate, no
+  crossing, box padding 0, count only pairs with i == 0, `n < 4` removed, groups computed twice, no single-contour
+  early return, per-plane sums clipped to 1: all 13 killed.
+- Process: I did not report the file list before my first edit (the brief's step 1); it is in the final report. Some
+  small edits were made with `python - <<EOF` heredocs (they did not hang here); the later ones used scratchpad `.py`
+  files.
+
+Criterion 14, `check_planes` alone, inputs built before t0 (`time.perf_counter`, tolerance 0.05), seconds. Runs 1-3
+are `t05_time.py` (one call per workload, nothing else running); the last column is the same workload as the committed
+`test_criterion_14_*` test inside the full suite run alone:
+
+| workload | count (expected) | run 1 | run 2 | run 3 | in suite | worst % of bound | CI risk (> 60 %) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 100k circle | (0, 0, 0) ok | 0.98 | 0.98 | 0.95 | 1.02 | 20 % | no |
+| 100k circle + 2 mm curl | (0, 1, 0) ok | 0.40 | 0.38 | 0.37 | 0.38 | 8 % | no |
+| 100k limacon | (0, 1, 0) ok | 0.94 | 0.80 | 0.83 | 0.85 | 19 % | no |
+| square 25k per side | (0, 0, 0) ok | 0.78 | 0.73 | 0.70 | 0.70 | 16 % | no |
+| two 100k circles, offset (30, 20) | (0, 0, 1) ok | 2.11 | 2.09 | 2.29 | 1.94 | 46 % | no |
+| squares 20k/side sharing an edge | (0, 0, 0) ok | 1.79 | 1.77 | 2.07 | 1.76 | 41 % | no |
+| squares 20k/side, 1 into the first | (0, 0, 1) ok | 0.96 | 0.85 | 0.96 | 0.79 | 19 % | no |
+| 20k circle vs r + 0.01 (tol 0.05) | (1, 0, 0) ok | 0.44 | 0.40 | 0.44 | 0.41 | 9 % | no |
+| 100 planes, 1000-vertex outer + hole (bound 3 s) | (0, 0, 0) ok | 1.22 | 1.11 | 1.22 | 1.27 | 42 % | see below |
+
+CI risk, measured: one reading is above 60 %. A spike run (its own composition, not `check_planes`) started directly
+after the golden test gave the 100-plane workload 2.23 s (74 % of 3 s) and "1 into the first" 1.25 s (25 %). The same
+spike 20 s later gave 1.15 s and 0.89 s, and every library run above gives 1.11-1.27 s (37-42 %). I did not find what
+caused the slow reading; the only difference is that it ran right after another pytest process. The workloads are
+memory-bound, so list the 100-plane bound as contention-sensitive in the PR body. The committed timing tests run one
+call each, serially (the project has no xdist), and fail only on a count or a bound, with no retry. The spike, run alone
+on the final tree, gives every count unchanged and 0.95, 0.40, 0.87, 0.72, 2.09, 1.86, 0.88, 0.41 and 1.24 s. The
+cell-cap input (720-vertex circle r 50 with (900, 900) in its sequence) gives the reference counts (0, 1, 0) in under
+5 s with every grid below `_MAX_GRID_CELLS` cells (asserted by wrapping `_build_grid`).
+
+For task-06 (wiring): in compute.py `from rt_dvh._contour_checks import check_planes as _check_planes` (a module-level
+name `_check_planes`, so the monkeypatch of `rt_dvh.compute._check_planes` works), called once, right after the
+existing `_count_duplicates(planes)`, as `near, selfx, over = _check_planes(planes, plane_tol_mm)`. `planes` is the
+grouped list (each plane a list of `(N, 3)` contours, as `_count_duplicates` takes it). The function returns plain ints,
+never raises or warns, and leaves the arrays alone. The guard (a span above 1000 mm counts 0) is inside it, so
+`compute_dvh` still raises the extent `ValueError` later. The premise order is DUPLICATE, NEAR_DUPLICATE,
+SELF_INTERSECTING, OVERLAPPING. test_shape_interp.py `_shape_b()` will now get OVERLAPPING_CONTOURS (11 runs, as the
+spec says). The `DVHWarning.count` docstring wording (group-2 NOTE 1) is still owed to task-06.

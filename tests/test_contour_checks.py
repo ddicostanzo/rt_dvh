@@ -7,6 +7,7 @@ the indexed path runs. Seeded random planes compare the count with the all-pairs
 """
 from __future__ import annotations
 
+import time
 import warnings
 from itertools import permutations
 
@@ -15,6 +16,7 @@ import pytest
 
 from rt_dvh import _contour_checks as cc
 from rt_dvh import compute as dvh_compute
+from rt_dvh.constants import _MAX_EXTENT_MM
 from tests import contour_reference as ref
 from tests.contour_reference import contour
 from tests.test_contour_core import (
@@ -22,6 +24,7 @@ from tests.test_contour_core import (
     Mode,
     _lattice_polygon,
     _loopy_polygon,
+    _random_pair,
     _star_polygon,
     _touching_set,
     _variant,
@@ -84,7 +87,7 @@ def test_the_a_b_c_chain_gives_2_in_every_input_order_and_no_overlap(mode, order
     assert not cc.near_pair(cc.Checked(a), cc.Checked(c), 0.05)  # 0.06 * sqrt(2) apart
     plane = _plane(*[(a, b, c)[k] for k in order])
     assert cc.near_duplicate_count(plane, 0.05) == 2
-    assert ref.check_planes([plane], 0.05)[2] == 0  # the overlap rule is the reference's; here only the count
+    assert cc.check_planes([plane], 0.05)[2] == 0  # the library's overlap count is 0 too (A and C share a group)
     items = cc.checked_contours(plane)
     labels, count = cc.near_duplicate_groups(items, 0.05)
     assert count == 2 and len(set(labels)) == 1
@@ -488,6 +491,11 @@ def _decided_on_ranks(xy):
     return len(xy) >= 4 and (cc.smallest_period(ranks) < len(xy) or cc.is_back_trace(ranks, counts))
 
 
+def _decided_early(xy):
+    """Decided before any index: fewer than 3 distinct vertices, fewer than 4 vertices, a retrace or a back-trace."""
+    return len(xy) < 4 or len(np.unique(xy, axis=0)) < 3 or _decided_on_ranks(xy)
+
+
 @pytest.mark.parametrize("case", ref.CRIT2, ids=[c[0] for c in ref.CRIT2])
 def test_criterion_2_literal_counts(mode, case):
     _, planes, _, expected = case
@@ -495,8 +503,11 @@ def test_criterion_2_literal_counts(mode, case):
     xs = _xys(planes)
     if mode.name == "shipped" and all(len(x) <= cc._BRUTE_FORCE_MAX_EDGES for x in xs):
         mode.finish()  # a small contour never builds an index as shipped
-    elif mode.name == "indexed" and any(len(np.unique(x, axis=0)) >= 3 and not _decided_on_ranks(x) for x in xs):
-        mode.finish(grid=True)  # a retrace or back-trace is decided on the ranks, before any index is asked for
+    elif mode.name == "indexed":
+        if any(not _decided_early(x) for x in xs):
+            mode.finish(grid=True)
+        else:  # d < 3, n < 4, a retrace or a back-trace: decided on the ranks, before any index is asked for
+            assert (mode.grid, mode.rows) == (0, 0)
 
 
 def test_every_criterion_2_row_is_a_case():
@@ -905,11 +916,13 @@ def _curl_dense(circle):
     return np.vstack([circle[k:n - k], np.vstack(pieces)])
 
 
-def _square_n(side, k):
+def _square_n(side, k, x0=0.0, y0=0.0):
+    """A square with k vertices per side, counter-clockwise from the lower-left corner (x0, y0)."""
     t = np.linspace(0, side, k + 1)[:-1]
-    z, f = np.zeros(k), np.full(k, float(side))
-    return np.vstack([np.column_stack([t, z]), np.column_stack([f, t]), np.column_stack([side - t, f]),
-                      np.column_stack([z, side - t])])
+    z, f = np.full(k, y0), np.full(k, x0 + side)
+    return np.vstack([np.column_stack([x0 + t, z]), np.column_stack([f, y0 + t]),
+                      np.column_stack([x0 + side - t, np.full(k, y0 + side)]),
+                      np.column_stack([np.full(k, x0), y0 + side - t])])
 
 
 def test_the_criterion_14_shapes_at_reduced_size_give_their_counts():
@@ -942,3 +955,589 @@ def test_the_dense_curl_equals_the_reference_in_both_modes(mode):
     assert cc.self_intersects(circle) is ref.self_intersects(circle) is False
     if mode.name == "indexed":
         mode.finish(grid=True, rows=True)
+
+
+# ======================================================================================================================
+# Overlapping contours and the per-plane entry point (task-05)
+# ======================================================================================================================
+#
+# Spec: Overlapping contours, Large plane guard, Algorithm and cost; criteria 1-3 (the whole entry point), 10, 11 and
+# 14. ``cc.check_planes`` returns (near-duplicates, self-intersecting, overlapping) summed over planes. Every literal
+# row of ``ref.CRIT1``, ``ref.CRIT2`` and ``ref.CRIT3`` runs in both modes; seeded random planes compare with
+# ``ref.check_planes``; the criterion-14 workloads are timed through ``cc.check_planes``, one call each, alone.
+
+_ROWS = [*ref.CRIT1, *ref.CRIT2, *ref.CRIT3]
+_ROW_REF: dict[str, tuple[int, int, int]] = {}
+
+
+def _row_reference(case):
+    if case[0] not in _ROW_REF:
+        _ROW_REF[case[0]] = ref.check_planes(case[1], case[2])
+    return _ROW_REF[case[0]]
+
+
+def _row(cid):
+    return next(c for c in _ROWS if c[0] == cid)
+
+
+def test_every_literal_row_of_criteria_1_to_3_is_a_case_with_its_own_id():
+    assert len(_ROWS) == 22 + 44 + 28 == 94
+    assert len({c[0] for c in _ROWS}) == len(_ROWS)
+
+
+@pytest.mark.parametrize("case", _ROWS, ids=[c[0] for c in _ROWS])
+def test_check_planes_gives_every_literal_count_and_equals_the_reference(mode, case):
+    cid, planes, tol, expected = case
+    got = cc.check_planes(planes, tol)
+    assert got == _row_reference(case), cid
+    for k in range(3):
+        if expected[k] is not None:
+            assert got[k] == expected[k], (cid, k)
+    if mode.name == "shipped" and max(len(x) for x in _xys(planes)) <= cc._BRUTE_FORCE_MAX_EDGES // 2:
+        mode.finish()  # every pair of contours is at most 64 edges in all: no index as shipped
+    elif mode.name == "indexed" and expected[2]:
+        mode.finish(grid=True)  # an overlapping pair asks for an index
+
+
+def test_check_planes_returns_a_tuple_of_plain_ints_and_is_quiet():
+    got = cc.check_planes([_plane(ref.S, ref.S + 0.03, ref.BOWTIE)], 0.05)
+    assert isinstance(got, tuple) and len(got) == 3 and all(type(v) is int for v in got)
+    for name in ("overlap_pair", "check_plane", "check_planes"):
+        assert hasattr(getattr(cc, name), "__wrapped__"), f"{name} is not under @_quiet"
+
+
+def test_empty_planes_and_planes_of_only_non_finite_contours_give_zero(mode):
+    bad = np.full((4, 3), np.nan)
+    inf_y = contour(ref.S)
+    inf_y[2, 1] = np.inf
+    assert cc.check_planes([], 0.05) == (0, 0, 0)
+    assert cc.check_planes([[]], 0.05) == (0, 0, 0)
+    assert cc.check_planes([[], []], 0.05) == (0, 0, 0)
+    assert cc.check_planes([[bad]], 0.05) == (0, 0, 0)
+    assert cc.check_planes([[bad, inf_y, bad.copy()]], 0.05) == (0, 0, 0)
+
+
+def test_exact_copies_twice_give_nothing_here_and_one_duplicate(mode):
+    planes = [_plane(ref.S, ref.S)]
+    assert cc.check_planes(planes, 0.05) == (0, 0, 0)
+    assert dvh_compute._count_duplicates(planes) == 1
+
+
+def test_two_exact_copies_of_the_bowtie_give_two_self_intersecting_and_no_overlap(mode):
+    assert cc.check_planes([_plane(ref.BOWTIE, ref.BOWTIE)], 0.05) == (0, 2, 0)
+
+
+@pytest.mark.parametrize("shift", [(0.03, 0.0), (0.017, 0.017)])
+def test_tolerance_zero_gives_one_near_duplicate_and_nothing_else(mode, shift):
+    assert cc.check_planes([_plane(ref.S, ref.S + shift)], 0.0) == (1, 0, 0)
+
+
+@pytest.mark.parametrize("order", list(permutations(range(3))), ids=lambda o: "".join(map(str, o)))
+def test_the_a_b_c_chain_gives_2_0_0_in_every_input_order(mode, order):
+    """A, B = A + 0.03, C = B + 0.03: A and C overlap if tested, but they share a group, so the pair is never tested."""
+    a, b = ref.S, ref.S + 0.03
+    c = b + 0.03
+    assert cc.check_planes([_plane(*[(a, b, c)[k] for k in order])], 0.05) == (2, 0, 0)
+    ac = cc.overlap_pair(cc.Checked(a.copy()), cc.Checked(c))
+    assert ac is True  # the pair on its own does overlap: only the groups keep it out of the count
+
+
+def test_contours_on_different_planes_are_never_compared_through_check_planes(mode):
+    sq1, sq2 = ref.square(0, 0, 10, 10), ref.square(5, 3, 15, 13)
+    assert cc.check_planes([_plane(sq1, z=0.0), _plane(sq2, z=3.0)], 0.05) == (0, 0, 0)
+    assert cc.check_planes([_plane(sq1, sq2)], 0.05) == (0, 0, 1)
+    assert cc.check_planes([_plane(ref.S, z=0.0), _plane(ref.S + 0.03, z=3.0)], 0.05) == (0, 0, 0)
+    assert cc.check_planes([_plane(ref.S, ref.S + 0.03, z=0.0), _plane(ref.S, ref.S + 0.03, z=3.0)], 0.05) == (2, 0, 0)
+    assert cc.check_planes([_plane(sq1, sq2, z=0.0), _plane(sq1, sq2, z=3.0)], 0.05) == (0, 0, 2)
+
+
+def test_overlap_pairs_are_over_contours_with_every_copy_counted_and_skip_groups(mode):
+    sq1, sq2 = ref.square(0, 0, 10, 10), ref.square(5, 3, 15, 13)
+    assert cc.check_planes([_plane(sq1, sq1, sq2)], 0.05) == (0, 0, 2)  # an exact pair and an overlapper
+    assert dvh_compute._count_duplicates([_plane(sq1, sq1, sq2)]) == 1
+    # one near-duplicate group and a third contour overlapping both of its members
+    third = ref.square(10, 5, 30, 25)
+    assert cc.check_planes([_plane(ref.S, ref.S + 0.03, third)], 0.05) == (1, 0, 2)
+    assert cc.check_planes([_plane(third, ref.S + 0.03, ref.S)], 0.05) == (1, 0, 2)
+
+
+# --- "never classified": a pair with neither a crossing nor a contact gets no point classification -----------------
+
+
+def _spy_classify(monkeypatch):
+    calls = []
+    real = cc.inside_and_outside
+    monkeypatch.setattr(cc, "inside_and_outside", lambda *a, **k: calls.append(1) or real(*a, **k))
+    return calls
+
+
+@pytest.mark.parametrize("cid", ["zero_hole_inside", "zero_island_in_hole", "zero_disjoint", "one_offset_5_3",
+                                 "one_hole_crossing_outer", "zero_near_duplicate_pair", "zero_exact_twice"])
+def test_a_pair_with_no_contact_or_a_proper_crossing_is_never_classified(monkeypatch, cid):
+    calls = _spy_classify(monkeypatch)
+    _, planes, tol, expected = _row(cid)
+    assert cc.check_planes(planes, tol)[2] == expected[2]
+    assert not calls
+
+
+@pytest.mark.parametrize("cid", ["zero_sharing_an_edge", "one_collinear_edges", "one_l_shapes",
+                                 "one_triangle_two_vertices_on_edges", "zero_part_of_edge_rot_0.37"])
+def test_a_pair_in_contact_without_a_proper_crossing_is_classified(monkeypatch, cid):
+    calls = _spy_classify(monkeypatch)
+    _, planes, tol, expected = _row(cid)
+    assert cc.check_planes(planes, tol)[2] == expected[2]
+    assert calls
+
+
+def test_the_l_shapes_are_found_only_with_the_split_contact_sample_points(mode, monkeypatch):
+    _, planes, tol, _ = _row("one_l_shapes")
+    assert cc.check_planes(planes, tol) == (0, 0, 1)
+    monkeypatch.setattr(cc, "split_points", lambda x, other: cc.sample_points(cc._as_boundary(x).xy))
+    assert cc.check_planes(planes, tol) == (0, 0, 0)  # plain vertices and midpoints all lie on the other's boundary
+
+
+def test_the_overlap_rules_in_isolation(mode):
+    """Crossing, or contact with a strictly inside and a strictly outside sample point: one direction is enough."""
+    a = cc.Checked(ref.square(0, 0, 10, 10))
+    assert cc.overlap_pair(a, cc.Checked(ref.square(5, 3, 15, 13))) is True  # proper crossings
+    assert cc.overlap_pair(a, cc.Checked(ref.square(5, 0, 15, 10))) is True  # collinear edges, contact only
+    assert cc.overlap_pair(a, cc.Checked(ref.square(10, 0, 20, 10))) is False  # shares an edge: outside only
+    assert cc.overlap_pair(a, cc.Checked(ref.square(0, 3, 4, 6))) is False  # a hole touching along an edge
+    assert cc.overlap_pair(a, cc.Checked(ref.square(3, 3, 6, 6))) is False
+    assert cc.overlap_pair(a, cc.Checked(ref.square(20, 0, 30, 10))) is False
+    assert cc.overlap_pair(a, cc.Checked(ref.square(10, 10, 20, 20))) is False  # a corner
+    assert cc.overlap_pair(cc.Checked(ref.S), cc.Checked(ref.S + 0.5)) is True
+    assert cc.overlap_pair(a, cc.Checked(np.array([(3.0, 3.0)]))) is False  # a point contour has no edge
+
+
+# --- bounding-box pre-filters of the pair and of the plane ----------------------------------------------------------
+
+
+def test_the_contour_box_prefilter_skips_far_pairs_and_keeps_near_ones(monkeypatch):
+    calls = []
+    real = cc.proper_crossing_between
+    monkeypatch.setattr(cc, "proper_crossing_between", lambda *a, **k: calls.append(1) or real(*a, **k))
+    a = cc.Checked(ref.square(0, 0, 10, 10))
+    assert cc.overlap_pair(a, cc.Checked(ref.square(10.05, 0, 20, 10))) is False and not calls  # gap beyond 2 ctol
+    assert cc.overlap_pair(a, cc.Checked(ref.square(0, 10.05, 10, 20))) is False and not calls
+    assert cc.overlap_pair(a, cc.Checked(ref.square(10.03, 0, 20, 10))) is False and len(calls) == 1  # within 2 ctol
+    assert cc.overlap_pair(a, cc.Checked(ref.square(10.0, 0, 20, 10))) is False and len(calls) == 2  # touching
+    assert cc.overlap_pair(a, cc.Checked(ref.square(9.0, 0, 20, 10))) is True and len(calls) == 3
+
+
+def test_the_plane_only_tests_pairs_with_close_boxes_in_different_groups(monkeypatch):
+    calls = []
+    real = cc.overlap_pair
+    monkeypatch.setattr(cc, "overlap_pair", lambda a, b: calls.append(1) or real(a, b))
+    sq1, sq2 = ref.square(0, 0, 10, 10), ref.square(5, 3, 15, 13)
+    far = [ref.square(100 * k, 100 * k, 100 * k + 10, 100 * k + 10) for k in range(1, 4)]
+    assert cc.check_planes([_plane(sq1, sq2, *far)], 0.05) == (0, 0, 1)
+    assert len(calls) == 1  # sq1 with sq2 only; the three far squares are never paired with anything
+    calls.clear()
+    assert cc.check_planes([_plane(ref.S, ref.S + 0.03, ref.S)], 0.05) == (1, 0, 0)
+    assert not calls  # one group (and an exact copy in it): nothing to test
+    calls.clear()
+    assert cc.check_planes([_plane(sq1)], 0.05) == (0, 0, 0) and not calls
+
+
+# --- the large plane guard comes before every decider -----------------------------------------------------------------
+
+
+def _spy_deciders(monkeypatch):
+    calls = {n: 0 for n in ("self_intersects", "near_duplicate_groups", "overlap_pair", "exact_classes")}
+    for name in calls:
+        real = getattr(cc, name)
+
+        def wrapped(*a, _real=real, _name=name, **k):
+            calls[_name] += 1
+            return _real(*a, **k)
+
+        monkeypatch.setattr(cc, name, wrapped)
+    return calls
+
+
+def test_a_plane_wider_than_the_guard_runs_no_decider_and_counts_zero(mode, monkeypatch):
+    calls = _spy_deciders(monkeypatch)
+    sq2 = ref.square(5, 3, 15, 13)
+    inside = [ref.BOWTIE, ref.S, ref.S + 0.03, sq2, ref.square(0, 0, 10, 10)]  # each of the three checks would fire
+    assert cc.check_planes([_plane(*inside)], 0.05) == (1, 1, 3)  # without the far contour it is checked
+    for name in calls:
+        calls[name] = 0
+    wide_x = _plane(*inside, ref.square(1500, 0, 1501, 1))
+    wide_y = _plane(*inside, ref.square(0, 1500, 1, 1501))
+    just_over = _plane(*inside, ref.square(1000.001 - 1, 0, 1000.001, 1))
+    for plane in (wide_x, wide_y, just_over):
+        assert cc.check_planes([plane], 0.05) == (0, 0, 0)
+    assert calls == {"self_intersects": 0, "near_duplicate_groups": 0, "overlap_pair": 0, "exact_classes": 0}
+
+
+def test_the_span_is_in_x_or_y_of_the_checked_contours_only_and_exactly_1000_is_checked(mode):
+    assert _MAX_EXTENT_MM == 1000.0
+    bow = ref.BOWTIE * 500.0  # spans exactly 1000 mm in x and y
+    assert cc.check_planes([_plane(bow)], 0.05) == (0, 1, 0)
+    assert cc.check_planes([_plane(bow * [1.000001, 1])], 0.05) == (0, 0, 0)
+    assert cc.check_planes([_plane(bow * [1, 1.000001])], 0.05) == (0, 0, 0)
+    far_nan = np.array([(0.0, 0.0, 0.0), (1e9, 0.0, 0.0), (np.nan, 5.0, 0.0)])
+    assert cc.check_planes([_plane(ref.BOWTIE) + [far_nan]], 0.05) == (0, 1, 0)  # a skipped contour adds no span
+    assert cc.check_planes([_plane(ref.BOWTIE + 1e6)], 0.05) == (0, 1, 0)  # the guard bounds the span, not the offset
+    two_planes = [_plane(bow * [1.5, 1]), _plane(ref.BOWTIE)]  # the guard is per plane
+    assert cc.check_planes(two_planes, 0.05) == (0, 1, 0)
+
+
+def test_exact_classes_run_once_per_plane_and_canonical_keys_are_not_computed_twice(monkeypatch):
+    calls, keys = [], []
+    real_classes, real_key = cc.exact_classes, cc._canonical_key
+    monkeypatch.setattr(cc, "exact_classes", lambda items: calls.append(len(items)) or real_classes(items))
+    monkeypatch.setattr(cc, "_canonical_key", lambda xy: keys.append(len(xy)) or real_key(xy))
+    sq2 = ref.square(10, 5, 30, 25)
+    planes = [_plane(ref.S, ref.S + 0.03, ref.S, sq2), _plane(ref.SQ), _plane(ref.S, ref.S), _plane(ref.S, sq2)]
+    assert cc.check_planes(planes, 0.05) == (1, 0, 4)  # 3 pairs with sq2 (the exact copy counts) + 1
+    assert calls == [4, 2, 2]  # one call per plane that has two contours or more
+    assert len(keys) == 2 + 2  # only the equal-bytes groups get keys, once each (S and S again; S and S)
+
+
+# --- non-finite contours, the caller's arrays, extreme coordinates ----------------------------------------------------
+
+
+def test_a_non_finite_contour_is_skipped_by_each_of_the_three_checks(mode):
+    def spoil(xy, at, value):
+        out = contour(xy)
+        out[at] = value
+        return out
+
+    for at, value in (((1, 0), np.nan), ((2, 1), np.inf), ((0, 1), -np.inf)):
+        bow = spoil(ref.BOWTIE, at, value)
+        assert cc.check_planes([[bow]], 0.05) == (0, 0, 0)  # self-intersection
+        assert cc.check_planes([[bow, bow.copy()]], 0.05) == (0, 0, 0)
+        near = spoil(ref.S + 0.03, at, value)
+        assert cc.check_planes([[contour(ref.S), near]], 0.05) == (0, 0, 0)  # near-duplicate
+        assert cc.check_planes([[contour(ref.S), near, contour(ref.S + 0.03)]], 0.05) == (1, 0, 0)
+        over = spoil(ref.square(5, 3, 15, 13), at, value)
+        assert cc.check_planes([[contour(ref.square(0, 0, 10, 10)), over]], 0.05) == (0, 0, 0)  # overlap
+        assert cc.check_planes([[contour(ref.square(0, 0, 10, 10)), over, contour(ref.square(5, 3, 15, 13))]],
+                               0.05) == (0, 0, 1)
+    nan_z = contour(ref.BOWTIE)
+    nan_z[:, 2] = np.nan
+    assert cc.check_planes([[nan_z]], 0.05) == (0, 1, 0)  # only x and y are used
+
+
+def test_the_caller_arrays_are_unchanged_by_check_planes(mode):
+    a = contour(ref.S)
+    a[0, 0], a[2, 1] = -0.0, -0.0
+    b = contour(ref.S + 0.03)
+    c = contour(ref.square(5, 3, 15, 13)).astype(np.float32)
+    d = contour(ref.BOWTIE)
+    d[0, 0] = -0.0
+    e = np.vstack([contour(ref.SQ), contour(ref.SQ)]).astype(np.int64)
+    f = contour(ref.S)[:, :].tolist()  # plain lists, as py_o3 passes them
+    planes = [[a, b, c, d, e], [f]]
+    before = [x.copy() if isinstance(x, np.ndarray) else [list(r) for r in x] for p in planes for x in p]
+    cc.check_planes(planes, 0.05)
+    after = [x for p in planes for x in p]
+    assert len(after) == len(before)
+    for got, want in zip(after, before, strict=True):
+        if isinstance(want, np.ndarray):
+            assert got.dtype == want.dtype and np.array_equal(got, want)
+            assert np.array_equal(np.signbit(got), np.signbit(want))
+        else:
+            assert got == want
+    assert np.signbit(a[0, 0]) and np.signbit(a[2, 1]) and np.signbit(d[0, 0])
+
+
+def test_check_planes_never_raises_or_warns_and_counts_zero_with_a_coordinate_at_1e200_or_1_7e308(mode):
+    big = 1.7e308
+    tri = [(-big, -big), (big, -big), (big, big)]
+    plane_list = [
+        _plane(ref.S, tri),
+        _plane(tri, ref.BOWTIE),
+        _plane(tri),
+        _plane(tri, [(-big, -big), (big, -big), (big, big)]),
+        _plane(ref.S, ref.S + 0.03, [(0, 0), (1e200, 0), (0, 1e200)], ref.BOWTIE),
+        _plane(ref.BOWTIE, [(0, 0), (1e200, 1), (5, 5)]),
+        _plane([(-1e200, 0), (1e200, 0), (0, 1e200)], [(-1e200, 0), (1e200, 0), (0, 1e200)]),
+        _plane(ref.S + 1e200, ref.S + 1e200 + 0.01),
+        _plane(ref.S + big / 2, ref.S - big / 2),
+    ]
+    quiet_shapes = [  # inside the guard: only that nothing raises or warns, and that the counts are plain ints
+        _plane([(0, 0), (1e-320, 0), (0, 1e-320), (1e-320, 1e-320)], [(0, 0), (5e-324, 0), (5e-324, 5e-324)]),
+        _plane([(0, 0), (1e-170, 0), (4, 0), (4, 4), (0, 4)], [(0, 0), (1e-170, 0), (4, 0), (4, 4), (0, 4)]),
+    ]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for tol in (0.0, 0.05, 2.0, 1e300):
+            for plane in plane_list:
+                if any(np.abs(c).max() > 1e100 for c in plane):
+                    assert cc.check_planes([plane], tol) == (0, 0, 0), (tol, plane[0][:1])
+            for plane in quiet_shapes:
+                got = cc.check_planes([plane], tol)
+                assert all(type(v) is int for v in got)
+        assert all(type(v) is int for v in cc.check_planes(plane_list + quiet_shapes, 0.05))
+
+
+# --- the index is only a candidate generator: fall back to all pairs, never to none ---------------------------------
+
+
+def test_an_index_that_cannot_be_built_falls_back_to_all_pairs_for_every_literal_row(monkeypatch):
+    monkeypatch.setattr(cc, "_BRUTE_FORCE_MAX_EDGES", 0)
+    monkeypatch.setattr(cc, "_MAX_GRID_SPAN_MM", 0.0)
+    monkeypatch.setattr(cc, "_build_row_index", lambda e: None)
+    built = []
+    build = cc._build_grid
+    monkeypatch.setattr(cc, "_build_grid", lambda *a, **k: built.append(1) or build(*a, **k))
+    for case in _ROWS:
+        assert cc.check_planes(case[1], case[2]) == _row_reference(case), case[0]
+    assert built  # the index was asked for, returned nothing, and all pairs took over
+
+
+def test_overlap_uses_the_index_above_the_threshold_only_and_the_result_is_the_same(monkeypatch):
+    plane = _plane(_circle(200, 10.0), _circle(200, 10.0, (3.0, 2.0)))
+    built = []
+    build = cc._build_grid
+    monkeypatch.setattr(cc, "_build_grid", lambda *a, **k: built.append(1) or build(*a, **k))
+    assert cc.check_planes([plane], 0.05) == (0, 0, 1) and built  # 400 edges in all: above the shipped threshold
+    built.clear()
+    monkeypatch.setattr(cc, "_BRUTE_FORCE_MAX_EDGES", 10**6)
+    assert cc.check_planes([plane], 0.05) == (0, 0, 1) and not built
+    assert [n for n in vars(cc) if "BRUTE" in n.upper()] == ["_BRUTE_FORCE_MAX_EDGES"]
+
+
+# --- self_intersects: fewer than 4 vertices is decided before the winding fallback (task-04 review, NOTE 2) -------
+
+
+def test_a_three_vertex_contour_is_decided_before_the_winding_fallback(monkeypatch):
+    calls = []
+    real = cc.winding_fallback
+    monkeypatch.setattr(cc, "winding_fallback", lambda x: calls.append(1) or real(x))
+    assert cc.self_intersects(ref.TRIANGLE.copy()) is False and not calls
+    rng = _rng(59)
+    for _ in range(300):
+        tri = ref.normalise(contour(rng.integers(0, 4, (3, 2)).astype(float) * rng.choice([1.0, 0.01])))
+        assert cc.self_intersects(tri) is ref.self_intersects(tri) is False
+    assert not calls
+    assert cc.self_intersects(ref.SQ.copy()) is False and calls  # four vertices still run it
+
+
+# --- random planes against the all-pairs reference ------------------------------------------------------------------
+
+N_CHECK_PLANES = 320  # at least 300
+OFFSETS = (1e4, 1e5, 1e6, 1e7)  # mm, added to some planes: the guard bounds the span, not the offset
+
+
+def _nested(rng):
+    """A star, a scaled copy of it inside (a hole), the same moved by a few mm (crossing) or touching."""
+    x = _star_polygon(rng, scale=float(rng.choice([2.0, 12.0])))
+    c = x.mean(axis=0)
+    out = [x]
+    for _ in range(int(rng.integers(1, 3))):
+        f = float(rng.choice([0.3, 0.5, 0.9, 1.0, 1.05]))
+        out.append(c + (x - c) * f + rng.uniform(-2, 2, 2) * float(rng.choice([0.0, 0.0, 0.1, 1.0])))
+    return out
+
+
+def _overlap_rich(rng):
+    kind = int(rng.integers(0, 10))
+    if kind == 0:
+        return [np.asarray(p) for p in _touching_set(rng)]  # a whole rotated, maybe rounded, touching set
+    if kind == 1:
+        x = _star_polygon(rng, scale=float(rng.choice([2.0, 12.0])))
+        return [x, *(x + rng.uniform(-1, 1, 2) / np.abs(rng.uniform(-1, 1, 2)).max() * float(rng.uniform(0.5, 5))
+                     for _ in range(int(rng.integers(1, 3))))]
+    if kind == 2:
+        return [_lattice_polygon(rng) for _ in range(int(rng.integers(2, 4)))]
+    if kind == 3:
+        return list(_random_pair(rng))
+    if kind == 4:
+        return _nested(rng)
+    if kind in (5, 8, 9):  # near-duplicate rich (copies, noisy copies, resamples)
+        return [np.asarray(c)[:, :2] for c in _random_plane(rng)]
+    if kind == 6:
+        return [np.asarray(c)[:, :2] for c in _random_self_plane(rng)]
+    return [_star_polygon(rng), _loopy_polygon(rng), _lattice_polygon(rng)][: int(rng.integers(2, 4))]
+
+
+def _check_plane(rng):
+    out = [np.asarray(xy, dtype=float) for xy in _overlap_rich(rng)]
+    out = [xy for xy in out if len(xy) >= 1]
+    if rng.random() < 0.25:
+        axes = np.array(([1.0, 1.0], [1.0, 0.0], [0.0, 1.0])[int(rng.integers(0, 3))])
+        off = float(rng.choice(OFFSETS)) * rng.choice([-1.0, 1.0], 2) * axes
+        out = [xy + off for xy in out]
+    return [contour(xy) for xy in out]
+
+
+_CHECK_REF: dict[int, tuple[int, int, int]] = {}
+
+
+def _check_reference(seed, plane, tol):
+    if seed not in _CHECK_REF:
+        _CHECK_REF[seed] = ref.check_planes([plane], tol)
+    return _CHECK_REF[seed]
+
+
+def test_check_planes_equals_the_reference_on_random_planes_in_both_modes(mode):
+    """320 seeded planes (random polygons, lattice-aligned outlines, rotated and 0.01 mm-rounded touching sets, noisy
+    copies, nested and shifted copies, some at offsets of 1e4 to 1e7 mm), plane_tol_mm in {0, 0.03, 0.05, 2.0}, at most
+    about 60 vertices per contour."""
+    rng = _rng(20261220)
+    seen = {"near": np.zeros(3, dtype=int), "self": np.zeros(2, dtype=int), "over": np.zeros(3, dtype=int)}
+    offset_planes = small_planes = 0
+    for seed in range(N_CHECK_PLANES):
+        tol = PTOLS[seed % len(PTOLS)]
+        plane = _check_plane(rng)
+        sizes = [len(x) for x in (ref.normalise(c) for c in plane) if x is not None]
+        assert max(sizes) <= 64
+        want = _check_reference(seed, plane, tol)
+        g0, r0 = mode.grid, mode.rows
+        got = cc.check_planes([plane], tol)
+        assert got == want, f"{mode.name}: seed {seed}, plane_tol_mm {tol}: {got} != reference {want}"
+        if mode.name == "shipped" and sum(sorted(sizes)[-2:]) <= cc._BRUTE_FORCE_MAX_EDGES:
+            assert (mode.grid, mode.rows) == (g0, r0)  # no pair of contours is above the switch: no index
+            small_planes += 1
+        seen["near"][min(want[0], 2)] += 1
+        seen["self"][min(want[1], 1)] += 1
+        seen["over"][min(want[2], 2)] += 1
+        offset_planes += float(np.abs(plane[0][:, :2]).max()) > 1e3
+    assert (seen["over"] > 20).all() and (seen["self"] > 20).all(), seen  # every overlap count and both self cases
+    assert seen["near"][1] > 20 and seen["near"][2] > 5, seen
+    assert offset_planes > 30
+    if mode.name == "shipped":
+        assert small_planes > 100
+    else:
+        mode.finish(grid=True, rows=True)
+
+
+def test_check_planes_does_not_depend_on_the_input_order_of_random_planes(mode):
+    rng = _rng(61)
+    for _ in range(60):
+        plane = _check_plane(rng)
+        tol = float(rng.choice(PTOLS))
+        want = cc.check_planes([plane], tol)
+        for _ in range(2):
+            perm = rng.permutation(len(plane))
+            assert cc.check_planes([[plane[i] for i in perm]], tol) == want
+
+
+def test_overlap_pair_equals_the_reference_on_random_pairs(mode):
+    rng = _rng(67)
+    seen = np.zeros(2, dtype=int)
+    for seed in range(300):
+        x, y = (_norm_pair(rng) if seed % 3 else _rotated_pair(rng))
+        want = ref.overlap_pair(x, y)
+        got = cc.overlap_pair(cc.Checked(x), cc.Checked(y))
+        assert got is want, f"{mode.name}: pair {seed}"
+        assert cc.overlap_pair(cc.Checked(y), cc.Checked(x)) is want  # symmetric
+        seen[int(want)] += 1
+    assert seen.min() > 40, seen
+    mode.finish(grid=True)
+
+
+def _norm_pair(rng):
+    x, y = _random_pair(rng)
+    return tuple(ref.normalise(contour(p)) for p in (x, y))
+
+
+def _rotated_pair(rng):
+    a = _touching_set(rng)
+    i, j = rng.choice(len(a), 2, replace=False)
+    return ref.normalise(contour(a[i])), ref.normalise(contour(a[j]))
+
+
+def test_the_cell_cap_input_gives_the_reference_counts_quickly_and_a_grid_below_its_cap(monkeypatch):
+    """A 720-vertex circle (r 50) with a vertex at (900, 900) inside its sequence: mixed scales within the guard."""
+    circle = _circle(720, 50.0)
+    xy = np.insert(circle, 360, (900.0, 900.0), axis=0)
+    planes = [[contour(xy)]]
+    want = ref.check_planes(planes, 0.05)
+    grids = []
+    build = cc._build_grid
+    monkeypatch.setattr(cc, "_build_grid", lambda *a, **k: grids.append(build(*a, **k)) or grids[-1])
+    t0 = time.perf_counter()
+    got = cc.check_planes(planes, 0.05)
+    dt = time.perf_counter() - t0
+    assert got == want and dt < 5.0, (got, want, dt)
+    built = [g for gs in grids if gs for g in gs]
+    assert built  # the index was asked for (720 edges, above the switch) and built
+    assert all(g.ncx * g.ncy < cc._MAX_GRID_CELLS for g in built), [(g.ncx, g.ncy) for g in built]
+    # the same contour twice, shifted into itself (overlap through the grid of the pair)
+    plane2 = [contour(xy), contour(xy + (0.5, 0.0))]
+    got2 = cc.check_planes([plane2], 0.05)
+    assert got2 == ref.check_planes([plane2], 0.05)
+
+
+# ======================================================================================================================
+# Criterion 14: cost, each call of check_planes timed alone (inputs built before t0, one timed call per workload)
+# ======================================================================================================================
+#
+# The workloads are memory-bound and sensitive to contention: they run one after another (no xdist), and nothing else
+# heavy should run beside them. A bound is never loosened; the local times are recorded in findings.md.
+
+_BOUND_S = 5.0
+_BOUND_100_PLANES_S = 3.0
+
+
+def _timed(planes, tol=0.05):
+    t0 = time.perf_counter()
+    got = cc.check_planes(planes, tol)
+    dt = time.perf_counter() - t0
+    return got, dt
+
+
+def _limacon_n(n):
+    t = 2 * np.pi * np.arange(n) / n
+    r = 5 + 10 * np.cos(t)
+    return np.column_stack([r * np.cos(t), r * np.sin(t)])
+
+
+def _workload(name):
+    n = 100_000
+    if name == "circle_100k":
+        return [[contour(_circle(n, 50.0))]], (0, 0, 0)
+    if name == "circle_100k_curl":
+        return [[contour(_curl_dense(_circle(n, 50.0)))]], (0, 1, 0)
+    if name == "limacon_100k":
+        return [[contour(_limacon_n(n))]], (0, 1, 0)
+    if name == "square_25k_per_side":
+        return [[contour(_square_n(100.0, 25_000))]], (0, 0, 0)
+    if name == "two_circles_100k":
+        return [[contour(_circle(n, 50.0)), contour(_circle(n, 50.0, (30.0, 20.0)))]], (0, 0, 1)
+    if name == "squares_sharing_an_edge":
+        return [[contour(_square_n(100.0, 20_000)), contour(_square_n(100.0, 20_000, 100.0, 0.0))]], (0, 0, 0)
+    if name == "squares_one_into_the_first":
+        return [[contour(_square_n(100.0, 20_000)), contour(_square_n(100.0, 20_000, 99.0, 0.0))]], (0, 0, 1)
+    if name == "circles_20k_near":
+        return [[contour(_circle(20_000, 50.0)), contour(_circle(20_000, 50.01))]], (1, 0, 0)
+    raise KeyError(name)
+
+
+@pytest.mark.parametrize("name", ["circle_100k", "circle_100k_curl", "limacon_100k", "square_25k_per_side",
+                                  "two_circles_100k", "squares_sharing_an_edge", "squares_one_into_the_first",
+                                  "circles_20k_near"])
+def test_criterion_14_workload_gives_its_count_in_under_5_seconds(name):
+    planes, expected = _workload(name)
+    got, dt = _timed(planes)
+    print(f"criterion 14 {name}: {dt:.2f} s ({100 * dt / _BOUND_S:.0f} % of {_BOUND_S:g} s)")
+    assert got == expected, (name, got, expected)
+    assert dt < _BOUND_S, (name, dt)
+
+
+def test_criterion_14_the_curl_is_built_as_the_criterion_words_it():
+    """The 100k circle with the vertices within 2 mm of angle 0 replaced by the 2 mm loop at the circle's spacing."""
+    n = 100_000
+    circle = _circle(n, 50.0)
+    curl = _curl_dense(circle)
+    sp = 2 * np.pi * 50 / n
+    k = int(2 / sp) + 1
+    assert np.array_equal(curl[: n - 2 * k], circle[k:n - k])
+    assert curl[-1].tolist() == [50.0, 1.0]
+    assert len(curl) == 101_239  # findings.md (task-04): the loop adds 1,239 vertices to the 99,000 of the circle's arc
+    assert not np.any(np.all(np.abs(curl - (51.0, 0.0)) < 1e-12, axis=1))  # no vertex lands on the crossing (51, 0)
+
+
+def test_criterion_14_100_planes_of_outer_and_hole_give_nothing_in_under_3_seconds():
+    outer, hole = _circle(1000, 50.0), _circle(1000, 20.0)[::-1]
+    planes = [[contour(outer, float(z)), contour(hole, float(z))] for z in range(0, 300, 3)]
+    assert len(planes) == 100
+    got, dt = _timed(planes)
+    print(f"criterion 14 100 planes: {dt:.2f} s ({100 * dt / _BOUND_100_PLANES_S:.0f} % of {_BOUND_100_PLANES_S:g} s)")
+    assert got == (0, 0, 0), got
+    assert dt < _BOUND_100_PLANES_S, dt
