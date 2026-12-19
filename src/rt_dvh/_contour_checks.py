@@ -3,8 +3,8 @@
 Everything here works on *normalised* x/y vertex cycles (see ``normalise``) and follows the Shared terms of
 docs/specs/2026-12-18-contour-overlap-warnings.md. The primitives answer one question each about points and segments:
 squared point-to-segment distance, contact, proper crossing, winding number, strictly inside or outside. The deciders
-built on them (near-duplicate groups, self-intersection, overlap) and the per-plane entry point are added by later
-tasks.
+built on them follow: the near-duplicate groups (``near_duplicate_count``, task-03) are here; self-intersection,
+overlap and the per-plane entry point are added by later tasks.
 
 Exactness. Every decision is a comparison of float64 values computed by pinned arithmetic that the brute-force reference
 in tests/contour_reference.py repeats operation for operation: ``t = clip(((px - ax) * abx + (py - ay) * aby) / L2,
@@ -664,3 +664,159 @@ def split_points(x, other) -> np.ndarray:
     mid = ((all_t[:-1] + all_t[1:]) / 2)[same]
     extra = np.column_stack([e.ax[ek] + mid * e.abx[ek], e.ay[ek] + mid * e.aby[ek]])
     return np.vstack([samples, extra])
+
+
+# --- checked contours and exact classes ------------------------------------------------------------------------------
+
+
+@_quiet
+def ranks_and_counts(xy) -> tuple[list[int], np.ndarray]:
+    """Vertex ranks (equal for equal vertices, ordered by x then y) as plain ints, and the multiplicity of each rank.
+
+    One lexsort instead of ``np.unique(axis=0)``: the ranks equal the ``np.unique(xy, axis=0, return_inverse=True)``
+    inverse and the counts its ``return_counts``. ``xy`` has at least one row.
+    """
+    xy = _points(xy)
+    order = np.lexsort((xy[:, 1], xy[:, 0]))
+    s = xy[order]
+    new = np.empty(len(xy), dtype=bool)
+    new[0] = True
+    new[1:] = (s[1:] != s[:-1]).any(axis=1)
+    rank_sorted = np.cumsum(new) - 1
+    ranks = np.empty(len(xy), dtype=np.int64)
+    ranks[order] = rank_sorted
+    return ranks.tolist(), np.bincount(rank_sorted)
+
+
+class Checked:
+    """One checked contour: its normalised vertices, its ``Boundary`` and its bounding box (built once, kept)."""
+
+    __slots__ = ("xy", "bd", "lo", "hi", "_samples")
+
+    def __init__(self, xy: np.ndarray):
+        self.xy = xy
+        self.bd = Boundary(xy)
+        self.lo, self.hi = xy.min(axis=0), xy.max(axis=0)
+        self._samples = None
+
+    def samples(self) -> np.ndarray:
+        """The sample points (vertices and edge midpoints), computed on first use."""
+        if self._samples is None:
+            self._samples = sample_points(self.xy)
+        return self._samples
+
+
+@_quiet
+def checked_contours(plane) -> list[Checked]:
+    """The checked contours of one plane, in input order: ``normalise`` each, skipping a non-finite one."""
+    out = []
+    for c in plane:
+        xy = normalise(c)
+        if xy is not None:
+            out.append(Checked(xy))
+    return out
+
+
+@_quiet
+def exact_classes(items: list[Checked]) -> tuple[list[int], int]:
+    """(class id per contour, class count): contours with equal v0.7.0 canonical keys share a class.
+
+    The v0.7.0 pre-filter runs before any canonical key: contours are first grouped by (vertex count, sorted vertex
+    bytes), which every pair with equal keys shares, and only a group of two or more computes keys. A contour that is
+    alone in its group is its own class and gets no key.
+    """
+    groups: dict = {}
+    for k, x in enumerate(items):
+        order = np.lexsort((x.xy[:, 1], x.xy[:, 0]))
+        groups.setdefault((len(x.xy), x.xy[order].tobytes()), []).append(k)
+    cid, nxt = [0] * len(items), 0
+    for members in groups.values():
+        seen: dict = {}
+        for k in members:
+            key = _canonical_key(items[k].xy) if len(members) > 1 else k
+            if key not in seen:
+                seen[key] = nxt
+                nxt += 1
+            cid[k] = seen[key]
+    return cid, nxt
+
+
+# --- near-duplicate contours -----------------------------------------------------------------------------------------
+
+
+def near_tolerance(plane_tol_mm: float) -> float:
+    """``ntol = max(plane_tol_mm, 2 * ctol)``: the floor keeps a re-exported copy a near-duplicate at tolerance 0."""
+    return max(plane_tol_mm, 2 * _CONTACT_TOL_MM)
+
+
+def _boxes_close(lo_a, hi_a, lo_b, hi_b, ntol: float):
+    """The pre-filter: each of the four box sides differs by at most ``ntol + _SLACK_MM`` (arrays broadcast on the
+    leading axes of ``(..., 2)`` corners, so one pair or one contour against many use the same test)."""
+    pad = ntol + _SLACK_MM
+    return (np.abs(lo_a - lo_b) <= pad).all(axis=-1) & (np.abs(hi_a - hi_b) <= pad).all(axis=-1)
+
+
+def _near_distances(a: Checked, b: Checked, ntol: float) -> bool:
+    """Every sample point of each contour is within ``ntol`` of the other's boundary (squared bound, inclusive)."""
+    return within_all(a.samples(), b.bd, ntol) and within_all(b.samples(), a.bd, ntol)
+
+
+@_quiet
+def near_pair(a: Checked, b: Checked, ntol: float) -> bool:
+    """A and B are near-duplicates (the exact-class test is the caller's): box pre-filter, then the distances.
+
+    Pre-filter (``_boxes_close``, also used by ``near_duplicate_groups``): each of the four bounding-box sides of A and
+    B differs by at most ``ntol`` plus ``_SLACK_MM``. It is implied by the distance condition (a vertex of one contour
+    at each extreme lies within ``ntol`` of the other), so it only skips work, and no distance is computed for a pair
+    that fails it.
+    """
+    if not _boxes_close(a.lo, a.hi, b.lo, b.hi, ntol):
+        return False
+    return _near_distances(a, b, ntol)
+
+
+@_quiet
+def near_duplicate_groups(items: list[Checked], ntol: float) -> tuple[list[int], int]:
+    """(group label per contour, near-duplicate count) of one plane's checked contours.
+
+    The exact classes are the nodes and the near-duplicate pairs (between any members of two classes) the links; the
+    label is the connected group of the contour's class, numbered in order of first appearance, and a group of k classes
+    adds k - 1 to the count. The groups do not depend on the input order. Pairs inside one class are never tested (exact
+    copies belong to the duplicate count), nor are pairs already in one group (they cannot change the groups). Overlap
+    (task-05) skips pairs with equal labels.
+    """
+    m = len(items)
+    cid, ncls = exact_classes(items)
+    parent = list(range(ncls))
+
+    def find(u):
+        while parent[u] != u:
+            parent[u] = parent[parent[u]]
+            u = parent[u]
+        return u
+
+    if m > 1 and ncls > 1:
+        lo, hi = np.array([x.lo for x in items]), np.array([x.hi for x in items])
+        for i in range(m - 1):
+            near_box = _boxes_close(lo[i], hi[i], lo[i + 1:], hi[i + 1:], ntol)
+            for j in (np.flatnonzero(near_box) + i + 1).tolist():
+                ri, rj = find(cid[i]), find(cid[j])
+                if ri != rj and _near_distances(items[i], items[j], ntol):
+                    parent[ri] = rj
+    roots = [find(c) for c in cid]
+    label: dict[int, int] = {}
+    labels = [label.setdefault(r, len(label)) for r in roots]
+    return labels, ncls - len({find(c) for c in range(ncls)})
+
+
+@_quiet
+def near_duplicate_count(plane, plane_tol_mm: float) -> int:
+    """Near-duplicate count of one plane (a list of ``(N, 3)`` contours): ``NEAR_DUPLICATE_CONTOURS`` for the plane.
+
+    Contours with a non-finite x or y are skipped; fewer than two checked contours give 0. Exact copies are one node
+    (they count under ``DUPLICATE_CONTOURS`` only). The oversize-plane guard belongs to the caller (the entry point).
+    """
+    items = checked_contours(plane)
+    if len(items) < 2:
+        return 0
+    return near_duplicate_groups(items, near_tolerance(plane_tol_mm))[1]

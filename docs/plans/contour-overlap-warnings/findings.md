@@ -345,3 +345,81 @@ Decisions and gotchas:
 - test_contour_warnings.py covers only the enum and messages; task-06 adds the wiring tests to the same file.
 - Environment: `rt_dvh.__file__` printed the UNC form of the worktree path (U: is that share); it is inside the
   worktree.
+
+## task-03 (near-duplicate check with order-independent groups)
+
+Files: src/rt_dvh/_contour_checks.py (modified: new section at the end, module docstring line),
+tests/test_contour_checks.py (new, 92 tests), this file. Nothing else.
+
+Results: full suite 1032 passed, 2 skipped in 234 s (baseline in `## review-group-1`: 939 passed; the 93 new are the 92
+tests of the new file plus its parametrised isolation check). `ruff check src tests` and `compileall -q src` clean. No
+added line over 120 characters (counted in characters). Spike re-run alone: the 94 literal cases still equal the
+reference and every count is unchanged; times 1.02, 0.39, 0.93, 0.74, 2.14, 1.81, 0.94, 0.45 and 1.29 s (none above 43 %
+of its bound).
+
+Criterion 5 (20,000-vertex circle r 50 against r 50.01 at the same angles, tol 0.05), `near_duplicate_count` alone,
+inputs built before t0, `time.perf_counter`, five calls: count 1 every time, 0.294 (first, cold), 0.235, 0.232, 0.231,
+0.240 s against the bound of 5 s (about 5 %). No optimisation beyond the pre-approved ones was needed.
+
+New names in `rt_dvh._contour_checks` (all but `near_tolerance` and `_boxes_close` / `_near_distances` are under
+`@_quiet`):
+- `ranks_and_counts(xy) -> (list[int], ndarray)`: lexsort ranks (equal to the `np.unique(axis=0)` inverse) and counts.
+  Moved in from the spike for task-04's retrace and back-trace; nothing uses it yet.
+- `Checked(xy)`: normalised vertices `.xy`, `.bd` (a `Boundary`), bounding box `.lo`, `.hi`, and `.samples()` (cached
+  sample points). `checked_contours(plane) -> list[Checked]`: `normalise` each contour of a plane, skip non-finite ones,
+  keep input order.
+- `exact_classes(items) -> (class id per contour, class count)`: groups by (vertex count, sorted bytes) first and
+  computes `_canonical_key` only inside a group of two or more.
+- `near_tolerance(plane_tol_mm) -> float` (`max(plane_tol_mm, 2 * _CONTACT_TOL_MM)`), `_boxes_close(lo_a, hi_a, lo_b,
+  hi_b, ntol)` (the one box pre-filter, broadcasting, used by both callers), `_near_distances(a, b, ntol)`,
+  `near_pair(a, b, ntol) -> bool` (box, then `within_all` of the sample points both ways).
+- `near_duplicate_groups(items, ntol) -> (labels, count)`: label per contour = its connected group of exact classes,
+  numbered by first appearance; count = classes - groups. Pairs inside a class and pairs already in one group are not
+  tested; a vectorised box pre-filter picks the candidate partners of each contour.
+- `near_duplicate_count(plane, plane_tol_mm) -> int`: the per-plane entry for the first element of `_check_planes`.
+
+Decisions and gotchas:
+- Pairs between all members of two classes are tested (as the reference does), not one representative per class: a
+  reversed copy runs the pinned projection in the other direction, so a distance exactly at the bound could differ in
+  the last ulp. Cost is only paid when a plane holds many exact copies.
+- Exact copies are one node, so `S, S, S + 0.03` counts 1 (not 2) and `S, S + 0.03, S, reversed(S + 0.03)` counts 1.
+- The slack of the pre-filter is unobservable through counts on the tested inputs (for a vertical or horizontal edge the
+  squared distance and the box difference are the same subtraction, and the squared bound is monotone); the test pins it
+  by a spy instead: a box side off by `ntol + slack / 2` must still reach the distances, which then reject the pair.
+  The `<` for `<=` mutant of the pre-filter survives and is equivalent for the same reason (the slack is 1e-6).
+- `near_duplicate_count` does NOT apply the `_MAX_EXTENT_MM` guard: the entry point (task-05) must skip a plane wider
+  than 1000 mm before calling the deciders. It also does not check for fewer than two contours before normalising; it
+  returns 0 for fewer than two checked ones.
+- Fallback, per the group-1 lesson: the near-duplicate check queries only through `within_all`, which falls back to all
+  pairs when `_proximity_grid` returns no grid; a test patches `_MAX_GRID_SPAN_MM` to 0 with the threshold at 0 and gets
+  every literal count of criterion 1 (the index was asked for and returned none). The pre-filter and the groups use no
+  index. `_BRUTE_FORCE_MAX_EDGES` is still the only edge-count switch (a test shows it is read at call time).
+- Random test planes: 240 seeds, plane_tol_mm cycling through {0, 0.03, 0.05, 2.0}, two to five contours of at most 64
+  normalised vertices (fresh stars, loopy and lattice polygons, rotated/rounded touching sets, noisy/rolled/reversed/
+  resampled/shifted copies, circles at 8-59 vertices, point contours, copies with a vertex dropped or added, planes
+  offset by up to 300 mm). Both modes compare with `ref.check_planes(...)[0]`, computed once per seed and cached. The
+  test asserts that the reference counts 0, 1 and 2 or more all occur.
+- Mutation check of the new section (module mutated, test file run with -x): floor `ctol` instead of `2 * ctol`, no edge
+  midpoints, one direction only, count per contour instead of per class, no slack, halved pre-filter padding (in both
+  `near_pair` and the grouping loop), dropped `lo` side, dropped `hi` side, `any` for `all`, x-only box, no union, no
+  canonical key in `exact_classes`, one class for everything, only the first box candidate per contour, non-finite
+  contours not skipped: all killed; the one survivor is the equivalent `<` mutant above.
+- The new tests import `Mode`, `PTOLS` and the random contour generators from tests/test_contour_core.py (so they share
+  one definition of the two modes); a change there affects both files.
+- Environment gotchas: every `uv run` needs `UV_PROJECT_ENVIRONMENT` exported in that same command (one call without it
+  created a `.venv` on Python 3.15 in the worktree; I removed it, it was untracked and ignored). Both the Write tool and
+  a text-mode `open(..., "w")` produced CRLF in this checkout (`.gitattributes` says LF); I converted the two files with
+  `sed -i 's/\r$//'` and used `newline=""` afterwards. Check `git ls-files --eol` before committing.
+- Process note: the implementation was written before the tests; the red state was then shown by restoring the HEAD
+  module (90 failed with AttributeError, 2 reference-only pin tests passed), and the mutation checks above are the
+  evidence that the tests bite.
+
+For task-04 (self-intersection): reuse `Checked` / `checked_contours` (it holds the `Boundary` the winding fallback
+needs), `ranks_and_counts` for the smallest period and the back-trace counts, and `cc._least_rotation`; the spike's
+`smallest_period` and `winding_fallback` are still only in spike.py.
+
+For task-05 (overlap, `check_planes`): get the groups with `near_duplicate_groups(items, near_tolerance(plane_tol_mm))`
+and skip overlap pairs whose labels are equal; its count is the first element of the result, so `near_duplicate_count`
+is only the standalone form. Apply the `_MAX_EXTENT_MM` guard first, under `np.errstate`. `exact_classes` is called
+inside `near_duplicate_groups`; if task-05 also needs the class ids, call `exact_classes` once and do not compute the
+keys twice (the groups function would need a variant that takes them; none exists yet).
