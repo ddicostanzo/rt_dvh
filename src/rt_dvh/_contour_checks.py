@@ -99,6 +99,7 @@ def _canonical_key(xy: np.ndarray) -> bytes:
 # --- normalisation, edges, sample points ---------------------------------------------------------------------------
 
 
+@_quiet
 def normalise(c) -> np.ndarray | None:
     """x/y of a contour as an ``(n, 2)`` float64 copy, or ``None`` when any x or y is not finite.
 
@@ -450,12 +451,12 @@ def _crossing_any(e1: _Edges, i, e2: _Edges, j) -> bool:
         np.minimum(_d2_gather(ax, ay, e2, j), _d2_gather(bx, by, e2, j)),
         np.minimum(_d2_gather(cx, cy, e1, i), _d2_gather(dx, dy, e1, i)),
     )
-    return bool((near > _CT2).any())
+    return bool((~(near <= _CT2)).any())  # not a contact, as the spec words it (NaN is not a contact)
 
 
 @_quiet
 def proper_crossing_between(x1, x2) -> bool:
-    """Some edge of x1 properly crosses some edge of x2 (closed boxes meet, strict opposite orient signs, no contact)."""
+    """Some edge of x1 properly crosses some edge of x2: closed boxes meet, opposite orient signs, no contact."""
     e1, e2 = _boundary(x1).edges, _boundary(x2).edges
     if e1.n == 0 or e2.n == 0:
         return False
@@ -495,7 +496,11 @@ class _Rows:
 
 
 def _build_row_index(e: _Edges):
-    """Index over y for ray casts: ``None`` when there is no non-horizontal edge (or the rows are unusable)."""
+    """Index over y for ray casts, or ``None`` when no usable index exists (the caller then takes all pairs).
+
+    The row height starts at the y span over the edge count (at most ``_MAX_ROWS`` rows) and doubles until the
+    (edge, row) entries are at most ``max(_MAX_GRID_ENTRIES, 4 * edges)``, so a full-height sawtooth stays bounded.
+    """
     ylo, yhi = np.minimum(e.ay, e.by), np.maximum(e.ay, e.by)
     keep = np.flatnonzero(yhi > ylo)
     if len(keep) == 0:
@@ -503,10 +508,19 @@ def _build_row_index(e: _Edges):
     ylo, yhi = ylo[keep], yhi[keep]
     y0 = float(ylo.min())
     h = (float(yhi.max()) - y0) / max(1, min(len(keep), _MAX_ROWS))
-    if not (h > 0 and np.isfinite(h)):
-        return None
-    r0 = np.floor((ylo - y0) / h).astype(np.int64)
-    cnt = np.floor((yhi - y0) / h).astype(np.int64) - r0 + 1
+    limit = max(_MAX_GRID_ENTRIES, 4 * len(keep))
+    while True:
+        if not (h > 0 and np.isfinite(h)):
+            return None
+        r0 = np.floor((ylo - y0) / h)
+        r1 = np.floor((yhi - y0) / h)
+        if not (np.isfinite(r1).all() and float(r1.max()) < 2.0**62):
+            return None
+        r0, r1 = r0.astype(np.int64), r1.astype(np.int64)
+        cnt = r1 - r0 + 1
+        if int(cnt.sum()) <= limit:
+            break
+        h *= 2.0
     eids = np.repeat(keep, cnt)
     rows = np.repeat(r0, cnt) + (np.arange(len(eids)) - np.repeat(np.cumsum(cnt) - cnt, cnt))
     order = np.argsort(rows)
@@ -526,7 +540,8 @@ def _row_chunks(bd: Boundary, px, py):
     if bd._rows is None:
         bd._rows = _build_row_index(e) or False
     r = bd._rows
-    if not r:
+    if not r:  # no usable index: every pair, so a ray never misses an edge (horizontal edges never count)
+        yield from _all_pairs(len(px), e.n)
         return
     row = np.floor((py - r.y0) / r.h)
     sel = np.flatnonzero((row >= 0) & (row <= r.rows[-1]))

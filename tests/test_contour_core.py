@@ -555,11 +555,12 @@ def test_larger_contours_use_the_index_as_shipped_and_match_the_reference():
         assert np.array_equal(cc.split_points(x, y), ref.split_points(x, y))
 
 
-# --- far-apart collinear edges: float orient noise must not make a crossing ---------------------------------------------
+# --- far-apart collinear edges: float orient noise must not make a crossing ------------------------------------------
 
 U_SHAPE = np.array([(0, 0), (10, 0), (10, 10), (8, 10), (8, 2), (2, 2), (2, 10), (0, 10)], dtype=float)
 COMB = np.array(
-    [(0, 0), (12, 0), (12, 5), (10, 5), (10, 2), (8, 2), (8, 5), (6, 5), (6, 2), (4, 2), (4, 5), (2, 5), (2, 2), (0, 2)],
+    [(0, 0), (12, 0), (12, 5), (10, 5), (10, 2), (8, 2), (8, 5), (6, 5), (6, 2), (4, 2), (4, 5), (2, 5), (2, 2),
+     (0, 2)],
     dtype=float,
 )
 DUMBBELL = np.array(  # two lobes joined by a bridge: far-apart collinear edges on four lines
@@ -687,6 +688,48 @@ def test_grid_caps_enlarge_the_cell_without_changing_a_result(monkeypatch, what)
     for g in grids:
         assert g.ncx * g.ncy <= cc._MAX_GRID_CELLS or what == "entries"
         assert len(g.keys) <= max(cc._MAX_GRID_ENTRIES, 4 * (len(circle) + len(other))) or what == "cells"
+
+
+_ZIG = np.column_stack([np.linspace(0, 10, 70), np.where(np.arange(70) % 2, 5e-324, 0.0)])  # subnormal y range
+_FLAT = np.column_stack([np.linspace(0, 10, 70), np.zeros(70)])  # every edge horizontal
+
+
+@pytest.mark.parametrize("threshold", ["shipped", 0])
+@pytest.mark.parametrize("xy", [_ZIG, _FLAT], ids=["subnormal_rows", "all_horizontal"])
+def test_a_contour_without_a_usable_row_index_takes_every_edge(monkeypatch, threshold, xy):
+    """Row height 0 (underflow) or no non-horizontal edge: the ray casts take all pairs, never none (review group 1)."""
+    if threshold != "shipped":
+        monkeypatch.setattr(cc, "_BRUTE_FORCE_MAX_EDGES", threshold)
+    assert len(xy) > cc._BRUTE_FORCE_MAX_EDGES  # the index is chosen even as shipped
+    pts = np.array([(-1.0, 0.0), (5.0, 0.0), (-0.35, 0.0), (-0.3, 0.0), (-0.25, 0.0), (-0.05, 0.0), (3.0, 1.0)])
+    assert np.array_equal(cc.crossing_counts(pts, xy), ref.crossing_counts(pts, xy))
+    assert np.array_equal(cc.winding_numbers(pts, xy), ref.winding_numbers(pts, xy))
+    assert np.array_equal(cc.classify_points(pts, xy), ref.classify_points(pts, xy))
+
+
+def test_row_index_entries_are_capped_on_a_full_height_sawtooth(monkeypatch):
+    """Every edge of a full-height sawtooth spans every row: the rows grow until the entries fit the cap."""
+    monkeypatch.setattr(cc, "_BRUTE_FORCE_MAX_EDGES", 0)
+    monkeypatch.setattr(cc, "_MAX_GRID_ENTRIES", 500)
+    n = 400
+    x = np.linspace(0.0, 40.0, n)
+    saw = np.vstack([np.column_stack([x, np.where(np.arange(n) % 2, 30.0, 0.0)]), [(40.0, -5.0), (0.0, -5.0)]])
+    built = []
+    build = cc._build_row_index
+
+    def spy(*a, **k):
+        r = build(*a, **k)
+        built.append(r)
+        return r
+
+    monkeypatch.setattr(cc, "_build_row_index", spy)
+    rng = _rng(4401)
+    pts = np.vstack([ref.sample_points(saw), rng.uniform((-2.0, -6.0), (42.0, 31.0), size=(300, 2))])
+    assert np.array_equal(cc.crossing_counts(pts, saw), ref.crossing_counts(pts, saw))
+    assert np.array_equal(cc.winding_numbers(pts, saw), ref.winding_numbers(pts, saw))
+    assert np.array_equal(cc.classify_points(pts, saw), ref.classify_points(pts, saw))
+    assert built and all(r for r in built)
+    assert all(len(r.rows) <= max(500, 4 * len(saw)) for r in built)
 
 
 def test_cells_are_at_least_two_ctol_wide(monkeypatch):

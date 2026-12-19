@@ -160,3 +160,165 @@ meet, including ones that only touch on a cell boundary (tested on whole-number 
 far-apart family (axis-aligned and rotated, rounded and unrounded). All 94 literal cases of criteria 1-3 still match
 on the reference alone and through the spike composition: no literal count changed. Spike counts unchanged; times
 0.98, 0.38, 0.82, 0.71, 1.98, 1.79, 0.89, 0.42 and 1.25 s (all under 42 % of their bounds).
+
+## review-group-1
+
+Scope: `git diff abdb1f8..2f49382` (daf4006 spec amendment, 2f49382 task-01). Read-only review. I checked it against the
+task-01 criteria and test_approach, the spec's Shared terms and Algorithm and cost, the AGENTS.md hard constraints, and
+findings.md `## task-01`. Environment: local venv, py3.13, numpy 2.5.5, `rt_dvh.__file__` inside the worktree.
+Scratch scripts are in C:/Users/dico01/AppData/Local/Temp/1/claude/s/251000003173/scratchpad/review-g1/.
+
+What I ran:
+- `pytest tests/test_contour_core.py tests/test_duplicate_contours.py tests/test_isolation.py`: 346 passed in 79 s.
+- `ruff check src tests`: clean.
+- The spike, alone, twice: 94 of 94 literal cases equal the reference, every count is right, and every time is
+  within 10 % of the findings.md table (largest: two 100k circles 2.04 and 2.19 s; 100 planes 1.23 and 1.25 s).
+- An AST comparison: `_least_rotation` and `_canonical_key` are byte-identical to their abdb1f8 source.
+
+Edge-case probes I wrote:
+- 300 random contours at offsets 1e6 to 1e14: within_mask, winding, contact, crossing, self-crossing and split points
+  all agree across brute force, the index and the reference (0 mismatches).
+- A span above `_MAX_GRID_SPAN_MM`: the all-pairs fallback agrees with the reference.
+
+### Findings
+
+1. **BLOCKING**: src/rt_dvh/_contour_checks.py:506-507 (`_build_row_index`) and :529-530 (`_row_chunks`). When
+   the row height is unusable, the row index returns no candidates instead of falling back to all pairs. The
+   indexed path then drops real ray crossings. This breaks "a spatial index only chooses which pairs get that
+   arithmetic ... can only over-include" (module docstring) and the spec's "none of which may change a count".
+   - Trigger: `h = span / len(keep)` underflows to 0 when every non-horizontal edge has a subnormal y range, or
+     becomes inf when the y span overflows. Findings.md names only the "non-finite height" case.
+   - Failing input, finite and inside the 1000 mm guard: `zig = column_stack([linspace(0, 10, 70), where(arange(70)
+     % 2, 5e-324, 0.0)])` (70 edges, above the shipped threshold of 64).
+     - `crossing_counts([[-1, 0], [5, 0]], zig)`: brute force and reference give [70, 31], the index gives [0, 0].
+     - `classify_points` at x = -0.35, -0.30, -0.25, -0.05 on y = 0 (strict points): brute gives +1, the index gives
+       -1.
+   - It changes a count through the composition. The plane `[zig, [(-0.25, 0), (-0.25, -1), (5, -1), (5, 0)]]` gives
+     spike `check_planes` (0, 0, 0) against the reference's (0, 0, 1) (scratch exp4.py).
+   - The input is pathological, so the practical impact is nil. But this is exactly the "agree by construction"
+     property the review checks, and the task-05 criterion pins check_planes == reference.
+   - Fix: in `_row_chunks`, when `r` is falsy, `yield from _all_pairs(len(px), e.n)`, as `_build_grid` returning None
+     does.
+     - `_row_chunks` cannot tell "no non-horizontal edge" from "h unusable" (both cache `False`). Using all pairs for
+       both is correct: horizontal edges never satisfy `ay <= y < by`. A distinct sentinel would let the
+       all-horizontal case skip the work.
+     - `_all_pairs` yields each (point, edge) pair exactly once, so `_ray_counts`' crossing counts stay exact.
+   - Fix verified in scratch exp5.py, by patching `_row_chunks` this way:
+     - zig crossing counts: [70, 31] on both paths;
+     - spike plane: (0, 0, 1), equal to the reference.
+   - Add the zig case to test_contour_core.py in both modes against the reference. In the task's findings
+     follow-up, say that h == 0 by underflow triggers it too (findings.md is append-only).
+2. **WARNING**: added lines over 120 characters (counted in characters, not bytes):
+   - src/rt_dvh/_contour_checks.py:458 (the `proper_crossing_between` docstring, 121);
+   - tests/test_contour_core.py:558 (the section comment, 122);
+   - tests/test_contour_core.py:562 (the `COMB` literal, 121).
+
+   Spec criterion 18 and findings.md require at most 120 by hand (ruff does not enforce E501). Fix: rewrap the three
+   lines.
+3. **WARNING** (for task-05; task-01 is not affected): `_build_row_index` (src/rt_dvh/_contour_checks.py:497-515) caps
+   the row count (`_MAX_ROWS`) but not the number of (edge, row) entries.
+   - On a full-height sawtooth, every edge sits in every row, so entries grow as n²:
+     - 2,000 edges: 4,002,000 entries, 0.45 s;
+     - 4,000 edges: 16.0 M, 2.2 s;
+     - 6,000 edges: 36.0 M, 5.9 s (scratch exp5.py).
+   - At about 20k edges, the single `np.repeat`/`arange`/`argsort` needs about 400 M int64 entries (several GB) and
+     would raise `MemoryError`. The brute-force path is chunked: it would be slow, but it would not raise.
+   - The spec documents the row index as quadratic on sawtooth contours. But Failure handling says the checks "cannot
+     raise", and task-05 owns "check_planes never raises".
+   - Fix: cap the entries the way `_build_grid` does. Grow `h` (double it) until `sum(cnt)` is at most a constant
+     such as `_MAX_GRID_ENTRIES`. At the limit, a sawtooth gets about 2 entries per edge, and the point-edge pairs
+     then run in bounded `_expand` chunks.
+   - Alternatively, fall back to `_all_pairs` above the cap, sharing the fallback of finding 1.
+   - Add a task-05 test: a sawtooth with a patched small cap gives the reference counts.
+4. **NOTE**: timing contention. In my first spike run, the 100k circle took 3.87 s (77 % of 5 s) and the two 100k
+   circles 3.15 s (63 %). That run overlapped my own exp1.py numpy script, which was running at the same time.
+   - Alone, two runs gave 0.96 and 2.04-2.19 s, matching findings.md. The swing comes from my concurrent load, not
+     from the code.
+   - It still shows these workloads are memory-bound and contention-sensitive. Fix (task-05): keep the committed
+     timing tests serial (no xdist), and consider naming them in the PR body as contention-sensitive.
+5. **NOTE**: src/rt_dvh/_contour_checks.py:453 decides "not a contact" as `near > _CT2`, but the reference
+   (contour_reference.py:120) uses `~(near <= CT2)`. They differ when `near` is NaN.
+   - Failing input: `a = [(-1e154, -1e154), (1e154, 1e154), (1e154, -2e154)]`,
+     `b = [(-1e154, 1e154), (1e154, -1e154), (2e154, 2e154)]`. The library gives False on both paths; the reference
+     gives True.
+   - Unreachable under the 1000 mm guard: the distance overflows only for edges over about 1e154 mm.
+   - Fix: use `~(near <= _CT2)` in the library, which is the spec's literal "not a contact" (NaN is not
+     `<= ctol ** 2`).
+6. **NOTE**: daf4006 changes the reviewed spec's Proper crossing definition (closed raw-coordinate boxes must meet).
+   - It is sound. Every exact crossing satisfies the box test, and the comparisons are exact in float. It only removes
+     orient-noise crossings of far-apart collinear segments, and it is what makes brute force and the index agree.
+   - All 94 literal counts are unchanged. I confirmed this through the reference and through the spike.
+   - The plan's test_approach says the reference has "no box mask". The box is now part of the predicate, evaluated
+     for every pair, so it is not a candidate mask, which is consistent.
+   - It is an orchestrator amendment to a spec marked REVIEWED with user decisions. Fix: list it in the PR body so
+     the user sees it.
+7. **NOTE**: the `_MAX_GRID_SPAN_MM` fallback (src/rt_dvh/_contour_checks.py:259-260) is in effect a second switch
+   from the index to all pairs, outside `_BRUTE_FORCE_MAX_EDGES`.
+   - It preserves every count: all pairs is complete. I checked one input above 1e7 mm against the reference.
+   - It is unreachable behind the 1000 mm guard. It is acceptable as written, provided tasks 03-05 treat it as a
+     guard and not as a tunable.
+   - No fix needed. Findings.md already raises it.
+8. **NOTE**: `normalise` (src/rt_dvh/_contour_checks.py:102) is the one public primitive that is not wrapped in
+   `_quiet`, although criterion 8 says "all primitives run under np.errstate". It cannot warn as written: `isfinite`
+   runs before any comparison, and `+ 0.0` on inf or NaN raises no FP flag.
+   - Fix (optional): add `@_quiet` for uniformity.
+
+### Criteria check (task-01)
+
+- Module private, imports stdlib, numpy and rt_dvh.constants only; `__all__` and PUBLIC_API unchanged;
+  test_isolation.py unchanged and passing: holds.
+- `_CONTACT_TOL_MM = 0.02` is private in constants.py: holds.
+- Move of `_least_rotation` and `_canonical_key`: holds.
+  - Byte-identical source; one `np.unique` call through the `np` attribute.
+  - `_count_duplicates` stays in compute.py; the import-back carries the exact `noqa` comment.
+  - test_duplicate_contours.py passes unchanged, so v0.7.0 behaviour is preserved.
+- Shared-terms primitives: hold.
+  - Normalisation, sample points and the pinned clamped squared distance.
+  - Contact as a vertex within ctol of an edge. Equivalent to the four-distance definition; the reference implements
+    the four-distance form independently.
+  - Proper crossing (with the amended box test), half-open signed winding, and even-odd strict classification at
+    ctol.
+- Index against reference, at least 200 inputs per primitive, shipped and with the threshold patched to 0, using the
+  ntol values for the four plane_tol_mm: holds on the random tests.
+  - By construction, it holds with one exception, finding 1.
+  - Grid padding is tol + 1e-6, and the cells, rows and points use one frame with a monotone floor, so the grid only
+    over-includes. Crossing candidates use unpadded closed boxes, and the box test is in the kernel.
+  - Row lookup uses the closed y range, a superset of the half-open predicate. Repeated pairs do not double-count:
+    each edge appears once per row and each point maps to one row.
+  - Caps: at most (side + 1)^2 < 2^26 cells, and doubling stops once each box fits in at most 4 cells.
+  - The early stops (`within_any`, `within_all`, `_crossing_any` per chunk, `inside_and_outside`) only end
+    existence queries.
+- Reference independence: holds. contour_reference.py implements contact (four distances), crossing (full
+  matrix), winding, split points (per-edge loop) and the deciders independently of the library's structure. It
+  shares only the pinned arithmetic (by design), the v0.7.0 normalisation (a copy, by design) and `_canonical_key`
+  (the spec defines exact classes by it). It reproduces every literal count of criteria 1-3 and the tol-0 floor
+  cases.
+- Point contour (n == 1): no edge, so no contact and no crossing. For distances, its boundary is its point. Library
+  and reference agree, as the spec's "no edge when n == 1" requires.
+- Spike: holds.
+  - Rule order follows fast2; the curl and 100-plane inputs are built exactly as specified.
+  - All bounds are met with only the pre-approved optimisations, and every time is recorded in findings.md, with none
+    above 60 % in an isolated run.
+  - The pre-change suite time is recorded (181 s warm).
+- No logging, file writes or RuntimeWarning, and no numpy API newer than 2.1 (the `np.unique` inverse is
+  `.ravel()`-ed): holds (finding 8 is cosmetic).
+
+Verdict: BLOCKING (1)
+
+### review-group-1 fixes (orchestrator)
+
+- Finding 1 (BLOCKING), fixed as a class ("an index that cannot be built must fall back to all pairs, never to none").
+  `_row_chunks` takes all pairs when `_build_row_index` returns None: no non-horizontal edge, h == 0 by underflow, or
+  a non-finite row. Horizontal edges never satisfy the half-open rule, so the counts stay exact.
+- Finding 3 (WARNING), fixed in the same place. `_build_row_index` doubles the row height until the (edge, row) entries
+  are at most `max(_MAX_GRID_ENTRIES, 4 * edges)`, as `_build_grid` does, so a full-height sawtooth stays bounded.
+- New tests, red before the fix: `test_a_contour_without_a_usable_row_index_takes_every_edge` (the zig and an
+  all-horizontal contour, both thresholds) and `test_row_index_entries_are_capped_on_a_full_height_sawtooth`.
+- Finding 2: the three long lines are rewrapped. Finding 5: `~(near <= _CT2)`, as in the reference. Finding 8:
+  `normalise` is under `@_quiet`.
+- Finding 4: an A/B spike run (with and without the fix, run alone) matched within about 0.3 s. A first run straight
+  after pytest showed 60-75 % on three workloads, so the timings are contention-sensitive. Task-05 keeps its timing
+  tests serial, and the PR body names them.
+- Findings 6 and 7: no change. The spec amendment (daf4006) goes in the PR body.
+- Verification: 351 targeted tests pass, the full suite has 939 passed and 2 skipped with DVH_GOLDEN_EXACT=1, and ruff
+  is clean. The spike's 94 literal cases equal the reference and all counts are as expected.
