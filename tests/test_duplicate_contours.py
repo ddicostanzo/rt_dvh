@@ -318,6 +318,7 @@ class TestWarningType:
         assert WarningCode.DUPLICATE_CONTOURS.value == "duplicate_contours"
         assert [c.name for c in WarningCode] == [
             "CONTOURS_DROPPED", "PARTIAL_GRID_COVERAGE", "METRICS_WITHOUT_VALUE", "DUPLICATE_CONTOURS",
+            "NEAR_DUPLICATE_CONTOURS", "SELF_INTERSECTING_CONTOURS", "OVERLAPPING_CONTOURS",
         ]
 
     @pytest.mark.parametrize("n", [0, 1, 2, 17])

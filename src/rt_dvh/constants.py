@@ -18,6 +18,8 @@ _MAX_HIST_BINS = 10_000_000  # largest dose histogram (bins per cGy x max dose);
 _MIN_SAMPLE_MM = 0.05  # smallest in-plane sample spacing compute_dvh accepts (mm); bounds samples per mm of extent
 _MAX_EXTENT_MM = 1000.0  # largest in-plane contour extent compute_dvh accepts (mm, per axis); no patient structure
 #                          spans 1 m, so this only rejects corrupt coordinates, whatever the sample_mm
+_CONTACT_TOL_MM = 0.02  # contour contact tolerance (mm), fixed and not plane_tol_mm: edges closer than this touch,
+#                       never cross; absorbs float and DICOM 0.01 mm rounding (private, used by _contour_checks)
 
 
 if __name__ == "__main__":
