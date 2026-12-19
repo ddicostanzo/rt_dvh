@@ -1513,3 +1513,38 @@ Verdict: PASS (no BLOCKING)
 - Deferred to the PR's hardening issue and named in the PR body: NOTE 1 (full checks before a later global
   ValueError), NOTE 3 (a NaN z merges planes, inherited from v0.7.0), NOTE 5 (compare the accumulator histogram) and
   NOTE 6 (a pre-existing overflow RuntimeWarning in the extent subtraction).
+
+## task-07 (README Conventions rows, CHANGELOG and v0.8.0 release metadata)
+
+Files: README.md, CHANGELOG.md, src/rt_dvh/__init__.py (and this section).
+
+Decisions:
+- `__version__` is "0.8.0"; the README install line is `@v0.8.0` (grep: no `@v0.7.0` left). `uv.lock` carries no
+  version for the editable project, so it is untouched and `uv sync --locked` still works.
+- Three README rows follow Duplicate contours: Near-duplicate, Self-intersecting, Overlapping. Each holds the
+  definition, the count, the even-odd effect for extrude/legacy and interpolate (the wording of the Duplicate row),
+  "Results are not changed", the documented limits, and the warning name and where it is reported. The per-plane guard
+  is worded "a plane whose finite contours span more than 1000 mm in x or y is not checked" and says it is a span
+  limit, not an offset limit. The same-direction keyhole is in the Self row, the large `plane_tol_mm` effect in the
+  Near-duplicate row (with a pointer from the other two), and the cost limits (clustered tiny edges, sawtooth rows)
+  in the Self row.
+- The Duplicate row's "traces its polygon twice" limit now says "not counted here (see Self-intersecting contours)".
+- CHANGELOG `[0.8.0]` (2026-12-19): Added (three warnings, `ctol`, where reported) and **Numeric changes** (new
+  warnings incl. `DVHSkip` and `MetricParseError`; shapes that overlap without nesting, such as `_shape_b`, now warn; no
+  dose, volume or metric change; golden corpus unchanged; README rows; py_o3 must re-check its adapter goldens).
+- The README rows use plain words for the spec's names (`sq`, `KEY_SAME`) where a reader has no spec; `KEY_SAME` is
+  kept once, as "(`KEY_SAME` in the spec)".
+
+Checks: full suite 1533 passed, 2 skipped (py3.13, numpy 2.5.5); test_packaging passed (2 tests, not skipped);
+`DVH_GOLDEN_EXACT=1` on test_golden_core.py 18 passed; ruff clean; awk length check on `git diff main -- src tests`:
+0 added lines over 120.
+
+Lowest-direct (throwaway venv, `uv pip install --resolution lowest-direct -e ".[dev]"`, uv.lock untouched): numpy 2.1.0,
+pydicom 3.0.0, pytest 7.0.0, ruff 0.8.0; full suite 1533 passed, 2 skipped in 254 s. The venv is deleted.
+
+Gotchas:
+- The full suite takes about 4.5 minutes here, past the 120 s foreground timeout: run it in the background.
+- The lowest-direct run prints 19,518 DeprecationWarnings (pytest 7.0.0's assertion rewriter uses `ast.Str` on
+  py3.13); they come from the pinned minimum pytest, not from the library.
+- `rt_dvh.__file__` resolves to the UNC form of the worktree path (`\\osumc.edu\dfs\...`), which is inside the
+  worktree.

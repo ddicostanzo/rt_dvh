@@ -6,6 +6,55 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.8.0] - 2026-12-19
+
+Warnings for near-duplicate, self-intersecting and overlapping contours on one plane (Refs #44).
+
+### Added
+- `WarningCode.NEAR_DUPLICATE_CONTOURS`, `SELF_INTERSECTING_CONTOURS` and `OVERLAPPING_CONTOURS`, declared after
+  `DUPLICATE_CONTOURS` in that order, each with a `DVHWarning` message that holds the count and fixed words only.
+  Under the even-odd fill a region covered an even number of times drops out: that is intended for holes, and wrong
+  when contours nearly coincide, retrace themselves or overlap without nesting. These warnings only report; nothing is
+  repaired or removed.
+- `NEAR_DUPLICATE_CONTOURS`: two contours on a plane (as grouped by `plane_tol_mm`) that are not exact duplicates and
+  whose sample points (vertices and edge midpoints) are all within `ntol` = max(`plane_tol_mm`, 0.04 mm) of the other's
+  boundary, inclusive. Direction, start vertex and vertex count do not matter. The exact classes are the nodes and the
+  near-duplicate pairs the links of a graph, and each connected group of k classes adds k - 1 (two noisy copies give 1,
+  three give 2, in any input order). Exact copies count only under `DUPLICATE_CONTOURS`.
+- `SELF_INTERSECTING_CONTOURS`: a contour with at least 3 distinct vertices that retraces itself (its vertex cycle
+  repeats a shorter one), is traced forward and then back, has two non-adjacent edges that cross properly, or fails a
+  winding-number check at probe points beside its edges (that covers densely sampled loops, a second pass shifted by
+  noise, and a keyhole whose hole runs in the same direction as its outer). `count` is the number of such contours,
+  each copy counted.
+- `OVERLAPPING_CONTOURS`: a pair of contours (different near-duplicate groups) with a proper crossing, or in contact
+  with one reaching both strictly inside and strictly outside the other (contact sample points are split at the other
+  contour's vertices). Holes nested in their outer, islands in holes, disjoint islands and islands sharing an edge or a
+  corner are silent. `count` is the number of pairs i < j on a plane, every copy counted. Each pair lands in at most one
+  of exact duplicate, near-duplicate and overlap, in that order of precedence.
+- Contact tolerance `ctol` = 0.02 mm, a fixed private constant (not exported, independent of `plane_tol_mm`), absorbs
+  float and DICOM decimal rounding: a contact shallower than that is silent.
+- Detection runs in `compute_dvh` right after the `DUPLICATE_CONTOURS` check, in a new private module with a spatial
+  edge index, so clean input stays near-linear. A plane whose finite contours span more than 1000 mm in x or y is not
+  checked (`compute_dvh` still raises its extent `ValueError`). Not detected: partial retraces, one contour entirely
+  inside another meant as a second island, overlaps no deeper than `ctol`; see README Conventions for all limits.
+- Where they are reported: after `DUPLICATE_CONTOURS` and before `PARTIAL_GRID_COVERAGE` in `DVHResult.warnings`, in
+  every `DVHSkip` returned after the planes are grouped, and in `MetricParseError.warnings`. py_o3 needs no code
+  change: it logs every warning through `.message`.
+- `DVHWarning.message` has an explicit branch for each new code.
+
+### Numeric changes
+- New warnings: an input with near-duplicate, self-intersecting or overlapping contours on a plane now returns
+  `NEAR_DUPLICATE_CONTOURS`, `SELF_INTERSECTING_CONTOURS` or `OVERLAPPING_CONTOURS` for the same input. `DVHSkip` (after
+  grouping) and `MetricParseError` carry them too. Inputs that were silent before can now warn: for example shapes
+  that overlap without nesting, such as `_shape_b` in the test suite (a hole that crosses its star outer), now carry
+  `OVERLAPPING_CONTOURS`.
+- No dose, volume or metric changes: the contours still combine under the even-odd fill as before. The golden corpus
+  is unchanged and no golden input trips a new check.
+- README Conventions gains the Near-duplicate contours, Self-intersecting contours and Overlapping contours rows, and
+  the Duplicate contours row now points to the Self-intersecting row for a contour that traces its polygon twice.
+- py_o3 must re-check its adapter goldens (they hold log lines) when it bumps its pin to v0.8.0: any of its inputs
+  that trips a new warning gains a log line.
+
 ## [0.7.0] - 2026-12-17
 
 A warning for exact duplicate contours on one plane (Refs #18).
