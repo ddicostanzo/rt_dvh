@@ -34,12 +34,12 @@ Warnings for near-duplicate, self-intersecting and overlapping contours on one p
 - Contact tolerance `ctol` = 0.02 mm, a fixed private constant (not exported, independent of `plane_tol_mm`), absorbs
   float and DICOM decimal rounding: an overlap no deeper than that is silent.
 - Detection runs in `compute_dvh` right after the `DUPLICATE_CONTOURS` check, in a new private module with a spatial
-  edge index. The cost grows linearly with vertices and contours, but each contour costs about 2 ms and each pair of
-  touching contours a few ms more (1,000 edge-sharing 1 mm squares on one plane take about 4.5 s; a 2,000-vertex
-  outline on 100 planes about 1 s). A plane whose finite contours span more than 1000 mm in x or y is not checked
-  for these three (`compute_dvh` then raises its extent `ValueError` unless the structure is skipped first). Not
-  detected: partial retraces, one contour entirely inside another meant as a second island, overlaps no deeper than
-  `ctol`; see README Conventions for all limits.
+  edge index. The cost grows linearly with vertices and contours, but each contour costs roughly 0.5 to 2 ms and each
+  pair of touching contours about 1 ms more (1,000 separate 1 mm squares on one plane take about 0.7 s, edge-sharing
+  ones about 4.6 s; a 2,000-vertex outline on 100 planes about 1 s). A plane whose finite contours span more than
+  1000 mm in x or y is not checked for these three (`compute_dvh` then raises its extent `ValueError` unless the
+  structure is skipped first). Not detected: partial retraces, one contour entirely inside another meant as a second
+  island, overlaps no deeper than `ctol`; see README Conventions for all limits.
 - Where they are reported: after `DUPLICATE_CONTOURS` and before `PARTIAL_GRID_COVERAGE` in `DVHResult.warnings`, in
   every `DVHSkip` returned after the planes are grouped, and in `MetricParseError.warnings`. py_o3 needs no code
   change: it logs every warning through `.message`.

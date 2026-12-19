@@ -1959,3 +1959,18 @@ Verdict: BLOCKING (1)
   were in commits already pushed to the PR branch, so they stay visible in PR #45's commit history (the repo is public).
 - **I-3, I-4, I-5, I-7 and S-1 are fixed here.** I-8: the PR is retitled with `(#45)`. I-2: the deferred list is filed
   as one hardening issue and linked from the PR body.
+
+### review-loop-pass-1 correction (orchestrator)
+
+- These timings were measured without the profiler (min of 3 runs). They replace the profiled per-pair figures above,
+  which cProfile inflated:
+  - 1,000 separate 1 mm squares on one plane: 0.66 s (about 0.7 ms per contour);
+  - 1,000 edge-sharing squares: 4.59 s, so about 1.0 ms per touching pair (3,811 pairs);
+  - `self_intersects` alone on the 1,000 squares: 0.46 s.
+- The README and CHANGELOG cost sentences now use these numbers.
+- The benchmark scripts are in prototype/many_contours/: many.py (through compute_dvh), prof.py (scaling and profile),
+  body.py (realistic structures) and sep.py (separate against touching). They are the red benchmark for any later
+  optimisation.
+- Why no optimisation was attempted: criterion 14 and the Algorithm and cost section never bounded contours per plane,
+  so this is a spec gap. Any count-neutral fix batches the pair checks across contours, which is a design change, not
+  a review fix. The decision is the user's.
