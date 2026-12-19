@@ -354,14 +354,14 @@ class TestSkipsCarryTheWarnings:
         assert res == DVHSkip(SkipReason.NO_SLAB_THICKNESS, (DVHWarning(OVER, count=1),))
 
     @every_mode
-    def test_no_slab_thickness_with_every_geometry_code(self, mode):
+    def test_no_slab_thickness_with_duplicate_self_and_overlap_codes(self, mode):
         s = _square(0, 0, 10)
         contours = [_poly(s, 6.0), _poly(s, 6.0), _poly(BOWTIE, 6.0), _poly(RECT_A, 6.0), _poly(RECT_B, 6.0)]
         res = compute_dvh(contours, _grid([6.0]), **MODE_KW[mode])
-        assert isinstance(res, DVHSkip) and res.reason is SkipReason.NO_SLAB_THICKNESS
-        assert [w.code for w in res.warnings][:1] == [DUP]
-        assert _codes(res.warnings) == sorted(_codes(res.warnings), key=[DUP, NEAR, SELF, OVER].index)
-        assert SELF in _codes(res.warnings) and OVER in _codes(res.warnings)
+        assert res == DVHSkip(
+            SkipReason.NO_SLAB_THICKNESS,
+            (DVHWarning(DUP, count=1), DVHWarning(SELF, count=1), DVHWarning(OVER, count=4)),
+        )
 
     @every_mode
     def test_no_samples_with_a_self_retracing_contour(self, mode):

@@ -737,7 +737,8 @@ def compute_dvh(
     warnings: list[DVHWarning] = []
     if (duplicates := _count_duplicates(planes)):  # warn only: the fill below is unchanged
         warnings.append(DVHWarning(WarningCode.DUPLICATE_CONTOURS, count=duplicates))
-    near_duplicates, self_intersecting, overlapping = _check_planes(planes, plane_tol_mm)  # warn only, never raises
+    # warn only; never raises on grouped (N, 3) float contours
+    near_duplicates, self_intersecting, overlapping = _check_planes(planes, plane_tol_mm)
     for code, count in (
         (WarningCode.NEAR_DUPLICATE_CONTOURS, near_duplicates),
         (WarningCode.SELF_INTERSECTING_CONTOURS, self_intersecting),

@@ -1306,3 +1306,210 @@ Gotchas:
   deleted it
   at once (it is git-ignored and was never in the tree). Always export the variable in the same command.
 - An exact retrace `vstack([sq, sq])` is the cheap input for a NO_SAMPLES skip that carries SELF_INTERSECTING.
+
+## review-group-5
+
+Scope: task-06, `git diff 8e8fff6..918ca8c` (compute.py, the `check_planes` docstring, tests/test_contour_warnings.py,
+findings.md). Review only: no edits. The worktree is clean (`git status --porcelain` is empty). `rt_dvh.__file__` is in
+the worktree (its UNC form), and the venv is the scratch venv on py3.13.4.
+
+### What was checked and how
+
+- **Full suite with a recorder.** A pytest plugin in the scratch dir (`-p g5rec`, not committed) wrapped
+  `rt_dvh.compute._check_planes`. It logged every non-zero result per test node and the per-file durations.
+  Result: 1533 passed, 2 skipped, in 272.6 s.
+- **Two probe scripts.** They ran edge inputs through `compute_dvh` twice, with the real check and with
+  `_check_planes` patched to `(0, 0, 0)`, and compared the outcomes.
+- **Code reading.** The validation order in `compute_dvh`, the docstrings, and an awk check on the added line lengths.
+
+### Criteria (plan task-06)
+
+1. **Call once (criterion 9): holds.**
+   - compute.py:740 calls `_check_planes(planes, plane_tol_mm)` once, straight after the single `_count_duplicates`
+     (738). The planes are the `_group_planes` output, which contains only float64 contours with 3 or more rows.
+   - Every parameter check, including the histogram parameters through `DoseAccumulator`, the `TypeError` and
+     `NO_CONTOURS`, returns or raises before line 736.
+   - Spy tests cover these paths: the default path in all 3 modes, `NO_SLAB_THICKNESS`, `NO_SAMPLES`, `OUT_OF_GRID`,
+     `MetricParseError`, the later extent raise, `NO_CONTOURS`, 7 parameter errors and `TypeError`.
+   - `planes is dup_calls[0]` proves the check gets the same grouped list. The v0.7.0 `_count_duplicates` spies pass
+     unchanged.
+2. **Order and emission: holds.**
+   - The list is built in the order DUP, NEAR, SELF, OVER (737-747). PARTIAL (793) and METRICS (803) are appended
+     later.
+   - Each skip after grouping, and `exc.warnings`, takes `tuple(warnings)` at its own point, so the order holds
+     everywhere.
+   - `if count:` emits a code only when its count is above 0. A monkeypatch test pins `(0, 0, 0)`, `(0, 5, 0)`, ...
+     and `(2, 3, 4)` with literal lists.
+   - Messages: `test_each_new_code_with_its_count_and_fixed_message` compares the spec's three literal strings
+     character for character.
+3. **Criterion 4: holds.** The test covers 3 inputs × 3 modes.
+   - All 8 scalar fields of `DVHResult` are compared with `==`: min, max, mean, stdev, median, `in_grid_fraction`,
+     `total_volume_cc` and `in_grid_volume_cc`. So are the full `metrics` dict, with 6 objectives including a
+     `None`, and `accumulator.total_volume_cc`.
+   - Fresh float64 arrays go into each run, so an in-place mutation by the check would show up. `np.asarray` does not
+     copy float64, so the fill sees the same arrays the check saw.
+   - See NOTE 5.
+4. **Criteria 5-8: hold.**
+   - `_combined()` gives `[DUP, NEAR, SELF, OVER, PARTIAL, MISSING]` in all 3 modes, and `MetricParseError` gives the
+     same list without MISSING.
+   - `NO_SLAB_THICKNESS` (single plane, single-frame grid, overlapping pair), `NO_SAMPLES` (exact retrace → SELF) and
+     `OUT_OF_GRID` (OVER; NEAR+SELF) each carry new codes.
+   - Gap: no skip test has all four geometry codes in one input. See NOTE 4.
+5. **Criterion 12: holds on its literal inputs.**
+   - Both inputs are tested: the 720-vertex circle with x = 1e7, and 1e200. Each runs under
+     `warnings.simplefilter("error")` with a 5 s `perf_counter` bound and an exact-text check.
+   - The per-plane guard in `check_plane` comes before every decider, so a corrupt vertex on a dense plane costs only
+     `checked_contours` (O(n)). For the case where the corrupt vertex is on a *different* plane, see NOTE 1.
+6. **Criterion 13: holds.**
+   - `build_rtstruct` → `dcmread` → `read_contours`, with `dropped == 0` and no warnings, then `OVERLAPPING_CONTOURS`
+     with count 1.
+   - The file is written to `tmp_path`, and the ROI name is `SYNTHETIC_ROI`. The phantom uses `SYNTHETIC_` patient
+     identifiers.
+7. **Criterion 16 and the golden corpus: confirmed independently.**
+   - The recorder over the **whole** suite found non-zero `_check_planes` results only in test_contour_warnings.py
+     (49 nodes, all intended) and test_shape_interp.py.
+   - test_shape_interp.py had exactly the author's 11 nodes, all `(0, 0, k)`:
+     - `[0.5]`, `[0.4]`, `at_1.5`, `above_1.5`, `within_tol`, `centre_on_plane`, `neighbour_test_6mm`,
+       `test_repeated_vertices...` and `TestBand::...` have overlap 1;
+     - `uneven` has 2;
+     - `neighbour_test_two_pieces` has 3.
+   - No other test file, test_golden_core.py included, makes a call with a non-zero result. No call happened outside
+     a test (no `null` key).
+   - The author's claim was limited to test_shape_interp.py. It now holds for the whole suite. None of the 11 asserts
+     on warnings.
+   - test_contour_checks.py and test_contour_core.py call the helpers directly, so their inputs are covered by their
+     own expected counts, not by this recorder.
+8. **Docstrings: hold.**
+   - Updated: the module warnings paragraph, `DVHWarning.count` (group-2 NOTE 1), `DVHResult.warnings`,
+     `DVHSkip.warnings`, and the `compute_dvh` Returns and Raises sections. Each matches the behaviour, and the order
+     wording is right.
+   - The `check_planes` caller contract is added (group-4 NOTE 2).
+   - No added line in the diff is over 120 characters (awk check, CR stripped).
+9. **Wall time: the attribution is right.**
+   - Per-file call durations in my run sum to 248.3 s: test_contour_checks.py 55.1 s, test_contour_core.py 52.2 s,
+     test_contour_warnings.py 0.8 s.
+   - Without the first two, the sum is 141.0 s. About 24 s more is collection and import overhead, which per-test
+     durations do not include.
+   - The growth over task-01's 181 s is therefore the two new helper test files, about 107 s. The wiring and
+     test_contour_warnings.py add about 1 s.
+   - The like-for-like 176 s against 181 s is consistent with this. The 50 % rule trips only on the raw number, as
+     findings.md reports.
+10. **The changed expectation is legitimate.**
+    - `(DVHWarning(code, count=1), *plain.warnings)` at tests/test_contour_warnings.py:419 is what the spec requires:
+      the geometry codes come before PARTIAL and METRICS. The old `plain.warnings + (code,)` would have put the new
+      code after METRICS_WITHOUT_VALUE, against the premise order.
+    - `TestOrder` and `TestEmission` pin the order with literal lists that do not depend on this expression. The
+      test therefore does not pass for the wrong reason.
+    - Its other assertion, `code in warned` / `code not in plain`, proves that the real check fires in each case.
+
+### Findings
+
+No BLOCKING. No WARNING.
+
+- **NOTE 1: expensive checks on input that is about to be rejected.**
+  - Where: compute.py:740 against compute.py:758-764.
+  - The guard in `check_plane` works per plane, but `compute_dvh`'s finite and extent checks cover all contours
+    together and run after the check. A dense plane within 1000 mm is therefore fully checked before the
+    `ValueError`.
+  - Measured with the criterion-14 workload (two 100k circles offset (30, 20) on one plane, with the real check
+    against the check patched to `(0, 0, 0)`):
+    - plus a 10 mm square at x = 1200 on another plane: 2.10 s against 0.06 s, then "contours span more than
+      1000 mm";
+    - plus a NaN contour on the dense plane: 2.07 s against 0.07 s, then "finite".
+  - The cost is the same as for a valid input of that size, and it is bounded per plane by criterion 14. The spec's
+    Failure handling fixes the order ("the checks run earlier"), and criterion 12's literal inputs all trip the
+    per-plane guard. So no criterion fails.
+  - Fix: none in this run. Moving the global finite and extent checks before line 736 would turn the
+    `NO_SLAB_THICKNESS` skip of a corrupt single-plane, single-frame input into a raise. That is a behaviour change.
+    File it as deferred and mention it in the PR body.
+- **NOTE 2: `_check_planes` can raise on input outside its contract.**
+  - Where: `_contour_checks.py:115` (`normalise`), reached from the compute.py:740 call, whose comment says
+    "never raises".
+  - Input: `compute_dvh` with `(N, 3, 1)` contours. It used to raise `TypeError: only 0-dimensional arrays ...`
+    further down. It now raises `ValueError: could not broadcast input array from shape (3,1) into shape (3,)`
+    inside the check.
+  - The input is junk either way and is still rejected. Only the exception type and its numpy text change, and the
+    input breaks the `(N, 3)` contract the docstring states.
+  - Fix: either change the comment to "warn only; never raises on (N, 3) float input", or have `checked_contours` skip
+    any contour with `ndim != 2` or fewer than 2 columns. Deferrable.
+- **NOTE 3: a NaN z merges planes.** This gap is inherited from v0.7.0.
+  - Input: `[nz, A@z6, B@z9]`, where `nz` is a 4 mm square with every z NaN and A, B are the 10 mm squares offset by
+    (5, 3).
+  - `_group_planes` puts all three on one plane, `[[nan, 6.0, 9.0]]`. The result is an `OUT_OF_GRID` skip that now
+    carries a spurious `OVERLAPPING_CONTOURS` 1, for contours on different planes.
+  - `DUPLICATE_CONTOURS` behaves the same way in v0.7.0: with `[nz, A@6, A@9]`, DUP is 1 both with and without the
+    new check. `compute_dvh` validates only x and y for finiteness.
+  - Fix: defer. A z finiteness check is a separate change and would be a numeric change of its own.
+- **NOTE 4: one test name overclaims.**
+  - Where: tests/test_contour_warnings.py:357, `test_no_slab_thickness_with_every_geometry_code`.
+  - The input has no near-duplicate. In all 3 modes the actual tuple is
+    `(DUP, 1), (SELF, 1), (OVER, 4)`, and the test pins neither the counts nor NEAR.
+  - No skip test has all four geometry codes in one input. Criterion 7 needs only "at least one new code", so it is
+    still met.
+  - Fix: build the input from `_combined()[:-1]` (plane z = 6 only) on `_grid([6.0])`, and assert
+    `res == DVHSkip(NO_SLAB_THICKNESS, (DUP 1, NEAR 1, SELF 1, OVER 1))`. Or rename the test and pin the tuple
+    above.
+- **NOTE 5: optional hardening for criterion 4.**
+  - Where: tests/test_contour_warnings.py:420.
+  - The accumulator is compared only through `total_volume_cc`. Comparing its histogram arrays too would also cover
+    the curve.
+  - The 8 scalar fields and `metrics` already meet the criterion as worded.
+- **NOTE 6: pre-existing, not part of this change.**
+  - Where: compute.py:760, `extent = allxy.max(axis=0) - (x0, y0)`.
+  - Input: a contour holding x = +1.7e308 and x = -1.7e308. The subtraction overflows and emits
+    `RuntimeWarning: overflow encountered in subtract`, both with and without the new check.
+  - Criterion 12 names only 1e7 and 1e200, which pass.
+  - Fix: defer. For example, wrap the extent computation in `np.errstate(over="ignore")`. Its `isfinite` check
+    already turns the overflow into the "finite" error.
+- **NOTE 7: one docstring is imprecise.**
+  - Where: the `check_planes` docstring in `_contour_checks.py`.
+  - It says "a plane spanning more than `_MAX_EXTENT_MM`". `check_plane` measures that span over the plane's finite
+    (checked) contours only.
+  - Fix: write "a plane whose finite contours span more than ...". The task-07 README row should use the same
+    wording, as group-4 NOTE 2 already asks.
+
+### Still owed by task-07 (README, CHANGELOG, version)
+
+- `__version__ = "0.8.0"`, and the README install line `@v0.8.0` with no `@v0.7.0` left (grep). test_packaging.py
+  must pass.
+- README Conventions needs three rows after Duplicate contours: Near-duplicate, Self-intersecting and Overlapping
+  contours. Each row needs:
+  - the definition: ctol 0.02 mm, ntol = max(plane_tol_mm, 0.04 mm), sample points, groups, retrace, back-trace,
+    proper crossing, the winding fallback (including the shifted second pass and KEY_SAME), and contact sample points;
+  - the count;
+  - the even-odd effect for each shape;
+  - "results are not changed";
+  - the documented limits: the same-direction keyhole, the effect of a large `plane_tol_mm`, the cost limits, and the
+    per-plane span guard worded over finite contours (NOTE 7).
+- The Duplicate contours row's "traces its polygon twice" limit must point to the Self-intersecting row.
+- CHANGELOG `[0.8.0]`:
+  - **Added**: the three warnings and their definitions.
+  - **Numeric changes**: three new warnings for the same input, also carried by `DVHSkip` after grouping and by
+    `MetricParseError`; no dose, volume or metric change; the golden corpus is unchanged; the README Conventions
+    rows.
+  - A note that py_o3 must re-check its adapter goldens (log lines) when it bumps its pin.
+- Criterion 15: `DVH_GOLDEN_EXACT=1` on test_golden_core.py, on py3.13 with the locked numpy.
+- Checks: `ruff check src tests`; the full suite; the awk check that every added line of `git diff main` in src/ and
+  tests/ is at most 120 characters, CR stripped.
+- One full-suite run in a throwaway lowest-direct venv (numpy 2.1).
+- PR body:
+  - the criterion-14 local times table;
+  - the CI-risk list (group-4 WARNING 1);
+  - the extra short-circuits for the user to acknowledge;
+  - the raw wall-time finding: 1.59 x, attributed to test_contour_checks.py and test_contour_core.py, confirmed
+    above;
+  - the 11 `_shape_b` runs (criterion 16);
+  - the deferred NOTEs 1-3 and 6 of this review;
+  - "Refs #44", with no closing keyword.
+
+Verdict: PASS (no BLOCKING)
+
+### review-group-5 decisions (orchestrator)
+
+- Fixed here:
+  - NOTE 2: the call-site comment now reads "never raises on grouped (N, 3) float contours".
+  - NOTE 4: the test is renamed and pins the exact skip `(DUP 1, SELF 1, OVER 4)`.
+  - NOTE 7: the check_planes docstring says "a plane whose finite contours span more than".
+- Deferred to the PR's hardening issue and named in the PR body: NOTE 1 (full checks before a later global
+  ValueError), NOTE 3 (a NaN z merges planes, inherited from v0.7.0), NOTE 5 (compare the accumulator histogram) and
+  NOTE 6 (a pre-existing overflow RuntimeWarning in the extent subtraction).
