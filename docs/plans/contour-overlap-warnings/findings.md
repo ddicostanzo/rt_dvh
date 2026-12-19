@@ -423,3 +423,161 @@ and skip overlap pairs whose labels are equal; its count is the first element of
 is only the standalone form. Apply the `_MAX_EXTENT_MM` guard first, under `np.errstate`. `exact_classes` is called
 inside `near_duplicate_groups`; if task-05 also needs the class ids, call `exact_classes` once and do not compute the
 keys twice (the groups function would need a variant that takes them; none exists yet).
+
+## review-group-2
+
+Scope: `git diff 1455dd2..c62f43e`. That is b6cbc99 (task-02: WarningCode members and messages) and c62f43e (task-03:
+near-duplicate check). Reviewed read-only in the worktree. `rt_dvh.__file__` resolved inside the worktree (UNC form).
+Scratch scripts are in C:/Users/dico01/AppData/Local/Temp/1/claude/s/251000003173/scratchpad/review-g2/.
+
+### Criteria
+
+- task-02: criteria 1-5 hold.
+- task-03: criteria 1-6 hold. One process deviation from its test_approach ("Tests first, seen failing") is disclosed;
+  see NOTE 6.
+
+### What was verified
+
+- Targeted run: tests/test_contour_checks.py, test_contour_warnings.py, test_duplicate_contours.py and
+  test_isolation.py gave 295 passed in 36 s. `ruff check src tests` is clean. All five touched files are `i/lf w/lf`.
+- Line lengths: the diff adds 824 lines and the longest is 120 characters. Python and awk gave the same counts, and
+  git's exit code was 0.
+- task-02 messages. The script parsed the three rows of the spec's Warnings table and compared value strings and
+  `f"..."` text with `DVHWarning(...).message` for counts 0, 1, 7 and 123456. All are equal, character for character.
+  The declaration order is `... DUPLICATE_CONTOURS, NEAR_DUPLICATE_CONTOURS, SELF_INTERSECTING_CONTOURS,
+  OVERLAPPING_CONTOURS`. For each new code, `ValueError` is raised by no count, `count=None`, `count=-1`, `fraction=0.5`
+  and `count=0, fraction=0.0`. The only edits to existing tests are the two pins (tests/test_compute.py:105,
+  tests/test_duplicate_contours.py:321). Each message holds only the count and fixed words.
+- task-03 semantics, checked against the spec:
+  - `ntol = max(plane_tol_mm, 2 * _CONTACT_TOL_MM)`.
+  - Sample points are the vertices plus `(a + b) / 2`, and they are tested both ways with `d2 <= tol * tol`.
+  - The projection arithmetic is the same operation for operation in `_d2_cols` and `ref.seg_d2`.
+  - A point contour's boundary is one zero-length edge.
+  - Exact classes are the nodes. The (n, sorted bytes) pre-filter is sound: equal canonical keys imply the same n and
+    the same row multiset, and -0.0 is already folded.
+  - Union-find over every member pair of two classes, with count = classes - roots. This is independent of input
+    order because the relation is symmetric: `_boxes_close` uses `abs`, and `_near_distances` tests both directions.
+    Skipping pairs that already share a root cannot change the components.
+- The box pre-filter only over-includes.
+  - Argument: the vertex of A at an extreme side lies within ntol of B's boundary, and the same holds from B to A.
+    So each side differs by at most ntol in exact arithmetic.
+  - The 1e-6 slack covers the rounding of the computed `d2` and of the box sides as long as one ulp of the coordinates
+    is far below 1e-6, that is for |x|, |y| below about 1e9 mm. Real DICOM coordinates are far inside this range.
+  - Measured: 3,000 rotated pairs near the bound at offsets 1e6-1e14 mm gave 0 differences between `near_pair` and
+    `_near_distances`. Above about 1e9 mm, few trials land exactly on the bound, so these runs do not establish the
+    property there.
+  - Not a finding: the spec asks for an absolute slack.
+- Brute force against the index: neither can change a count, by construction.
+  - In `_hits`, both branches end in the same `_d2_gather(...) <= tol * tol` on the same `_Edges` columns. The grid
+    only chooses which (point, edge) pairs are evaluated, from edge boxes padded by `tol + _SLACK_MM`. Any edge that
+    can satisfy the bound has its padded box over the point's cell, and the `floor` cell mapping is monotone.
+  - `within_all`'s early `None` exit fires only for a point that shares no cell with any padded edge box. Such a point
+    cannot be within tol, so brute force also gives False.
+  - If `_build_grid` returns `None`, the check falls back to all pairs.
+- Brute force against the index, measured: 600 rotated near-bound pairs at offsets 1e5-1e13 mm gave 0 differences
+  between the shipped path, `_BRUTE_FORCE_MAX_EDGES = 0` and `ref.check_planes`. Ad-hoc cases also equal the
+  reference on both paths:
+  - two-vertex contours, alone and against `[A, B, A, B]`;
+  - a point against a point at exactly 0.0625;
+  - a point against a 0.01 mm triangle;
+  - NaN or inf contours mixed with finite ones;
+  - `sq` against `vstack([sq, sq])` (count 1, as the spec's Limits say);
+  - a -0.0 vertex;
+  - offset 1e6.
+- Mutation spot check: I ran six of my own mutants through a pytest plugin, with no edit to the worktree. Every one
+  was killed, with 6-11 failures each:
+  - a floor of `ctol`;
+  - one direction only;
+  - no midpoints;
+  - counting per contour, not per class;
+  - an exclusive bound (`tol * (1 - 1e-12)`);
+  - every contour its own class.
+- Criterion 5 timing, re-measured alone: the 20k circle against r 50.01 gives count 1 in 0.27-0.30 s (bound 5 s).
+  Seven 20k-vertex shapes that share one bounding box but are not near-duplicates take 0.31 s in total:
+  `need_all_candidates` exits early.
+- The reference is independent apart from `_canonical_key`; see NOTE 4.
+
+### Findings
+
+**BLOCKING**: none.
+
+**WARNING**: none.
+
+**NOTE 1**: src/rt_dvh/compute.py:120-121, `DVHWarning.count` docstring. "the extra members of each group of
+near-duplicate contours" is wrong when a group holds exact copies. Scenario: `S, S, S + 0.03` has 3 members in one
+group, so "extra members" reads as 2, but the count is 1 (tests/test_contour_checks.py asserts 1). The spec counts
+classes: "Each connected group of k classes adds k - 1". Fix: write "the extra contours of each group of
+near-duplicate contours, exact copies counted once (``NEAR_DUPLICATE_CONTOURS``: two noisy copies give 1, three give
+2)". This can go with task-06's docstring pass.
+
+**NOTE 2**: tests/test_contour_checks.py:80-87, `test_the_a_b_c_chain_gives_2_in_every_input_order_and_no_overlap`.
+The "no overlap" half is asserted only on `ref.check_planes(...)[2]`, not on library code. Overlap does not exist
+until task-05, so this is correct for now, but the test name claims more than it checks. Fix (task-05): assert
+`_check_planes(...)[2] == 0` for all 6 orders. `ref.CRIT1` already carries `expected[2] == 0` for the chain rows, so a
+task-05 literal test that reads `expected[2]` covers it. Also rename the test, or drop the reference assert here.
+
+**NOTE 3**: tests/test_contour_checks.py:191, `test_contours_on_different_planes_are_never_compared`. At this layer
+the test is true by construction: `_count` sums `near_duplicate_count` over separate plane lists, and
+`near_duplicate_count` never looks at z. It cannot fail if grouping is wrong. Fix (task-05 or task-06): show the
+property through `_check_planes`, or through `compute_dvh` with the same pair at z 0 and z 3. Two such pairs are
+already in `ref.CRIT1` (`different_planes_*`), and they test the real claim once they go through the entry point.
+
+**NOTE 4**: tests/contour_reference.py:25 imports `_canonical_key` from the library (`rt_dvh.compute`, which
+re-exports `_contour_checks._canonical_key`). So the reference's exact classes are not independent, and a bug in the
+key would hit both sides at once. `test_exact_classes_equal_the_reference_classes_on_random_planes` (line 175)
+therefore tests only the (n, sorted bytes) pre-filter, not the key. This is acceptable: the key is the moved v0.7.0
+code, pinned by the v0.7.0 tests in tests/test_duplicate_contours.py. No change is needed. Record it if the key ever
+changes.
+
+**NOTE 5**: tests/test_contour_checks.py:20 imports `Mode`, `PTOLS` and the random generators from
+tests/test_contour_core.py. This is not a correctness problem:
+- `tests` is a package (tests/__init__.py), so both paths resolve to one module object.
+- None of the imported names is collected as a test.
+- test_isolation allows `tests` imports.
+- The repo has precedent: tests/test_compute.py:40 and tests/test_duplicate_contours.py:30 import from
+  test_shape_interp.
+
+The cost is coupling. Editing a generator in test_contour_core silently changes the 240 random planes here, and the
+`seen[...]` coverage assertion at the end of `test_random_planes_equal_the_reference_in_both_modes` is the only
+guard. Optional fix: move `Mode`, `PTOLS` and the generators into a non-test helper (for example
+tests/contour_gen.py). Do it only if task-04 or task-05 import them as well.
+
+**NOTE 6**: TDD process. task-03's test_approach says "Tests first (seen failing)". The implementation came first, and
+the red state was shown afterwards by restoring the HEAD module (90 failed). findings.md discloses this. It is
+mitigated: the author's mutation list and my six independent mutants were all killed. No fix; recorded as a deviation.
+
+**NOTE 7**: tests/test_contour_warnings.py:77-80, `test_a_fractional_count_is_refused`. `count=1.5`, and also
+`count=1.0` and NaN, construct without error. `__post_init__` only checks `None` and `< 0`. The error comes later
+from `:d` in `.message`, and it is a ValueError, so the `(ValueError, TypeError)` allowance is wider than needed.
+`count=True` passes and prints "1". This behaviour predates the change and is the same for every count code. Spec
+criterion 17 asks only for "no count" and "a fraction", and both are covered. No fix in this feature. If the type is
+ever tightened, add it in `__post_init__` for every count code and note it in the CHANGELOG.
+
+**NOTE 8**: src/rt_dvh/_contour_checks.py:673, `ranks_and_counts`. It is added in task-03 but not used until task-04
+(findings.md says so). It is tested against `np.unique`, so this is harmless staging. If task-04 does not use it, it
+becomes an orphan helper.
+
+**NOTE 9** (hand-off; not a defect): src/rt_dvh/_contour_checks.py:813-817. `near_duplicate_count` and
+`near_duplicate_groups` apply no `_MAX_EXTENT_MM` guard and no outer `np.errstate`. Both are `@_quiet`, and a test
+covers coordinates of 1.7e308 and 1e200. task-05's `_check_planes` must still skip a plane whose span is over 1000 mm
+before it calls them (spec: Large plane guard). It should also call `near_duplicate_groups` once and reuse the labels,
+so the canonical keys are not computed twice.
+
+**NOTE 10**: tests/contour_reference.py `_chain` builds C as `S + 0.06`. The spec says `C = B + (0.03, 0.03)`, that is
+`(S + 0.03) + 0.03`. The two are not bit-equal (largest difference 3.6e-15), so the six `chain_*` rows of `ref.CRIT1`
+are not bit-literal. `test_the_literal_inputs_are_what_the_spec_lists` does not pin them. The counts are unaffected:
+A and C are about 0.085 apart against ntol 0.05, and B lies 0.042 from both. Also,
+`test_the_a_b_c_chain_gives_2_in_every_input_order_and_no_overlap` builds `c = b + 0.03` literally. Fix: in
+`_chain`, use `(a, a + 0.03, (a + 0.03) + 0.03)`, and pin it in the literal-inputs test. Do this in the next task that
+touches contour_reference.py.
+
+### Carry forward (actions owed by later tasks)
+
+- task-05: apply the `_MAX_EXTENT_MM` guard before the near-duplicate deciders, and call `near_duplicate_groups` once
+  so the keys are not computed twice (NOTE 9).
+- task-05: assert the library's overlap count is 0 for the A, B, C chain in all 6 orders (NOTE 2).
+- task-05 or task-06: test "different planes are never compared" through `_check_planes` or `compute_dvh` (NOTE 3).
+- task-06: correct the `DVHWarning.count` wording during the docstring pass (NOTE 1).
+- task-04: use `ranks_and_counts`, or remove it (NOTE 8).
+
+Verdict: PASS (no BLOCKING)
