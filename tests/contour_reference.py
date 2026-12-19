@@ -411,7 +411,8 @@ def _plane(*xys, z=0.0):
 
 def _chain(order):
     a = S
-    return [(a, a + 0.03, a + 0.06)[k] for k in order]
+    b = a + 0.03  # the spec: B = S + (0.03, 0.03), C = B + (0.03, 0.03)
+    return [(a, b, b + 0.03)[k] for k in order]
 
 
 def _crit1():

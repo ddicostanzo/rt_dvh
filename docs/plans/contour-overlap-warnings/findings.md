@@ -957,3 +957,278 @@ never raises or warns, and leaves the arrays alone. The guard (a span above 1000
 `compute_dvh` still raises the extent `ValueError` later. The premise order is DUPLICATE, NEAR_DUPLICATE,
 SELF_INTERSECTING, OVERLAPPING. test_shape_interp.py `_shape_b()` will now get OVERLAPPING_CONTOURS (11 runs, as the
 spec says). The `DVHWarning.count` docstring wording (group-2 NOTE 1) is still owed to task-06.
+
+## review-group-4
+
+Scope: task-05 (`git diff 2fbd674..b838a42`): `overlap_pair`, `_boxes_touch`, `_overlap_count`, `check_plane`,
+`check_planes`, the `n < 4` change to `self_intersects`, tests/test_contour_checks.py (+589 lines, timing tests
+included), and the `## task-05` section of findings.md. This was a read-only review: I made no edit, commit or push, and
+`git status` in the worktree is clean at b838a42. The scratch probes are in
+C:/Users/dico01/AppData/Local/Temp/1/claude/s/251000003173/scratchpad/review-g4/: `probe_robust.py`,
+`probe_extreme_indexed.py`, `probe_midsize.py` and `probe_misc.py`.
+
+### What I ran
+
+- Environment: the worktree venv (`rt_dvh.__file__` inside the worktree, numpy 2.5.5). I also built a throwaway scratch
+  venv with numpy 2.1.0 and pydicom 3.0.0, the versions CI's lowest-direct job installs (checked in run 50155921260's
+  log), and ran it with `PYTHONPATH=src`. In that venv, `rt_dvh.__file__` is also inside the worktree.
+- Mid-size comparison with the reference, my own seed (424242). There are 60 planes, each run at
+  `plane_tol_mm` 0.05 and 0, so 120 comparisons, in shipped mode. Each plane holds 300 to about 3,000 vertices, so the
+  real index, chunk and early-stop paths run. Shapes:
+  - subdivided squares that share an edge or part of one;
+  - squares shifted into each other by multiples and non-multiples of the vertex spacing, by 0.015, 0.025 and 1 mm,
+    with a hole touching from inside;
+  - densely resampled stars, nested, touching or crossing;
+  - rounded rotations of touching sets with subdivided edges;
+  - noisy dense copies;
+  - circles through or touching each other, next to a limacon.
+  Half the planes are offset by 1e5 mm. Result: **0 mismatches**. Reference distribution: near 0/1/2+ = 100/16/4,
+  self 0/1 = 100/20, overlap 0/1/2+ = 76/28/16.
+- Robustness under `warnings.simplefilter("error")` (`probe_robust.py`). These inputs never raised or warned, and every
+  one equals the reference:
+  - dtypes: int64, int32, float32 and float16 arrays;
+  - containers: plain lists, tuples of tuples, planes of different sizes, empty planes mixed with full ones;
+  - small contours: 1- and 2-vertex contours, alone and paired;
+  - column counts: (N, 2) and (N, 4) arrays;
+  - extreme coordinates: x pinned at ±1.7e308 or 9e307 with y varying (the midpoints overflow to inf), squares at
+    1e12, 1e15 and 1e20, subnormal coordinates;
+  - guard edges: a plane spanning exactly 1000 mm, a span that overflows, a 1,000-copy point contour, -0.0 against
+    0.0;
+  - `plane_tol_mm` of 0, 1e300 and inf.
+  The reference itself warns on the ±1.7e308 rows: it does not run under `errstate`. Under `errstate` it gives the
+  same (0, 0, 0).
+- Extreme coordinates through the indexed paths (`probe_extreme_indexed.py`, warnings as errors). The input is 43
+  planes with one axis pinned at 1e200, 9e307, ±1.7e308 or 1e17 and the other varying within the guard. It includes
+  dense 200-vertex contours, alone, as pairs shifted along the free axis, as zigzag pairs and as near-copies, plus the
+  small rows above. On these planes the midpoints and winding probes overflow to inf, which reaches the grid lookup
+  and the row index. The planes ran as shipped and with `_BRUTE_FORCE_MAX_EDGES = 0`: 0 raised, 0 warned, and
+  0 differed from the reference (run under `errstate`).
+- Criterion-14 tests run alone with `-rP`, once each and not repeated. Seconds, with % of bound:
+
+  | workload | numpy 2.5.5 | numpy 2.1.0 (CI lowest-direct) |
+  | --- | --- | --- |
+  | 100k circle | 1.00 (20 %) | 1.29 (26 %) |
+  | 100k circle + curl | 0.40 (8 %) | 0.42 (8 %) |
+  | 100k limacon | 0.82 (16 %) | 0.94 (19 %) |
+  | square 25k/side | 0.71 (14 %) | 0.92 (18 %) |
+  | two 100k circles | 2.06 (41 %) | 2.86 (57 %) |
+  | squares sharing an edge | 1.89 (38 %) | 2.02 (40 %) |
+  | squares, 1 into the first | 0.92 (18 %) | 1.01 (20 %) |
+  | 20k circle vs r + 0.01 | 0.44 (9 %) | 0.43 (9 %) |
+  | 100 planes (bound 3 s) | 1.21 (40 %) | 1.35 (45 %) |
+
+  The 2.5.5 numbers agree with findings.md. All counts were correct in both venvs.
+- On numpy 2.1.0, all of tests/test_contour_checks.py except the criterion-14 tests ran with
+  `-W error::RuntimeWarning`: 466 passed.
+- The cell-cap input as shipped builds one 1177 x 1177 grid (1.39M cells, cell 0.8077 mm) with 2.63M entries. The
+  caps are 67.1M cells and 8.39M entries.
+  - With `_MAX_GRID_ENTRIES` lifted, the grid becomes 2353 x 2353 with cell 0.4038 mm and 10.5M entries. So the
+    entries limit is engaged: it doubled the cell once.
+  - With `_MAX_GRID_CELLS` lifted, the grid is unchanged.
+  - The test's assertions pass in both cases (NOTE 3).
+- The curl numbers were computed with the test's code: k = 637, arc 98,726, segment m = 901, 355, 355 and 901, loop
+  2,513, total 101,239.
+
+### Criteria (plan task-05)
+
+1. `check_planes` returns plain-int sums. It skips non-finite contours and planes that span more than 1000 mm in x or
+   y. **Holds.** Verified by reading `check_plane` (src/rt_dvh/_contour_checks.py:958-977) and by the probes.
+2. Overlap semantics. **Holds.** See Check 2 below.
+3. Every count of spec criterion 3 for its literal input. **Holds.**
+   `test_check_planes_gives_every_literal_count_and_equals_the_reference` covers all 94 rows of CRIT1, CRIT2 and
+   CRIT3 (22 + 44 + 28) in both modes. That includes the collinear edges, the triangle with two vertices on edges,
+   the L-shapes (split-only, pinned by patching `split_points`), S against S + 0.04 (1), the square twice plus the
+   offset square (2), the three mutual squares (3), and the 3 bases x 4 angles (0).
+4. Caller's arrays unchanged, and non-finite contours skipped by all three checks. **Holds.** Tested with -0.0,
+   float32, int64 and lists. `normalise` copies through `np.add(..., dtype=float64)`.
+5. Never raises or warns, and the 1e200 and ±1.7e308 planes count 0. **Holds for every input `compute_dvh` can pass
+   in.** See Check 4 and NOTE 2.
+6. At least 300 seeded random planes in both modes, compared with the reference. **Holds.** There are 320 planes,
+   `PTOLS` is {0, 0.03, 0.05, 2.0}, contours have at most 64 vertices (asserted), and 83 of the planes are offset by
+   1e4 to 1e7 mm.
+7. Criterion-14 workloads: each call is timed alone, inputs are built before t0, there is one call each, and nothing
+   retries. **Holds.** See Check 5. The curl matches the plan's construction: k = 637, segment m values 901, 355, 355
+   and 901 (both diagonals made odd), plus the final vertex, so 98,726 + 2,513 = 101,239 vertices.
+8. Two bowties give (0, 2, 0). The A, B, C chain gives (2, 0, 0) in all 6 orders. S twice gives (0, 0, 0), with
+   `_count_duplicates` 1. S and S + 1/32 on different planes at tolerance 0.0625 give (0, 0, 0)
+   (`different_planes_1_32`, pinned to the full tuple). **Holds.**
+9. At tolerance 0, (0.03, 0) and (0.017, 0.017) each give (1, 0, 0). **Holds.**
+10. `[]`, `[[]]` and an all-non-finite plane give (0, 0, 0). **Holds.**
+11. Cell-cap input: it matches the reference in under 5 s and its grid stays under the cap. **Holds as worded.** See
+    NOTE 3.
+
+### Checks requested
+
+1. **Criteria:** every one holds (above).
+2. **Overlap semantics:**
+   - Only pairs in different near-duplicate groups are tested. `_overlap_count` compares the labels from the single
+     `near_duplicate_groups` call, so exact copies, which share a class, are never tested against each other.
+   - Every remaining pair i < j is tested. Each copy is tested against each other contour, which is why
+     `[0,10]^2` twice plus `[5,15]x[3,13]` gives 2.
+   - The rule is a proper crossing, or a contact plus split points with one point strictly inside and one strictly
+     outside, in either direction. This matches the spec and the reference line for line (contour_reference.py:267-277).
+   - Nested and disjoint pairs never get a classification. A spy pins this for seven rows, and pins that each
+     contact-only pair is classified.
+   - The contour-box pre-filter only ever includes extra pairs. Both boxes are padded by ctol + 1e-6, so a gap of up to
+     about 2 x ctol passes. A crossing needs the unpadded segment boxes to meet. A contact needs some axis gap of at
+     most ctol, and the box compare rounds monotonically, so rounding at large offsets cannot reject a pair that
+     touches. I checked this by reasoning at 1e15 (where the spacing is 0.125 mm), and the 1e5 offsets in the
+     mid-size run agree.
+   - The order of the short-circuits cannot change the count. Crossing → True and no contact → False follow from the
+     OR / AND structure of the rule. The second direction is the other half of an OR. The inside/outside early stop is
+     pre-approved. The label skip is the spec's own rule. The 13-mutant check in findings.md is consistent with my
+     reading.
+3. **Large-plane guard:**
+   - The test is `span.max() > _MAX_EXTENT_MM` (src/rt_dvh/_contour_checks.py:970), computed on the checked contours
+     only, after non-finite ones are dropped.
+   - A plane spanning exactly 1000 mm is checked: `BOWTIE * 500` gives (0, 1, 0).
+   - 1000.001 mm in x, 1000.001 mm in y, and an overflow to inf are each skipped.
+   - The guard comes before every decider (spy test).
+   - It is per plane: a wide plane next to a normal one still counts the normal one.
+4. **Raises or warnings:**
+   - `compute_dvh` builds its contours as `np.asarray(c, dtype=float)` and keeps those with `len(c) >= 3`.
+     `_group_planes` has already run `c[:, 2]` on each, so every contour that reaches `check_planes` is a float64
+     array with at least 3 rows and at least 3 columns. On every such input I tried, and on many others (see What I
+     ran), nothing raised or warned. That includes planes with a pinned axis at up to ±1.7e308 run through the indexed
+     grid and row-index paths.
+   - The only raises I found are on inputs `compute_dvh` cannot produce (NOTE 2). Nothing is BLOCKING.
+5. **Timing tests in CI:**
+   - CI runs `uv run pytest -q` serially: no xdist, rerun or flaky plugin, no `continue-on-error`, and `fail-fast`
+     off. pyproject has no `addopts`.
+   - Each test builds its input, times exactly one `check_planes` call, and asserts the count, then the bound.
+   - The crosscheck job runs only its own file, so five jobs run these bounds: ubuntu and windows on py3.13 and
+     py3.14, and lowest-direct (ubuntu, py3.13, numpy 2.1.0).
+   - On this machine every workload has at least 1.7x headroom (2x or more on numpy 2.5.5). The tightest reading
+     is two 100k circles at 57 % on numpy 2.1.0. Nothing has been measured on Windows py3.14, where the v0.7.0
+     suite ran about 25 % slower than on py3.13 (48 s against 39 s in run 50155921260).
+   - I did not compare this machine's speed with CI's: the worktree is on a network share, so the suite-time gap is
+     mostly I/O.
+   - See WARNING 1.
+6. **Tests passing for the wrong reason:**
+   - The reference is still independent for overlap. It uses all pairs, has no contour-box or plane pre-filter and no
+     early stop, uses a plain canonical key per contour, and computes the span on `vstack`. Only the rule's wording is
+     shared.
+   - I checked (1, 0, 3) → (1, 0, 4) plane by plane, in both the library and the reference:
+     - plane 1 (`[S, S + 0.03, S, sq2]`) gives (1, 0, 3). sq2 = [10,30]x[5,25] properly crosses S, S + 0.03 and the
+       copy of S, and all three are in one group with sq2 outside it.
+     - plane 2 (`[SQ]`) gives (0, 0, 0).
+     - plane 3 (`[S, S]`) gives (0, 0, 0).
+     - plane 4 (`[S, sq2]`) gives (0, 0, 1).
+     The total is (1, 0, 4). The author's corrected arithmetic is right, and `calls == [4, 2, 2]` and
+     `len(keys) == 4` also check out.
+
+### Findings
+
+No BLOCKING. One WARNING and four NOTEs.
+
+- **WARNING 1 (CI timing risk, under the user's rule):** tests/test_contour_checks.py:1515-1520 and 1536-1543, and the
+  findings.md criterion-14 table.
+  - One reading is above 60 %: findings.md records the 100-plane workload at 2.23 s (74 % of 3 s). That reading came
+    from the author's spike script, which builds the workload its own way rather than calling `check_planes`, run
+    right after another pytest process. Every library run of the same workload took 1.11-1.27 s (37-42 %).
+  - Two 100k circles reach 57 % (2.86 s of 5 s) on numpy 2.1.0, which is what CI's lowest-direct job uses. findings.md
+    has no numpy 2.1.0 timings at all; this review's are the first.
+  - Neither blocks: the user's rule is to merge on green.
+  - Fix: list both in the PR body as CI risks, the 100-plane workload for contention and the two-circle workload for
+    numpy 2.1.0. Add the numpy 2.1.0 column to findings.md. If a CI job fails only on a bound, halt as the plan says,
+    with no retry and no loosening.
+- **NOTE 1:** tests/test_contour_checks.py:1532. The comment "the loop adds 1,239 vertices to the 99,000 of the
+  circle's arc" is wrong. 99,000 + 1,239 = 100,239, not 101,239. The code keeps 98,726 arc vertices (n - 2k,
+  k = 637) and the loop has 2,513 (901 + 355 + 355 + 901 + 1). Only the asserted total is right. Fix the comment, e.g.
+  "98,726 arc vertices (k = 637 removed on each side) plus the 2,513-vertex loop".
+- **NOTE 2:** src/rt_dvh/_contour_checks.py:111-116 (`normalise`). These inputs raise, but `compute_dvh` never produces
+  them:
+  - a 0-row contour raises IndexError at `xy[0]`;
+  - a 1-D contour raises IndexError on `[:, :2]`;
+  - an object-dtype array raises UFuncTypeError in `np.add`.
+  Criterion 5 and "never raises" therefore rest on the caller's contract (float64, at least 3 rows, `c[:, 2]` valid).
+  Fix (optional): state that precondition in the `check_planes` docstring. Or skip a contour with `len(c) == 0` in
+  `checked_contours`, which is a one-line change that adds no count.
+  Related wording point: "a plane holding a finite coordinate at 1e200 counts 0" holds only through the span guard. A
+  zero-span plane at x = 1e200 with y = (0, 10, 5) against (0, 10, 5.01) gives near 1 in both the library and the
+  reference. That is consistent with the spec, since the guard bounds the span and not the offset, as
+  `test_the_span_is_in_x_or_y...` itself asserts at 1e6. The README must not describe the guard as an offset limit.
+- **NOTE 3:** tests/test_contour_checks.py:1445-1464 (`test_the_cell_cap_input_...`). The test meets the literal
+  criterion, but the cell-count cap it asserts is never engaged.
+  - Its grid is 1177 x 1177 = 1.39M cells, 2 % of `_MAX_GRID_CELLS`.
+  - What sizes the cell here is the entries limit. It doubled the cell from 0.4038 to 0.8077 mm, and lifting it gives
+    a 2353 x 2353 grid with 10.5M entries.
+  - I ran both monkeypatches. With `_MAX_GRID_CELLS` lifted, or with `_MAX_GRID_ENTRIES` lifted, the test's
+    assertions (counts equal to the reference, cells below the cap) still pass. So this test does not catch a
+    regression of either cap.
+  - Both caps are covered elsewhere: tests/test_contour_core.py:671-690 and 713 lower them.
+  - Fix (optional): also assert `len(g.keys) <= max(cc._MAX_GRID_ENTRIES, 4 * edges)`, the limit that is actually
+    engaged. Or add a variant with `_MAX_GRID_CELLS` lowered (for example to 1 << 16) that still matches the
+    reference.
+- **NOTE 4:** CI runs `pytest -q` without `-rP`, so the `print`ed timings and percentages in the criterion-14 tests
+  are lost on a green run. Only a failure shows them. Fix (optional): for the PR body's CI column, read them from a
+  local `-rP` run, or add `-rP -k criterion_14` as an extra CI step. Do not change the bound or the test.
+
+### Carry-forward items owed by task-05 (group 2 and group 3)
+
+All are done:
+- the guard runs before the near-duplicate deciders, and the groups are computed once (spy tests);
+- the library's overlap is 0 for the A, B, C chain in all 6 orders;
+- planes are never compared with each other through `check_planes`;
+- `self_intersects` is summed after the guard, under `errstate`;
+- the bowtie pair gives (0, 2, 0);
+- the committed criterion-14 tests exist;
+- the helpers are reused, and nothing asserts `self_proper_crossing` on the curl;
+- the per-plane index assertions do not assume that a contour above 64 edges builds no index;
+- NOTE 1: rank-decided rows build no index, asserted as `(mode.grid, mode.rows) == (0, 0)`;
+- NOTE 2: `self_intersects` returns early when n < 4;
+- the seeded comparison includes offsets from 1e4 to 1e7 mm.
+
+### Owed by task-06 (wiring into `compute_dvh`)
+
+- In compute.py, add `from rt_dvh._contour_checks import check_planes as _check_planes`, as a module-level name so the
+  monkeypatch works. Call it exactly once, right after `_count_duplicates(planes)`, with the grouped planes and
+  `plane_tol_mm`. Do not call it on `NO_CONTOURS` or on a parameter error (criterion 9; the v0.7.0 spy tests stay
+  unchanged).
+- Emit warnings only for counts above 0, in the premise order DUPLICATE, NEAR_DUPLICATE, SELF_INTERSECTING,
+  OVERLAPPING. They go on `DVHResult.warnings`, on every `DVHSkip` after grouping (`NO_SLAB_THICKNESS`, `NO_SAMPLES`,
+  `OUT_OF_GRID`), and on `MetricParseError.warnings` (criteria 5-8).
+- Criterion 4: numbers unchanged, against `_check_planes` patched to (0, 0, 0), in interpolate, extrude and legacy
+  modes.
+- Criterion 11: `compute_dvh` still raises on non-finite input.
+- Criterion 12: the #128 dense input and the 1e200 input still raise the extent `ValueError` within 5 s, with no
+  `RuntimeWarning`. `checked_contours` still copies every contour before the guard, which costs O(n) on a plane that
+  is then rejected.
+- Criterion 13: an end-to-end RTSTRUCT phantom with overlap count 1.
+- The compute.py docstrings, including the `DVHWarning.count` wording (group-2 NOTE 1).
+- The 11 `_shape_b()` runs in test_shape_interp.py will now carry OVERLAPPING_CONTOURS. Criterion 16 requires this to
+  be reported as a finding, not edited silently.
+
+### Owed by task-07 (README, CHANGELOG, v0.8.0)
+
+- README Conventions: three rows after Duplicate contours, each with the definition, the count, the even-odd effect,
+  "results are not changed", and the limits.
+  - The Self-intersecting row lists the winding-fallback cases: a second pass shifted by noise, and KEY_SAME.
+  - The guard is described as a span limit per plane (NOTE 2).
+  - The Duplicate row's "traces twice" limit points to the Self-intersecting row.
+- `__version__ = "0.8.0"`, the README install line, and CHANGELOG `[0.8.0]` with Added and **Numeric changes**: the
+  three warnings, also on `DVHSkip` and `MetricParseError`, no dose, volume or metric change, and the golden corpus
+  unchanged.
+- Criterion 15: the golden check with `DVH_GOLDEN_EXACT=1`.
+- The PR body:
+  - the criterion-14 local-times table;
+  - the CI-risk list from WARNING 1;
+  - for the user to acknowledge or reject, the extra exact short-circuits outside the pre-approved list: the winding
+    early stop, the strided probe chunks, and the per-chunk early stops in `within_any`, `within_all` and
+    `_crossing_any`;
+  - "Refs #44", with no closing keyword.
+- Before the PR, the plan's full-suite run in a throwaway lowest-direct venv. This review covered only
+  test_contour_checks.py on numpy 2.1.0 (466 passed, plus the timing tests).
+
+Verdict: PASS (no BLOCKING)
+
+### review-group-4 decisions (orchestrator)
+
+- WARNING 1: the PR body lists two CI risks. The 100-plane workload is contention-sensitive: one spike reading was 74 %
+  of 3 s, while the library runs took 37-42 %. Two 100k circles reached 57 % of 5 s on numpy 2.1.0 (lowest-direct).
+  A CI job that fails only on a bound halts the run: no retry, no loosening.
+- NOTE 1 is fixed (curl comment). Group-2 NOTE 10 is fixed too: `_chain` builds C as `(S + 0.03) + 0.03`, as the
+  spec words it.
+- NOTE 2: task-06 states the caller contract (float64 rows, at least 3 points) in the check_planes docstring. The
+  README describes the guard as a span limit per plane, not an offset limit.
+- NOTE 3 and NOTE 4 are deferred: optional test hardening, filed with the PR's deferred findings.

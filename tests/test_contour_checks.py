@@ -1529,7 +1529,7 @@ def test_criterion_14_the_curl_is_built_as_the_criterion_words_it():
     k = int(2 / sp) + 1
     assert np.array_equal(curl[: n - 2 * k], circle[k:n - k])
     assert curl[-1].tolist() == [50.0, 1.0]
-    assert len(curl) == 101_239  # findings.md (task-04): the loop adds 1,239 vertices to the 99,000 of the circle's arc
+    assert len(curl) == 101_239  # 98,726 arc vertices (k = 637 removed on each side) plus the 2,513-vertex loop
     assert not np.any(np.all(np.abs(curl - (51.0, 0.0)) < 1e-12, axis=1))  # no vertex lands on the crossing (51, 0)
 
 
