@@ -3,8 +3,8 @@
 Everything here works on *normalised* x/y vertex cycles (see ``normalise``) and follows the Shared terms of
 docs/specs/2026-12-18-contour-overlap-warnings.md. The primitives answer one question each about points and segments:
 squared point-to-segment distance, contact, proper crossing, winding number, strictly inside or outside. The deciders
-built on them follow: the near-duplicate groups (``near_duplicate_count``, task-03) are here; self-intersection,
-overlap and the per-plane entry point are added by later tasks.
+built on them follow: the near-duplicate groups (``near_duplicate_count``) and the self-intersection decider
+(``self_intersects``) are here; overlap and the per-plane entry point are added by a later task.
 
 Exactness. Every decision is a comparison of float64 values computed by pinned arithmetic that the brute-force reference
 in tests/contour_reference.py repeats operation for operation: ``t = clip(((px - ax) * abx + (py - ay) * aby) / L2,
@@ -37,6 +37,7 @@ _MAX_GRID_CELLS = 1 << 26  # cap on the cells of a uniform grid (the cell grows 
 _MAX_GRID_ENTRIES = 1 << 23  # cap on (box, cell) entries; at least 4 per box so a plain contour never hits it
 _MAX_GRID_SPAN_MM = 1e7  # no grid beyond this span (the entry point guards 1000 mm): brute-force pairs instead
 _MAX_ROWS = 4_000_000  # cap on the rows of the ray-casting row index
+_PROBE_CHUNK_EDGES = 8192  # edges per step of the winding fallback; the steps are strided so a loop is met early
 _SLACK_MM = 1e-6  # added to every tolerance that pads a box or sizes a cell: only over-includes candidates
 _CT2 = _CONTACT_TOL_MM * _CONTACT_TOL_MM  # squared contact tolerance, computed once
 
@@ -820,3 +821,90 @@ def near_duplicate_count(plane, plane_tol_mm: float) -> int:
     if len(items) < 2:
         return 0
     return near_duplicate_groups(items, near_tolerance(plane_tol_mm))[1]
+
+
+# --- self-intersecting contours ---------------------------------------------------------------------------------------
+
+
+def smallest_period(ranks: list[int]) -> int:
+    """Smallest p with ``len(ranks) % p == 0`` and ``ranks[i] == ranks[(i + p) % n]`` for all i, else ``len(ranks)``.
+
+    The prefix function (KMP) of ``ranks`` in plain Python ints, O(n): a cycle that is a whole repetition of a shorter
+    one has ``n - prefix[n - 1]`` dividing n. ``ranks`` has at least one element.
+    """
+    n = len(ranks)
+    fail = [0] * n
+    k = 0
+    for i in range(1, n):
+        ri = ranks[i]
+        while k and ri != ranks[k]:
+            k = fail[k - 1]
+        if ri == ranks[k]:
+            k += 1
+        fail[i] = k
+    p = n - fail[-1]
+    return p if n % p == 0 else n
+
+
+def is_back_trace(ranks: list[int], counts: np.ndarray) -> bool:
+    """A closed polygon traced forward and then back: the cycle equals its reversal from some start, and every
+    distinct vertex appears exactly twice (``counts`` is the multiplicity of each rank).
+
+    Both cycles are compared at their least rotation (``_least_rotation``, O(n)); a path traced there and back
+    (``A B C D C B``) has two vertices that appear once and is not a back-trace.
+    """
+    if not bool((counts == 2).all()):
+        return False
+    fwd, rev = ranks, ranks[::-1]
+    kf, kr = _least_rotation(fwd), _least_rotation(rev)
+    return fwd[kf:] + fwd[:kf] == rev[kr:] + rev[:kr]
+
+
+def _as_boundary(x) -> Boundary:
+    return x.bd if isinstance(x, Checked) else _boundary(x)
+
+
+@_quiet
+def winding_fallback(x) -> bool:
+    """Winding-number test: the non-zero windings at the edge probes are not all one s in {+1, -1}.
+
+    Two probes sit at each non-zero-length edge midpoint plus and minus ``2 * ctol`` along the unit normal (fixed, never
+    thinned); a probe within ctol of any edge is dropped. The probes are taken in strided steps of at most
+    ``_PROBE_CHUNK_EDGES`` edges, and the loop stops as soon as the set of non-zero windings seen is not within {+1} or
+    {-1}: that set only grows, so the early stop ends an existence query and cannot change the answer.
+    """
+    bd = _as_boundary(x)
+    e = bd.edges
+    ok = np.flatnonzero(e.l2 > 0)
+    steps = max(1, -(-len(ok) // _PROBE_CHUNK_EDGES))
+    seen: set[int] = set()
+    for c in range(steps):
+        idx = ok[c::steps]
+        root = np.sqrt(e.l2[idx])
+        normal = np.column_stack([-e.aby[idx], e.abx[idx]]) / root[:, None]
+        mid = np.column_stack([(e.ax[idx] + e.bx[idx]) / 2, (e.ay[idx] + e.by[idx]) / 2])
+        probes = np.vstack([mid + 2 * _CONTACT_TOL_MM * normal, mid - 2 * _CONTACT_TOL_MM * normal])
+        probes = probes[~within_mask(probes, bd, _CONTACT_TOL_MM)]
+        w = winding_numbers(probes, bd)
+        seen |= set(np.unique(w[w != 0]).tolist())
+        if not (seen <= {1} or seen <= {-1}):
+            return True
+    return False
+
+
+@_quiet
+def self_intersects(x) -> bool:
+    """One normalised contour (a ``Checked``, a ``Boundary`` or an ``(n, 2)`` array) retraces or crosses itself.
+
+    It needs d >= 3 distinct vertices and counts on a retrace (a whole repetition of a shorter cycle), a back-trace, a
+    proper crossing of two non-adjacent edges, or the winding fallback; the cheap list tests run first. None of it
+    depends on ``plane_tol_mm``.
+    """
+    bd = _as_boundary(x)
+    n = bd.n
+    ranks, counts = ranks_and_counts(bd.xy)
+    if len(counts) < 3:
+        return False
+    if n >= 4 and (smallest_period(ranks) < n or is_back_trace(ranks, counts)):
+        return True
+    return self_proper_crossing(bd) or winding_fallback(bd)

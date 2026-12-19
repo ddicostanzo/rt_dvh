@@ -581,3 +581,85 @@ touches contour_reference.py.
 - task-04: use `ranks_and_counts`, or remove it (NOTE 8).
 
 Verdict: PASS (no BLOCKING)
+
+## task-04 (self-intersection check: retrace, back-trace, proper self-crossing, winding fallback)
+
+Files: src/rt_dvh/_contour_checks.py (new section at the end, one constant, the module docstring line),
+tests/test_contour_checks.py (120 new tests appended, 212 in the file), this file. Nothing else.
+
+Results: full suite 1194 passed, 2 skipped in 290 s (the tree before had 1075 tests collected, now 1195; the 120 new
+are the file's additions); `ruff check src tests` and `compileall -q src` clean; no added line over 120 characters;
+both files `i/lf w/lf`. Red state, shown first: with the 120 new tests and no implementation, 118 failed and 94
+passed (the 94 are the 92 task-03 tests plus the two that pin reference tables); after the implementation, 212 pass.
+The spike, run alone: the 94 literal cases still equal the reference, every count is unchanged; times 0.97, 0.42,
+0.88, 0.73, 2.29, 1.88, 0.89, 0.40 and 1.24 s (none above 46 % of its bound).
+
+Criterion 4, `self_intersects` alone on the four workloads (inputs built before t0, `time.perf_counter`, five calls
+each on a fresh `Checked` so no index is cached between calls; `curl_dense` as in the criterion, N = 100,000, 101,239
+vertices with the loop), seconds:
+
+| workload | result (expected) | call 1 | 2 | 3 | 4 | 5 | % of 5 s (worst) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 100k circle | False (0) | 1.04 | 0.99 | 1.06 | 1.09 | 0.99 | 22 % |
+| 100k circle + 2 mm curl | True (1) | 0.40 | 0.46 | 0.37 | 0.38 | 0.38 | 9 % |
+| 100k limacon | True (1) | 0.94 | 0.90 | 0.88 | 1.06 | 0.90 | 21 % |
+| square 25k per side | False (0) | 0.78 | 0.75 | 0.71 | 0.71 | 0.72 | 16 % |
+
+Normalise plus `Boundary` construction add about 0.03 s to each. None is above 60 % of its bound. Only the
+pre-approved optimisations are used (the index, the early stops that end existence queries, the strided probe chunks).
+
+New names in `rt_dvh._contour_checks` (all float-touching entry points under `@_quiet`):
+- `self_intersects(x) -> bool`: `x` is a `Checked`, a `Boundary` or an `(n, 2)` array of a normalised contour. d < 3
+  gives False; then (n >= 4) the period test and the back-trace test on the ranks, then `self_proper_crossing`, then
+  `winding_fallback`. It never looks at `plane_tol_mm`.
+- `winding_fallback(x) -> bool`: probes `mid +- 2 * ctol * unit normal` per non-zero-length edge, probes within ctol of
+  any edge dropped, windings from `winding_numbers`; strided chunks of at most `_PROBE_CHUNK_EDGES` (8192, a chunk size
+  like `_CHUNK_*`, not an edge-count switch) with an early stop once the non-zero windings seen are not within {+1} or
+  {-1} (the set only grows).
+- `smallest_period(ranks) -> int` (KMP, plain ints), `is_back_trace(ranks, counts) -> bool` (`_least_rotation` on the
+  forward and reversed ranks, and every count == 2). `ranks_and_counts` is now used (review-group-2 NOTE 8).
+- `_as_boundary(x)` (a `Checked` gives its `.bd`).
+
+Decisions and gotchas:
+- The retrace and back-trace tests run first (O(n) on lists) and return before any index is built; a test asserts that
+  `ranks_and_counts` is called once per contour. The `n >= 4` guard on them is redundant (n == 3 with d == 3 has no
+  repetition and no vertex twice) and a mutant `n >= 5` survives as equivalent; it is kept as the spec words it.
+- The winding fallback also runs for a triangle (as the reference does); it cannot fire there.
+- Branch table, measured (period, back-trace, proper crossing, winding), pinned by a test: the small bowtie is proper
+  only; C9015, the limacon, `KEY_SAME`, the bowtie through its centre vertex and the 0.01 mm second passes are winding
+  only; C903 is both; `vstack([sqc, sqc[::-1]])` is the back-trace only (its probes all fall within ctol of an edge).
+- Probe placement is checked bit for bit: a spy collects the probes of nine non-firing contours (so every chunk runs) at
+  chunk sizes 1, 3 and 8192 and compares the sorted multiset with `ref.edge_probes`.
+- Zero-length edges can exist after normalisation only by underflow (distinct vertices 1e-170 apart): they get no
+  probe (a test spies the probes and requires them finite); without the `l2 > 0` filter the result would not change
+  (NaN probes wind to 0), so only the probe spy sees it.
+- Random test: 240 planes of one to three contours (simple stars, loopy and lattice polygons, two or three retraced
+  passes with or without the closing vertex and a 0, 1e-9, 0.01 or 0.2 mm shift, closed and open back-traces, dense
+  limacon-like loops of 30-60 vertices at scales 0.05-2 mm, rotated and 0.01 mm-rounded T, KEY, KEY2, KEY_SAME, F8,
+  pentagram, curls with the moved vertex within and beyond ctol, small bowties of 0.02-0.5 mm), `plane_tol_mm` cycling
+  through {0, 0.03, 0.05, 2.0}, at most 64 normalised vertices so the shipped mode builds no index. Per-contour
+  results equal `ref.self_intersects`, the per-plane sum equals `ref.check_planes(...)[1]`, in both modes. Coverage
+  asserted: 217 not counted, 278 counted, 18 by period, 23 by back-trace only, 39 by proper crossing only, 44 by winding
+  only, 154 by both.
+- The criterion-2 row "two exact copies of the bowtie give 2, with overlap 0" is tested for its self count (2); the
+  overlap half belongs to task-05 (`ref.CRIT2` carries `expected[2] == 0` for it).
+- Fallbacks: a test patches `_BRUTE_FORCE_MAX_EDGES` to 0, `_MAX_GRID_SPAN_MM` to 0 and `_build_row_index` to return
+  None, and every criterion-2 row keeps its count (the index was asked for and all pairs took over).
+- Counts-only tests of the criterion-14 shapes at reduced size (circle 2,000 and 6,000 vertices, the curl, the limacon
+  at 8,000 and at 200-2,000, squares with 250 and 3,000 per side) and a curl at 700 vertices against the reference in
+  both modes. The committed timing tests are task-05's.
+- Mutation check (module mutated, whole test file run with -x): period without the divisibility test, back-trace with
+  `>= 2`, back-trace without the least rotation, probes at 1 and at 3 ctol, no probe drop, one sign only, an early stop
+  on any winding, minus probes only, `d < 2`, no period test, no back-trace test, no proper crossing, no winding
+  fallback, the first chunk only, and zero-length edges not skipped: all killed (the last by the probe spy added after
+  a first run showed it surviving). The only survivor is the equivalent `n >= 5`.
+- Environment gotcha, again: one `uv run` without `UV_PROJECT_ENVIRONMENT` in that same command created a `.venv`
+  (Python 3.15) in the worktree; I removed it (untracked, created at that moment). Write tool and text-mode Python give
+  CRLF here: files were written with `newline=""` and heredocs.
+
+For task-05 (`check_planes`): call `self_intersects(item)` on each `Checked` of the plane (after the `_MAX_EXTENT_MM`
+guard, under `np.errstate`); it needs no `plane_tol_mm`. Sum the booleans for the second element. The `Checked` already
+holds the `Boundary`, so the grid and row index built for the self-crossing are reused by overlap queries on the same
+contour (`bd._grids` caches per padding; the self-crossing grid is the unpadded edge-box grid and is not cached, the
+winding probes use the `ctol` proximity grid and the row index, which are). Tests for the shipped mode must not assume
+a small contour builds no index once it is above 64 edges (the 2,000-vertex limacon row builds one as shipped).
