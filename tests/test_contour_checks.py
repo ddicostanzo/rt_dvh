@@ -18,8 +18,7 @@ from rt_dvh import _contour_checks as cc
 from rt_dvh import compute as dvh_compute
 from rt_dvh.constants import _MAX_EXTENT_MM
 from tests import contour_reference as ref
-from tests.contour_reference import contour
-from tests.test_contour_core import (
+from tests.contour_gen import (
     PTOLS,
     Mode,
     _lattice_polygon,
@@ -29,6 +28,7 @@ from tests.test_contour_core import (
     _touching_set,
     _variant,
 )
+from tests.contour_reference import contour
 
 N_PLANES = 240  # seeded random planes (at least 200), each compared with the reference in both modes
 
