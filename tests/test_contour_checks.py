@@ -1442,26 +1442,200 @@ def _rotated_pair(rng):
     return ref.normalise(contour(a[i])), ref.normalise(contour(a[j]))
 
 
+# --- #46 items 4 and 5: out-of-contract arrays are skipped, smallest_period([]) -------------------------------------------
+
+_OUT_OF_CONTRACT = {
+    "zero_rows": lambda: np.zeros((0, 3)),
+    "one_d": lambda: np.array([0.0, 1.0, 1.0, 0.0, 0.0, 1.0]),
+    "three_d": lambda: np.zeros((4, 3, 1)),
+    "object": lambda: contour([(0, 0), (1, 1), (1, 0), (0, 1)]).astype(object),
+    "complex": lambda: contour([(0, 0), (1, 1), (1, 0), (0, 1)]).astype(complex),
+    "bool": lambda: contour([(0, 0), (1, 1), (1, 0), (0, 1)]).astype(bool),  # the bowtie (0,0),(1,1),(1,0),(0,1)
+}
+
+
+@pytest.mark.parametrize("kind", sorted(_OUT_OF_CONTRACT))
+def test_an_array_outside_the_contract_is_skipped_by_every_check(mode, kind):
+    bad = _OUT_OF_CONTRACT[kind]()
+    assert cc.normalise(bad) is None
+    assert cc.check_planes([[bad]], 0.05) == (0, 0, 0)
+    assert cc.check_planes([[bad, bad]], 0.05) == (0, 0, 0)
+    good = contour(ref.BOWTIE + 50.0)  # a valid bowtie 50 mm away on the same plane is still found
+    assert cc.check_planes([[bad, good]], 0.05) == (0, 1, 0)
+    assert cc.check_planes([[good, bad]], 0.05) == (0, 1, 0)
+    assert cc.near_duplicate_count([bad, good], 0.05) == 0
+    assert cc.checked_contours([bad, good])[0].xy.shape == (4, 2) and len(cc.checked_contours([bad, good])) == 1
+
+
+def test_integer_and_float32_contours_are_still_checked():
+    bow = contour(ref.BOWTIE)
+    for dtype in (np.int64, np.int32, np.uint8, np.float32, np.float64):
+        assert cc.check_planes([[bow.astype(dtype)]], 0.05) == (0, 1, 0), dtype
+    assert cc.normalise(np.zeros((3, 2))) is not None  # two columns are enough
+    assert cc.normalise(np.zeros((3, 1))) is None  # one column is not
+
+
+def test_a_contour_with_four_columns_is_checked_on_its_first_two():
+    four = np.column_stack([contour(ref.BOWTIE), np.arange(4.0)])
+    assert cc.check_planes([[four]], 0.05) == (0, 1, 0)
+
+
+def test_smallest_period_of_an_empty_list_is_0_and_the_docstring_says_so():
+    assert cc.smallest_period([]) == 0
+    assert "empty" in cc.smallest_period.__doc__ and "0" in cc.smallest_period.__doc__
+
+
+# --- #46 item 4 and 6: the docstrings state the skip rule and the test-facing helpers ------------------------------------
+
+
+@pytest.mark.parametrize("fn", [cc.normalise, cc.checked_contours, cc.check_planes], ids=lambda f: f.__name__)
+def test_the_skip_rule_is_in_the_docstring(fn):
+    doc = " ".join(fn.__doc__.split())
+    for phrase in ("not 2-D", "0 rows", "fewer than 2 columns", "integer or float"):
+        assert phrase in doc, (fn.__name__, phrase)
+    assert "skipped" in doc, fn.__name__
+
+
+@pytest.mark.parametrize(
+    "fn", [cc.segment_d2, cc.crossing_counts, cc.classify_points, cc.near_pair, cc.near_duplicate_count],
+    ids=lambda f: f.__name__,
+)
+def test_the_test_facing_helpers_say_so_in_their_docstrings(fn):
+    doc = " ".join(fn.__doc__.split()).lower()
+    assert "test-facing" in doc and "not called by check_planes" in doc, fn.__name__
+
+
+# --- #46 item 6: near_duplicate_groups equals the union-find of near_pair --------------------------------------------------
+
+N_CHAIN_PLANES = 24
+
+
+def _chain_plane(rng):
+    """A, B = A + 0.03, C = A + 0.06 along x: A ~ B and B ~ C at ntol 0.04, but A is 0.06 from C (not near)."""
+    a = _star_polygon(rng, scale=float(rng.choice([2.0, 12.0])))
+    off = rng.uniform(-100, 100, 2)
+    return [contour(a + off + (k * 0.03, 0.0)) for k in range(3)]
+
+
+def _pairwise_groups(items, ntol):
+    """(labels, count, chain) from ``near_pair`` over all pairs in different exact classes (union-find on class ids).
+
+    ``chain`` is true when some group holds two classes with no direct near pair between them (linked only through
+    a third class).
+    """
+    cid, ncls = cc.exact_classes(items)
+    parent = list(range(ncls))
+
+    def find(u):
+        while parent[u] != u:
+            parent[u] = parent[parent[u]]
+            u = parent[u]
+        return u
+
+    direct = set()
+    for i in range(len(items)):
+        for j in range(i + 1, len(items)):
+            if cid[i] != cid[j] and cc.near_pair(items[i], items[j], ntol):
+                direct.add(frozenset((cid[i], cid[j])))
+                parent[find(cid[i])] = find(cid[j])
+    label: dict[int, int] = {}
+    labels = [label.setdefault(find(c), len(label)) for c in cid]
+    groups: dict[int, list[int]] = {}
+    for c in range(ncls):
+        groups.setdefault(find(c), []).append(c)
+    chain = any(frozenset((u, v)) not in direct for g in groups.values() for u in g for v in g if u < v)
+    return labels, ncls - len(groups), chain
+
+
+def test_near_duplicate_groups_equal_the_union_find_of_near_pair(mode):
+    """The group loop (vectorised box pre-filter, skip of pairs already in one group) agrees with ``near_pair``."""
+    rng = _rng(46)
+    planes = [(_random_plane(rng), PTOLS[seed % len(PTOLS)]) for seed in range(N_PLANES)]
+    planes += [(_chain_plane(rng), PTOLS[seed % 2]) for seed in range(N_CHAIN_PLANES)]  # tolerance 0 or 0.03
+    assert len(planes) >= 200
+    with_near = with_chain = 0
+    for k, (plane, tol) in enumerate(planes):
+        items = cc.checked_contours(plane)
+        ntol = cc.near_tolerance(tol)
+        want_labels, want_count, chain = _pairwise_groups(items, ntol)
+        labels, count = cc.near_duplicate_groups(items, ntol)
+        assert (labels, count) == (want_labels, want_count), f"{mode.name}: plane {k}, plane_tol_mm {tol}"
+        with_near += count > 0
+        with_chain += chain
+    assert with_near >= len(planes) // 4, (with_near, len(planes))  # not trivially true: many planes have groups
+    assert with_chain >= N_CHAIN_PLANES, (with_chain, len(planes))  # and chains (A ~ B ~ C, A not ~ C)
+    mode.finish(grid=True)
+
+
+def _spy_grids(monkeypatch):
+    """Record (box count, grids built) of every ``_build_grid`` call; the box count is what the call was given."""
+    calls = []
+    build = cc._build_grid
+
+    def spy(boxes, cell_min):
+        grids = build(boxes, cell_min)
+        calls.append((sum(len(lo) for lo, _ in boxes), grids))
+        return grids
+
+    monkeypatch.setattr(cc, "_build_grid", spy)
+    return calls
+
+
+def _built(calls):
+    return [g for _, gs in calls for g in (gs or [])]
+
+
+def _cell_cap_planes():
+    """A 720-vertex circle (r 50) with a vertex at (900, 900) inside its sequence, alone and with a shifted copy."""
+    xy = np.insert(_circle(720, 50.0), 360, (900.0, 900.0), axis=0)
+    return [[contour(xy)]], [[contour(xy), contour(xy + (0.5, 0.0))]]
+
+
 def test_the_cell_cap_input_gives_the_reference_counts_quickly_and_a_grid_below_its_cap(monkeypatch):
     """A 720-vertex circle (r 50) with a vertex at (900, 900) inside its sequence: mixed scales within the guard."""
-    circle = _circle(720, 50.0)
-    xy = np.insert(circle, 360, (900.0, 900.0), axis=0)
-    planes = [[contour(xy)]]
+    planes, planes2 = _cell_cap_planes()
     want = ref.check_planes(planes, 0.05)
-    grids = []
-    build = cc._build_grid
-    monkeypatch.setattr(cc, "_build_grid", lambda *a, **k: grids.append(build(*a, **k)) or grids[-1])
+    calls = _spy_grids(monkeypatch)
     t0 = time.perf_counter()
     got = cc.check_planes(planes, 0.05)
     dt = time.perf_counter() - t0
     assert got == want and dt < 5.0, (got, want, dt)
-    built = [g for gs in grids if gs for g in gs]
+    built = _built(calls)
     assert built  # the index was asked for (720 edges, above the switch) and built
     assert all(g.ncx * g.ncy < cc._MAX_GRID_CELLS for g in built), [(g.ncx, g.ncy) for g in built]
+    for nboxes, grids in calls:  # the entries bound, as in the primitive test
+        for g in grids or []:
+            assert len(g.keys) <= max(cc._MAX_GRID_ENTRIES, 4 * nboxes), (len(g.keys), nboxes)
     # the same contour twice, shifted into itself (overlap through the grid of the pair)
-    plane2 = [contour(xy), contour(xy + (0.5, 0.0))]
-    got2 = cc.check_planes([plane2], 0.05)
-    assert got2 == ref.check_planes([plane2], 0.05)
+    got2 = cc.check_planes(planes2, 0.05)
+    assert got2 == ref.check_planes(planes2, 0.05)
+
+
+def test_a_lowered_cell_cap_decides_the_cell_size_and_changes_no_count(monkeypatch):
+    """Same input with ``_MAX_GRID_CELLS`` low: the cap enlarges the cell (so it was engaged), the counts stay."""
+    lowered = 10_000
+    planes, planes2 = _cell_cap_planes()
+    wants = [ref.check_planes(p, 0.05) for p in (planes, planes2)]
+    assert lowered < cc._MAX_GRID_CELLS
+
+    def run():
+        calls = _spy_grids(monkeypatch)
+        got = [cc.check_planes(p, 0.05) for p in (planes, planes2)]
+        return got, calls
+
+    got, calls = run()  # unpatched
+    assert got == wants and _built(calls)
+    largest_unpatched = max(g.cell for g in _built(calls))
+    monkeypatch.undo()  # drop the spy; the cap is patched below with a fresh one
+    monkeypatch.setattr(cc, "_MAX_GRID_CELLS", lowered)
+    got, calls = run()
+    built = _built(calls)
+    assert got == wants and built
+    assert all(g.ncx * g.ncy <= lowered for g in built), [(g.ncx, g.ncy) for g in built]
+    for nboxes, grids in calls:
+        for g in grids or []:
+            assert len(g.keys) <= max(cc._MAX_GRID_ENTRIES, 4 * nboxes), (len(g.keys), nboxes)
+    assert max(g.cell for g in built) > largest_unpatched, (max(g.cell for g in built), largest_unpatched)
 
 
 # ======================================================================================================================
