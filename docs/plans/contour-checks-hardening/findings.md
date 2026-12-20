@@ -52,3 +52,21 @@ tests/contour_gen.py. README Conventions dedupe, CI -rP on ubuntu/py3.13, CHANGE
   removed: test_the_extent_overflow_is_quiet failed.
 - Full suite 1643 passed, 2 skipped; DVH_GOLDEN_EXACT=1 golden 18 passed; ruff clean.
 - Gotcha: Python text-mode writes on Windows produced CRLF; files converted back to LF before commit (index shows lf).
+
+## task-03
+
+- normalise returns None (before any arithmetic) for ndim != 2, 0 rows, < 2 columns or dtype.kind not in "iuf";
+  smallest_period([]) == 0; skip rule stated in normalise, checked_contours, check_plane, check_planes docstrings;
+  segment_d2, crossing_counts, classify_points, near_pair, near_duplicate_count labelled test-facing.
+- RED: 22 failed, 5 passed (pins: four-column, original cell-cap, both drift modes; the lowered-cap variant proves
+  itself by asserting engagement).
+- Drift test: 264 planes (240 random, 24 constructed chains); 136 with a near-duplicate count > 0 (floor asserted 66),
+  26 with a chain (floor 24).
+- Mutations at the call site in near_duplicate_groups, each reverted: `ntol * 0.5` failed in both modes (first plane 1,
+  tol 0.03); `j == i + 1 or _near_distances(...)` failed in both modes (first plane 9, tol 0.03).
+- Cell cap lowered to 10,000: largest cell 0.8077 unpatched vs 9.699 patched, max ncx*ncy 1,385,329 vs 9,801; entries
+  bound asserted per build call (box count from the _build_grid spy). Variant runs in about 5.5 s (reference cost).
+- The cell-cap test was refactored a little beyond "added assertion": helpers _cell_cap_planes() and _spy_grids()
+  replace the lambda spy so the box count per call is captured; input and original assertions unchanged.
+- Docstring phrases are asserted by tests (a rewording needs a test edit).
+- Full suite 1560 passed, 2 skipped; DVH_GOLDEN_EXACT=1 golden 18 passed; ruff clean.
