@@ -36,3 +36,19 @@ tests/contour_gen.py. README Conventions dedupe, CI -rP on ubuntu/py3.13, CHANGE
 
 - PASS: no BLOCKING or WARNING. NOTE: the per-task commit subject style differs from AGENTS.md; the final squash merge
   carries the AGENTS.md-style subject.
+
+## task-02
+
+- compute_dvh order after the 3-row filter and NO_CONTOURS: shape TypeError over every contour, then the z ValueError
+  (non-finite z or non-finite mean z under errstate), grouping, duplicates, thickness; NO_SLAB_THICKNESS returns after
+  `_add_geometry_warnings`; otherwise the extent block (errstate over/invalid ignore) raises before
+  `_add_geometry_warnings`. `_add_geometry_warnings` is the only caller of `_check_planes`.
+- RED on unchanged compute.py: 88 failed, 132 passed (new guards file + test_contour_warnings.py). Green pins on the
+  old code: (N, 4) equality, drop of contours under 3 rows, lone x = +inf, the v0.8.0 error text, the skip with warnings.
+- Criterion 4: 18.106 s on the unchanged code (> 1 s required), 0.041 s after (bound 0.5 s).
+- Mutations, each reverted: (i) z check off: 43 failed (TestNonFiniteZ); (ii) helper moved before the extent block:
+  14 failed (no-check-call tests, bad-y, dense timing, TestCallOnce); (iii) one zero _hist bin of the warned run set
+  to -0.0: the tobytes assertion failed in 9/9 TestNumbersAreUnchanged runs (plain == would not); (iv) extent errstate
+  removed: test_the_extent_overflow_is_quiet failed.
+- Full suite 1643 passed, 2 skipped; DVH_GOLDEN_EXACT=1 golden 18 passed; ruff clean.
+- Gotcha: Python text-mode writes on Windows produced CRLF; files converted back to LF before commit (index shows lf).
