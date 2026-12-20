@@ -27,7 +27,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: uv sync --extra dev --locked
       - run: uv run ruff check src tests
-      - run: uv run pytest -q
+      - run: uv run pytest -q ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.13' && '-rP' || '' }}
 
   lowest:
     name: lowest-direct deps (ubuntu / py3.13)

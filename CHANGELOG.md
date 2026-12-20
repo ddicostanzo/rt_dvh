@@ -6,6 +6,88 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.9.0] - 2026-12-20
+
+Hardening after the contour overlap warnings (#46, items 1-11). Items 1-11 only; item 12 follows separately.
+
+### Fixed
+- `compute_dvh` raises `ValueError("contour coordinates must be finite")` for a non-finite z, or a z whose mean
+  overflows, in a contour of 3 or more points, before the planes are grouped (#46 item 2; see Numeric changes). A NaN z
+  used to break the plane grouping and the slab thickness, an inf z added volume silently, and an all-NaN z skipped.
+- `compute_dvh` raises `TypeError("contours must be a ContourSet or a sequence of (N, 3) arrays")` for a contour of 3 or
+  more rows that is not a 2-D array with at least 3 columns (found in the spec review of #46; see Numeric changes). A
+  contour array with more than 3 columns is still accepted (the first three are used), and a contour with fewer than
+  3 rows is still dropped silently first.
+- The extent subtraction runs under `np.errstate`: x near +-1.7e308 or +-inf raises the same "finite" `ValueError`
+  with no `RuntimeWarning` (#46 item 3).
+- `rt_dvh._contour_checks` (private, not part of the API): `normalise` returns `None`, so every check skips the
+  contour, for an array that is not 2-D, has 0 rows, has fewer than 2 columns or has a dtype that is not a real integer
+  or float (bool, complex and object). `check_planes` never raises on such input, as its contract says (#46 item 4).
+  `smallest_period([])` returns 0 instead of failing (#46 item 5).
+
+### Changed
+- `compute_dvh` runs the three geometry checks after the x/y extent check (#46 item 1). The slab thickness is decided
+  first; on the `NO_SLAB_THICKNESS` path the checks still run and the skip carries their warnings, as before. On every
+  other path the x/y finite/extent `ValueError` now comes before them, so a dense input that is about to be rejected
+  no longer pays for the checks (a rejected input makes no `check_planes` call). Both call sites go through one helper,
+  `_add_geometry_warnings`. Output, errors and warnings are the same as v0.8.0 for every input that passes the two new
+  guards above. Docstrings that said the checks run "right after the planes are grouped" are updated.
+- `segment_d2`, `crossing_counts`, `classify_points`, `near_pair` and `near_duplicate_count` stay in
+  `rt_dvh._contour_checks`; their docstrings now say they are test-facing primitives that `check_planes` does not call
+  (#46 item 6).
+- README Conventions (#46 item 11): the 1000 mm plane-span guard and the warning order are stated once, in a new
+  "Geometry warnings: guard and order" row after Overlapping contours, and the Near-duplicate, Self-intersecting and
+  Overlapping rows point to it. The shared row notes that the per-plane guard matters only on the `NO_SLAB_THICKNESS`
+  path, as the extent `ValueError` otherwise comes first. The Contour extent row states the z `ValueError` and the shape
+  `TypeError`. The install line says v0.9.0.
+- CI (#46 item 8): the `test` job passes `-rP` to pytest on the ubuntu / py3.13 leg only, so the criterion-14 timings
+  printed by tests/test_contour_checks.py reach the log of a green run without a second timed run. The other legs are
+  unchanged.
+
+### Tests
+- `Mode`, `PTOLS` and the contour generators move from tests/test_contour_core.py to a non-test module,
+  tests/contour_gen.py, imported by both contour test files (#46 item 10). The collected test IDs are the same except
+  the one `test_isolation` case for the new module.
+- tests/test_contour_checks.py: a near_pair agreement test (`near_duplicate_groups` equals the union-find of `near_pair`
+  over all cross-class pairs, on 240 seeded random planes and 24 constructed chains, in the shipped and the indexed
+  mode; #46 item 6); out-of-contract arrays and `smallest_period([])` (#46 items 4 and 5); the docstring labels; and the
+  `check_planes`-level cell-cap test, which also asserts the entries bound, with a variant that lowers
+  `_MAX_GRID_CELLS` and shows the cap engaged (a larger cell than unpatched, every grid within the lowered cap) while
+  the counts equal the reference (#46 item 7).
+- tests/test_contour_warnings.py: the numbers-unchanged test also compares the accumulator's histogram and top bit for
+  bit, shape and bytes (#46 item 9), and the call-once test now expects no `check_planes` call when the extent check
+  raises.
+- New tests/test_compute_input_guards.py: the z `ValueError` (with and without good contours, both modes, multi- and
+  single-frame grids, no `RuntimeWarning`, no grouping or check call), the shape `TypeError`, the quiet extent
+  overflow, the order against the extent check, and a 0.5 s bound on a dense rejected input (about 18 s before).
+
+### Numeric changes
+- A non-finite z in a contour of 3 or more rows, or a z whose mean overflows (for example 1.7e308 in every row), now
+  raises `ValueError("contour coordinates must be finite")` before the planes are grouped, whatever it did before: an
+  inf z added volume silently (with `RuntimeWarning`s); an all-NaN z skipped with `OUT_OF_GRID` (or
+  `NO_SLAB_THICKNESS` on a single-frame grid); a NaN z mixed with good contours raised an unrelated error ("cannot
+  convert float NaN to integer", or "dose and weight must be finite" in the legacy mode); a z near 1.7e308 raised
+  `OverflowError` (or the legacy "dose and weight must be finite"). It is never skipped, and it comes before the x/y
+  rule. Non-finite or oversize x/y keeps the v0.8.0 rule: it skips with `NO_SLAB_THICKNESS` where that applies and
+  raises otherwise. A contour with fewer than 3 rows is dropped before either check, as before. py_o3's RTSTRUCT path
+  already drops non-finite contours, so this reaches only direct `compute_dvh` callers.
+- A contour array of 3 or more rows that is not 2-D with at least 3 columns (`(N, 3, 1)`, a 1-D array, `(N, 2)`) now
+  raises the fixed `TypeError` above; it raised an `IndexError` or a broadcast `ValueError` before. Only the error type
+  and text change.
+- Every other item changes no dose, volume, metric, skip or warning. The golden corpus is unchanged and no golden input
+  has a non-finite z or a contour array of another shape. README Conventions changes are wording (the guard and order
+  sentences moved to one row) plus the two statements above in the Contour extent row.
+
+### Follow-ups
+Not in this release. Issue numbers are added when they are filed.
+- #46 item 12: the count-neutral batching of `_overlap_count` / `self_intersects` (1,000 edge-sharing contours take about
+  4.6 s). It needs a timing bound and proof against tests/contour_reference.py that the counts do not change.
+- Very large or far contour z, all present since v0.8.0: the per-plane mean of the contour means in `compute_dvh`
+  (`zs`) and `np.diff(zs)` in `_slab_thickness` and `_slab_halves` can overflow (for example several contours at
+  z = 5e307: `OverflowError` and `RuntimeWarning`; the legacy mode returns 7.7e306 cc); and a single contour far from
+  the dose grid (z = 1e6 mm) has an unbounded sub-slab cost (over 40 s in the default mode). The per-contour mean check
+  above does not catch these.
+
 ## [0.8.0] - 2026-12-19
 
 Warnings for near-duplicate, self-intersecting and overlapping contours on one plane (Refs #44).
