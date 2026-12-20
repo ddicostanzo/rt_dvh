@@ -70,3 +70,16 @@ tests/contour_gen.py. README Conventions dedupe, CI -rP on ubuntu/py3.13, CHANGE
   replace the lambda spy so the box count per call is captured; input and original assertions unchanged.
 - Docstring phrases are asserted by tests (a rewording needs a test edit).
 - Full suite 1560 passed, 2 skipped; DVH_GOLDEN_EXACT=1 golden 18 passed; ruff clean.
+
+## review-group-2
+
+- PASS: no BLOCKING or WARNING. Differential run of 3000 seeded inputs, e589c1f compute.py against the new one
+  (squares, bowties, stars, duplicates, overlaps, out-of-grid, x/y NaN/inf/1e7/2000; multi/single-frame grids; default
+  and legacy; plane_tol 0/0.05/0.5; ContourSet and list; metrics none/valid/unparseable/missing): 0 differences in
+  result repr, _hist bytes, _top, exception type/text, MetricParseError.warnings and emitted Python warnings.
+- Merged tree: full suite 1669 passed, 2 skipped; DVH_GOLDEN_EXACT=1 golden 18 passed; ruff clean.
+- NOTEs (to the review round): (1) far-z RuntimeWarnings remain at compute.py ~772 (plane mean of zs) and np.diff(zs)
+  in _slab_thickness/_slab_halves (deferred far-z issue; name both sites); (2) docstring-phrase assertions in
+  tests/test_contour_checks.py are brittle; (3) check_plane docstring line at _contour_checks.py:986 is 146 chars;
+  (4) cell-cap test refactor beyond "added assertion" (disclosed, acceptable); (5)
+  test_an_array_under_three_rows_is_still_dropped_silently asserts only isinstance.
