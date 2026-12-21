@@ -198,3 +198,45 @@ tests/test_contour_core.py (18, none call `check_planes`): :258, :270, :285, :29
   calling `_build_grid(boxes, cell_min)` positionally if those tests ever batch (they do not today).
 - test_contour_checks.py:1002-1005 asserts `__wrapped__` (`@_quiet`) on `overlap_pair`, `check_plane`, `check_planes`
   only; criterion 7 covers the batched path's quietness.
+
+## task-02
+
+Pure refactor of `src/rt_dvh/_contour_checks.py` (the only file changed besides this one). No public names, no `__all__`
+change, no new imports, no test change. Baseline and after: 1669 passed, 2 skipped; `ruff check src tests` clean;
+`DVH_GOLDEN_EXACT=1` golden 18 passed.
+
+### Helpers (all module-level, private, array-taking)
+
+- `_crossing_mask(e1, i, e2, j) -> bool ndarray` (one per `(i[k], j[k])`). Same four tests in the same order as the old
+  `_crossing_any` (closed unpadded boxes, strict opposite orient signs for `ab` vs `cd`, then `cd` vs `ab`, then
+  `~(near <= _CT2)`), filtering progressively and scattering survivors back into a full-length False array via a
+  `pos` index. Early returns are kept (return the all-False array). `_crossing_any` is now
+  `bool(_crossing_mask(...).any())`. `e1` and `e2` may be one `_Edges` built from several contours.
+- `_ray_sides(x, y, e, E) -> (up, down)` bool arrays per (point, edge) pair: the ray test of `_ray_counts`
+  (`o = abx[E]*(y-ay) - aby[E]*(x-ax[E])`, half-open y conditions). `_ray_counts` calls it with `px[P], py[P]` and
+  indexes `P[up]`, `P[down]`. The batched path calls it with its `px[P], py[P]` and edge ids `E` into the flat table
+  (`planar.py` classify() lines 176-185), then does its own `bincount` accumulation.
+- `_edge_probes(e, idx) -> (2k, 2) ndarray`: the winding-fallback probes of edges `idx` (non-zero length):
+  rows `0..k-1` are midpoint `+ 2*ctol*n`, rows `k..2k-1` midpoint `- 2*ctol*n`, `n = (-aby, abx)/sqrt(l2)`. The
+  batched path takes `probes[:, 0]`, `probes[:, 1]` and uses `np.concatenate([own[eid], own[eid]])` for the owner, as
+  `planar.py` lines 344-352 do. The arithmetic is the old column-stack expression unchanged; the prototype's
+  per-column form is elementwise-identical, so either is bit for bit the same.
+- `_piece_midpoints(e, hit_e, hit_t, hit_k=None) -> (points (n, 2), k or None)`: sorts the hits plus `0` and `1` per
+  edge, de-duplicates and returns the midpoints `a + mid*ab` of consecutive distinct parameters. `hit_k=None` is the
+  per-item shape (grouped per edge; `split_points` calls it and drops `k`). With `hit_k` (int owner key per hit, e.g.
+  the batched pair slot) it groups per (key, edge) using the prototype's `key * (e.n + 1) + edge` unique/lexsort and
+  returns each point's key. Precondition: at least one hit (`split_points` keeps its early return before it).
+
+### Decisions and gotchas
+
+- The per-item path of `_piece_midpoints` keeps the original two-key `lexsort((t, e))` (no dummy key) so it does the
+  same work as before. A scratch check confirmed that the keyed branch with a constant key gives the same bytes as the
+  unkeyed branch, and that per-key results equal calling the unkeyed branch on each key's hits alone.
+- The batched slicing code (prototype lines 383-401) restricts hits to a slice of pairs and re-bases the key to
+  `pos_in_sub` before calling the helper; the helper does not do that slicing.
+- Scratch verification (random, outside the repo): old `_crossing_any` copied from v0.9.0 against the new mask `.any()`
+  and against each single pair, on 3000 random edge-set pairs (integer grids, floats, zero-length edges, NaN, inf;
+  129874 single pairs); old module (git HEAD copy) against the new one on 3000 contour trials (both with the index
+  threshold at 64 and at 3) for `_ray_counts`, `winding_fallback`, `split_points`, `self_intersects`, `overlap_pair`:
+  all identical, arrays compared by dtype, shape and bytes.
+- No name contains "BRUTE" other than `_BRUTE_FORCE_MAX_EDGES`.

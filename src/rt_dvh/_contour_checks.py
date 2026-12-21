@@ -427,13 +427,16 @@ def contact_between(x1, x2) -> bool:
     return within_any(b1.xy, b2, _CONTACT_TOL_MM) or within_any(b2.xy, b1, _CONTACT_TOL_MM)
 
 
-def _crossing_any(e1: _Edges, i, e2: _Edges, j) -> bool:
-    """Some pair (edge i of e1, edge j of e2) crosses properly.
+def _crossing_mask(e1: _Edges, i, e2: _Edges, j) -> np.ndarray:
+    """Per pair (edge ``i[k]`` of e1, edge ``j[k]`` of e2): the two cross properly (one bool per pair).
 
     Proper: the closed, unpadded boxes of the two segments meet (raw float coordinates; every crossing in exact
     arithmetic satisfies it, and it stops ``orient`` noise from crossing far-apart collinear segments), the orient
-    signs are strictly opposite both ways, and the segments are not in contact.
+    signs are strictly opposite both ways, and the segments are not in contact. The pairs are filtered step by step,
+    so the later tests run only on the survivors, and the result is scattered back into a full-length array. ``e1``
+    and ``e2`` may be the same object (self-crossing) or hold the edges of several contours (the batched path).
     """
+    out = np.zeros(len(i), dtype=bool)
     ax, ay, bx, by = e1.ax[i], e1.ay[i], e1.bx[i], e1.by[i]
     cx, cy, dx, dy = e2.ax[j], e2.ay[j], e2.bx[j], e2.by[j]
     keep = (
@@ -441,26 +444,35 @@ def _crossing_any(e1: _Edges, i, e2: _Edges, j) -> bool:
         & (np.minimum(ay, by) <= np.maximum(cy, dy)) & (np.minimum(cy, dy) <= np.maximum(ay, by))
     )
     if not keep.any():
-        return False
+        return out
+    pos = np.flatnonzero(keep)
     i, j = i[keep], j[keep]
     ax, ay, bx, by, cx, cy, dx, dy = (v[keep] for v in (ax, ay, bx, by, cx, cy, dx, dy))
     abx, aby = e1.abx[i], e1.aby[i]
     keep = np.sign(abx * (cy - ay) - aby * (cx - ax)) * np.sign(abx * (dy - ay) - aby * (dx - ax)) < 0
     if not keep.any():
-        return False
+        return out
+    pos = pos[keep]
     i, j = i[keep], j[keep]
     ax, ay, bx, by, cx, cy, dx, dy = (v[keep] for v in (ax, ay, bx, by, cx, cy, dx, dy))
     cdx, cdy = e2.abx[j], e2.aby[j]
     keep = np.sign(cdx * (ay - cy) - cdy * (ax - cx)) * np.sign(cdx * (by - cy) - cdy * (bx - cx)) < 0
     if not keep.any():
-        return False
+        return out
+    pos = pos[keep]
     i, j = i[keep], j[keep]
     ax, ay, bx, by, cx, cy, dx, dy = (v[keep] for v in (ax, ay, bx, by, cx, cy, dx, dy))
     near = np.minimum(
         np.minimum(_d2_gather(ax, ay, e2, j), _d2_gather(bx, by, e2, j)),
         np.minimum(_d2_gather(cx, cy, e1, i), _d2_gather(dx, dy, e1, i)),
     )
-    return bool((~(near <= _CT2)).any())  # not a contact, as the spec words it (NaN is not a contact)
+    out[pos] = ~(near <= _CT2)  # not a contact, as the spec words it (NaN is not a contact)
+    return out
+
+
+def _crossing_any(e1: _Edges, i, e2: _Edges, j) -> bool:
+    """Some pair (edge i of e1, edge j of e2) crosses properly: ``_crossing_mask`` reduced with ``any``."""
+    return bool(_crossing_mask(e1, i, e2, j).any())
 
 
 @_quiet
@@ -561,6 +573,18 @@ def _row_chunks(bd: Boundary, px, py):
     yield from _expand(sel[has], left[has], cnt[has], r.eids)
 
 
+def _ray_sides(x, y, e: _Edges, E):
+    """Per pair (point ``(x[k], y[k])``, edge ``E[k]`` of ``e``): the edge crosses the +x ray going up, going down.
+
+    Two bool arrays ``(up, down)``. Half-open in y (an edge counts when its lower end is at or below y and its upper
+    end above it), and the point must be strictly left of the edge by ``o``; a horizontal edge never counts. ``e`` may
+    hold the edges of several contours, ``E`` then holds ids of the point's own contour.
+    """
+    ay, by = e.ay[E], e.by[E]
+    o = e.abx[E] * (y - ay) - e.aby[E] * (x - e.ax[E])
+    return (ay <= y) & (y < by) & (o > 0), (by <= y) & (y < ay) & (o < 0)
+
+
 def _ray_counts(pts: np.ndarray, bd: Boundary):
     """(winding, crossings) of each point: signed and plain counts of edges crossing the ray to +x (half-open in y)."""
     px, py = np.ascontiguousarray(pts[:, 0]), np.ascontiguousarray(pts[:, 1])
@@ -568,11 +592,8 @@ def _ray_counts(pts: np.ndarray, bd: Boundary):
     wind, cross = np.zeros(m, dtype=np.int64), np.zeros(m, dtype=np.int64)
     e = bd.edges
     for P, E in _row_chunks(bd, px, py):
-        x, y = px[P], py[P]
-        ay, by = e.ay[E], e.by[E]
-        o = e.abx[E] * (y - ay) - e.aby[E] * (x - e.ax[E])
-        up = P[(ay <= y) & (y < by) & (o > 0)]
-        down = P[(by <= y) & (y < ay) & (o < 0)]
+        up, down = _ray_sides(px[P], py[P], e, E)
+        up, down = P[up], P[down]
         lo = int(P[0])
         width = int(P[-1]) - lo + 1
         n_up = np.bincount(up - lo, minlength=width)
@@ -641,6 +662,46 @@ def inside_and_outside(pts, xy) -> tuple[bool, bool]:
 # --- contact sample points -----------------------------------------------------------------------------------------
 
 
+def _piece_midpoints(e: _Edges, hit_e, hit_t, hit_k=None):
+    """Midpoints of the pieces that the split hits cut each edge into: ``(points, k)`` with ``points`` ``(n, 2)``.
+
+    A hit is an edge id ``hit_e[k]`` of ``e`` and a clamped projection parameter ``hit_t[k]``. The parameters of an
+    edge are its hits plus ``0`` and ``1``, sorted and de-duplicated, and each pair of consecutive distinct parameters
+    gives the midpoint ``a + mid * ab`` with ``mid = (t0 + t1) / 2``. Hits are grouped per edge; with ``hit_k`` (an
+    int array, one owner key per hit, e.g. the pair of a batched call) they are grouped per (key, edge) and ``k`` is
+    the key of each point, else ``k`` is ``None``. The points come ordered by (key, edge, parameter). There is at
+    least one hit.
+    """
+    if hit_k is None:
+        used = np.unique(hit_e)
+        all_e = np.concatenate([hit_e, used, used])
+        all_t = np.concatenate([hit_t, np.zeros(len(used)), np.ones(len(used))])
+        order = np.lexsort((all_t, all_e))
+        all_e, all_t = all_e[order], all_t[order]
+        first = np.ones(len(all_e), dtype=bool)
+        first[1:] = (all_e[1:] != all_e[:-1]) | (all_t[1:] != all_t[:-1])
+        all_e, all_t = all_e[first], all_t[first]
+        same = all_e[1:] == all_e[:-1]
+        kk = None
+    else:
+        base = e.n + 1
+        key = np.unique(hit_k * base + hit_e)
+        uk, ue = key // base, key % base
+        all_k = np.concatenate([hit_k, uk, uk])
+        all_e = np.concatenate([hit_e, ue, ue])
+        all_t = np.concatenate([hit_t, np.zeros(len(uk)), np.ones(len(uk))])
+        order = np.lexsort((all_t, all_e, all_k))
+        all_k, all_e, all_t = all_k[order], all_e[order], all_t[order]
+        first = np.ones(len(all_k), dtype=bool)
+        first[1:] = (all_k[1:] != all_k[:-1]) | (all_e[1:] != all_e[:-1]) | (all_t[1:] != all_t[:-1])
+        all_k, all_e, all_t = all_k[first], all_e[first], all_t[first]
+        same = (all_k[1:] == all_k[:-1]) & (all_e[1:] == all_e[:-1])
+        kk = all_k[1:][same]
+    ek = all_e[1:][same]
+    mid = ((all_t[:-1] + all_t[1:]) / 2)[same]
+    return np.column_stack([e.ax[ek] + mid * e.abx[ek], e.ay[ek] + mid * e.aby[ek]]), kk
+
+
 @_quiet
 def split_points(x, other) -> np.ndarray:
     """Contact sample points of ``x`` against ``other``: x's sample points, plus the midpoints of the pieces of each
@@ -665,19 +726,7 @@ def split_points(x, other) -> np.ndarray:
         params.append(_t_gather(vx[P[on]], vy[P[on]], e, E[on]))
     if not edge_ids or sum(len(a) for a in edge_ids) == 0:
         return samples
-    hit_e, hit_t = np.concatenate(edge_ids), np.concatenate(params)
-    used = np.unique(hit_e)
-    all_e = np.concatenate([hit_e, used, used])
-    all_t = np.concatenate([hit_t, np.zeros(len(used)), np.ones(len(used))])
-    order = np.lexsort((all_t, all_e))
-    all_e, all_t = all_e[order], all_t[order]
-    first = np.ones(len(all_e), dtype=bool)
-    first[1:] = (all_e[1:] != all_e[:-1]) | (all_t[1:] != all_t[:-1])
-    all_e, all_t = all_e[first], all_t[first]
-    same = all_e[1:] == all_e[:-1]
-    ek = all_e[1:][same]
-    mid = ((all_t[:-1] + all_t[1:]) / 2)[same]
-    extra = np.column_stack([e.ax[ek] + mid * e.abx[ek], e.ay[ek] + mid * e.aby[ek]])
+    extra, _ = _piece_midpoints(e, np.concatenate(edge_ids), np.concatenate(params))
     return np.vstack([samples, extra])
 
 
@@ -888,6 +937,19 @@ def _as_boundary(x) -> Boundary:
     return x.bd if isinstance(x, Checked) else _boundary(x)
 
 
+def _edge_probes(e: _Edges, idx) -> np.ndarray:
+    """The winding-fallback probes of edges ``idx`` of ``e`` (all of non-zero length): an ``(2k, 2)`` array.
+
+    Rows ``0..k-1`` sit at each edge midpoint plus ``2 * ctol`` along the unit normal ``(-aby, abx) / sqrt(l2)``,
+    rows ``k..2k-1`` minus it, in the order of ``idx`` (so a caller that knows the owner of each edge repeats its
+    owner ids twice). ``e`` may hold the edges of several contours.
+    """
+    root = np.sqrt(e.l2[idx])
+    normal = np.column_stack([-e.aby[idx], e.abx[idx]]) / root[:, None]
+    mid = np.column_stack([(e.ax[idx] + e.bx[idx]) / 2, (e.ay[idx] + e.by[idx]) / 2])
+    return np.vstack([mid + 2 * _CONTACT_TOL_MM * normal, mid - 2 * _CONTACT_TOL_MM * normal])
+
+
 @_quiet
 def winding_fallback(x) -> bool:
     """Winding-number test: the non-zero windings at the edge probes are not all one s in {+1, -1}.
@@ -903,11 +965,7 @@ def winding_fallback(x) -> bool:
     steps = max(1, -(-len(ok) // _PROBE_CHUNK_EDGES))
     seen: set[int] = set()
     for c in range(steps):
-        idx = ok[c::steps]
-        root = np.sqrt(e.l2[idx])
-        normal = np.column_stack([-e.aby[idx], e.abx[idx]]) / root[:, None]
-        mid = np.column_stack([(e.ax[idx] + e.bx[idx]) / 2, (e.ay[idx] + e.by[idx]) / 2])
-        probes = np.vstack([mid + 2 * _CONTACT_TOL_MM * normal, mid - 2 * _CONTACT_TOL_MM * normal])
+        probes = _edge_probes(e, ok[c::steps])
         probes = probes[~within_mask(probes, bd, _CONTACT_TOL_MM)]
         w = winding_numbers(probes, bd)
         seen |= set(np.unique(w[w != 0]).tolist())
