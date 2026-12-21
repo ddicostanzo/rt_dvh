@@ -240,3 +240,14 @@ change, no new imports, no test change. Baseline and after: 1669 passed, 2 skipp
   threshold at 64 and at 3) for `_ray_counts`, `winding_fallback`, `split_points`, `self_intersects`, `overlap_pair`:
   all identical, arrays compared by dtype, shape and bytes.
 - No name contains "BRUTE" other than `_BRUTE_FORCE_MAX_EDGES`.
+
+## review-group-1-2
+
+Wave review (fresh Opus) of task-01 + task-02: PASS, no BLOCKING. Per-item results bit for bit unchanged (old v0.9.0
+module run beside the new one on integer, k/64, float, zero-length, NaN and inf edge sets; index on and off; probe
+chunk 8192 and 2: 0 mismatches). NOTEs for task-03:
+- The new helpers (`_crossing_mask`, `_ray_sides`, `_edge_probes`, `_piece_midpoints`) are not `@_quiet`; the batched
+  entry point must run under `@_quiet` (non-finite geometry otherwise warns, e.g. `_piece_midpoints` on an inf vertex).
+- The keyed branch of `_piece_midpoints` has no caller yet and assumes non-negative integer keys; task-03 should test it
+  directly.
+- `_crossing_mask` assumes equal-length 1-D `i`, `j` (true for every caller).
