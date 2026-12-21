@@ -83,3 +83,20 @@ tests/contour_gen.py. README Conventions dedupe, CI -rP on ubuntu/py3.13, CHANGE
   tests/test_contour_checks.py are brittle; (3) check_plane docstring line at _contour_checks.py:986 is 146 chars;
   (4) cell-cap test refactor beyond "added assertion" (disclosed, acceptable); (5)
   test_an_array_under_three_rows_is_still_dropped_silently asserts only isinstance.
+
+## review-group-3 + review-integration
+
+- PASS (task-04 and whole-branch seams). Every spec criterion mapped. WARNING: CHANGELOG old-behaviour list should be
+  input-dependent examples. NOTEs: README "before the geometry warning checks run" wording; Duplicate contours row keeps
+  its own order sentence; CHANGELOG follow-ups need #47/#48; the 146-char docstring line. Criterion-4 timing re-measured
+  by the reviewer: 16.3 s on e589c1f, 0.057 s on HEAD.
+
+## review-loop-pass-1
+
+- /code-review high on PR #49: no important findings. Spec-axis review: PASS, no BLOCKING; WARNING on the PR title
+  number (#49, not #46), NOTEs on follow-up numbers, the isinstance-only assertion, the long docstring line.
+- BLOCKING: none. Trivial, fixed in 056c618: CHANGELOG examples framing and #47/#48; README wording; docstring wrap;
+  the isinstance-only assertion now compares with the other contours alone. PR retitled with (#49).
+- Deferred to #50 (hardening): brittle docstring-phrase assertions; the Duplicate contours row's own order sentence;
+  the disclosed cell-cap test refactor. Far-z sites are in #48.
+- No verification pass needed (no BLOCKING fix). Result: CLEAN.
