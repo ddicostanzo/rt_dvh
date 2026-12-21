@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "task-01",
+      "title": "Record the v0.9.0 baseline and audit the per-item seams in every test file",
+      "depends_on": [],
+      "files": ["docs/plans/overlap-batching/findings.md"],
+      "file_ops": {"docs/plans/overlap-batching/findings.md": "modify"},
+      "test_approach": "No code. Time the spec's criterion-8 and criterion-9 workloads through cc.check_planes on a checkout of ba03c3a (one call each, alone, best and worst of 3) while nothing else heavy runs on the machine. Build the workloads as docs/plans/overlap-batching/prototype/bench_bounds.py (criterion 8) and bench_inputs.py (criterion 9) do, at plane_tol_mm 0.05 (criterion 14's _timed default), jitter seeded with default_rng(0). Grep tests/*.py for setattr(cc, / monkeypatch.setattr on the per-item seams, and for tests that take the mode fixture, read mode.grid / mode.rows or call mode.finish. Use UV_PROJECT_ENVIRONMENT=D:/DevCache/venvs/rt_dvh-task-01 (the U: share venv cannot load numpy's DLLs) and delete it when done; never pipe a heredoc into python in Git Bash (write a script file).",
+      "criteria": [
+        "findings.md lists, for each of the five criterion-8 workloads and the three criterion-9 workloads, the v0.9.0 counts and best / worst of 3 times measured on ba03c3a, with the machine and Python version",
+        "findings.md lists every test in tests/*.py that monkeypatches an attribute of rt_dvh._contour_checks (setattr(cc, ...) or monkeypatch.setattr on self_intersects, overlap_pair, _overlap_count, self_proper_crossing, winding_fallback, split_points, inside_and_outside, _build_grid, _build_row_index, _ray_counts, _crossing_any, _CHUNK_PAIRS, _BRUTE_FORCE_MAX_EDGES or _MAX_GRID_SPAN_MM), each marked pinned (sets _BATCH_MAX_EDGES = -1), twinned (spec decision 10; twinned implies pinned), plane_mode (spec decision 9) or unaffected, with a one-line reason",
+        "findings.md also lists every test that takes the mode fixture, reads mode.grid or mode.rows, or calls mode.finish, and says whether it calls cc.check_planes",
+        "No file outside docs/plans/overlap-batching/ changes"
+      ]
+    },
+    {
+      "id": "task-02",
+      "title": "One copy of the pinned arithmetic: factor the shared kernels out of the per-item path",
+      "depends_on": ["task-01"],
+      "files": ["src/rt_dvh/_contour_checks.py"],
+      "file_ops": {"src/rt_dvh/_contour_checks.py": "modify"},
+      "test_approach": "Pure refactor under the existing suite: run the full suite, ruff and DVH_GOLDEN_EXACT=1 golden before and after; no test changes. The batched call shapes the helpers must also serve are in docs/plans/overlap-batching/prototype/planar.py (ray test around lines 176-185, probes around 346-352, piece midpoints around 390-402): design each helper so both call shapes use it. Use UV_PROJECT_ENVIRONMENT=D:/DevCache/venvs/rt_dvh-task-02 (UNC DLL trap), deleted when done.",
+      "criteria": [
+        "_crossing_mask(e1, i, e2, j) returns one boolean per edge pair with the same tests in the same order as v0.9.0's _crossing_any, its last test still ~(near <= _CT2) (a NaN distance is no contact), and _crossing_any returns its any()",
+        "The ray test of _ray_counts, the probe construction of winding_fallback and the piece-midpoint construction of split_points each live in one module-level helper that the per-item path calls and whose signature also fits the batched call shapes of planar.py",
+        "No test file changes; the full suite, ruff and DVH_GOLDEN_EXACT=1 uv run pytest tests/test_golden_core.py pass",
+        "tests/test_isolation.py passes with __all__, PUBLIC_API and PHANTOMS_API unchanged"
+      ]
+    },
+    {
+      "id": "task-03",
+      "title": "Batched plane path: keyed grids, owner rows, batched classification, caps, fallback and the minimum rule",
+      "depends_on": ["task-01", "task-02"],
+      "files": ["src/rt_dvh/_contour_checks.py", "tests/test_contour_batching.py", "tests/contour_gen.py", "tests/test_contour_checks.py", "docs/plans/overlap-batching/findings.md"],
+      "file_ops": {"src/rt_dvh/_contour_checks.py": "modify", "tests/test_contour_batching.py": "create", "tests/contour_gen.py": "modify", "tests/test_contour_checks.py": "modify", "docs/plans/overlap-batching/findings.md": "modify"},
+      "test_approach": "TDD in the new tests/test_contour_batching.py with monkeypatch spies on the module seams. Port docs/plans/overlap-batching/prototype/planar.py (the reviewed design, 0 differences in its diff runs) into the module, splitting its inlined stages into the named seams below and calling task-02's shared kernels and _Edges/_d2_gather/_t_gather instead of re-deriving arithmetic. Spec decisions 2-6 and 3a are the contract. Because batching turns on by default here, this task also adds the per-item pins of spec decisions 9 (first bullet) and 10 so the existing suite stays green (known breakers: the random-planes test's no-index assertion in shipped mode, test_contour_checks.py:1377-1394, and the close-boxes overlap_pair call-count test, :1128-1135). Use UV_PROJECT_ENVIRONMENT=D:/DevCache/venvs/rt_dvh-task-03 (UNC DLL trap), deleted when done.",
+      "criteria": [
+        "Module constants _BATCH_MAX_EDGES = 256, _BATCH_MIN_SMALL = 4, _BATCH_POINTS = 1 << 20, _MAX_BATCH_PAIRS = 1 << 20, _MAX_BATCH_HITS = 1 << 20 exist and are read at call time",
+        "These seams are module-level functions or classes, looked up at call time so a monkeypatch spy sees them, and each is reached by a test in test_contour_batching.py: _plane_counts(items, labels); _plane_batched(items, labels); _batch_pairs(...) returning the batched pairs (I, J) and the large-large pairs, len(I) being the batched pair count; _batch_crossings(...) returning the per-pair crossing mask; _batch_hits(...) returning the contact and split hits, with the number of split hits observable; _split_extras(...), whose empty return means no extra midpoints; _classify_batch(pair_ids, px, py, ...); _probe_windings(...); _KeyedGrid; _OwnerRows; _NoBatch; _batch_pad(m) -> float. Contracts: _classify_batch receives one pair id per point (len(pair_ids) == len(px)), each an index into _batch_pairs' I / J, plus the direction; _split_extras returns (pair_ids, x, y) arrays with global pair ids as for _classify_batch, all of length 0 when there are no extras; _batch_pairs is called on every batched plane, including a plane of one contour",
+        "_plane_counts and _plane_batched never call near_duplicate_groups, exact_classes or _canonical_key; test_exact_classes_run_once_per_plane_and_canonical_keys_are_not_computed_twice passes unchanged, and its first plane takes _plane_batched (spy)",
+        "Every batched candidate stream (keyed-grid ranges, same-owner and cross-group pairs, owner-row lookups) is expanded by cc._expand, which reads _CHUNK_PAIRS at call time: on a plane of 16 edge-sharing unit squares at (i mod 4, i div 4) with _CHUNK_PAIRS = 24, the spied _crossing_mask / _d2_gather calls made while _plane_batched runs number more than one and sum to more than 24 pairs, and no call receives more than 24 pairs except one made of a single entry's targets (cc._expand's forced one-entry chunk; cc._expand itself is not changed)",
+        "One copy of the arithmetic: the batched path computes crossings only through _crossing_mask, distances and projections only through _d2_gather / _t_gather on an _Edges of the plane, and ray, probe and midpoint values only through task-02's helpers, with no second copy of those expressions; a test asserts that _crossing_mask(e1, i, e2, j) equals ref._proper (tests/contour_reference.py) element by element on random edge sets with coordinates k / 64 for small integers k (exact orient arithmetic), including collinear and zero-length edges and NaN coordinates, and the test asserts that at least one pair passes the box and both orient tests and is rejected only by the contact test",
+        "Path selection (spies, batching on, shipped _BATCH_MIN_SMALL; each plane also holds four disjoint 4-edge squares far from the rest, and a spy asserts _plane_batched ran once on it): a 256-edge self candidate calls neither self_intersects, self_proper_crossing nor winding_fallback; one of 257 edges calls self_proper_crossing",
+        "Path selection (same setup: four far squares, _plane_batched ran once): a candidate pair (boxes touching, different groups) of two 300-edge contours calls overlap_pair once; the pair of a 2000-edge outline and a 40-edge contour inside, touching it, does not call overlap_pair",
+        "With batching off (_BATCH_MAX_EDGES = -1), for both _BATCH_MIN_SMALL = 0 and 4, _plane_batched is never called and _plane_counts makes exactly the v0.9.0 calls: self_intersects per checked contour and _overlap_count for planes of two or more",
+        "Minimum rule: planes with one, two and three small contours (plus any number of large ones) never call _plane_batched and make exactly the v0.9.0 calls; a plane with four small contours calls it once",
+        "A batched plane with no self candidate and no batched pair (four disjoint triangles; four retraced squares) builds no grid and gives the batching-off counts",
+        "Fallback, for each trigger of spec decision 6 (forced by _MAX_GRID_SPAN_MM = 0, by monkeypatching _KeyedGrid or _OwnerRows to raise _NoBatch, and by lowering _MAX_BATCH_PAIRS and _MAX_BATCH_HITS), on a plane with two 300-edge contours in a candidate pair and four small contours with batched pairs: the same counts as batching off; self_intersects called once per checked contour and overlap_pair once per candidate pair; no self_proper_crossing, winding_fallback or overlap_pair call before the first self_intersects or _overlap_count call (spy order)",
+        "_batch_pad at M = 1e12 returns at least ctol + 1.0 and at M = 0 exactly ctol + _SLACK_MM",
+        "Slicing: with _CHUNK_PAIRS = 24 and _BATCH_POINTS = 7 on a plane with several contact pairs, _classify_batch runs more than once, each call has one distinct pair id or at most _BATCH_POINTS points, and the counts equal batching off",
+        "Mode in tests/contour_gen.py: shipped and indexed set _BATCH_MAX_EDGES = -1 (spec decision 9, first bullet); every test marked pinned or twinned in task-01's audit sets _BATCH_MAX_EDGES = -1 (spec decision 10), including by name test_a_pair_with_no_contact_or_a_proper_crossing_is_never_classified, test_a_pair_in_contact_without_a_proper_crossing_is_classified, test_the_plane_only_tests_pairs_with_close_boxes_in_different_groups and test_overlap_uses_the_index_above_the_threshold_only_and_the_result_is_the_same",
+        "A local run of the five criterion-8 workloads (built as prototype/bench_bounds.py does, plane_tol_mm 0.05; best and worst of 3) is recorded in findings.md; for each workload the best time is at most 80 % of its bound and the worst is under the bound; if not, the batched path is fixed here, and if it cannot be, the task stops and reports the measured times (never loosen a bound)",
+        "The full suite, ruff and DVH_GOLDEN_EXACT=1 golden pass; no existing assertion is removed or loosened (only the decision 9/10 pins are added)"
+      ]
+    },
+    {
+      "id": "task-04",
+      "title": "Test modes: batched plane mode, plane_mode fixture and the batched twins",
+      "depends_on": ["task-03"],
+      "files": ["tests/contour_gen.py", "tests/test_contour_checks.py", "tests/test_contour_core.py", "src/rt_dvh/_contour_checks.py", "docs/plans/overlap-batching/findings.md"],
+      "file_ops": {"tests/contour_gen.py": "modify", "tests/test_contour_checks.py": "modify", "tests/test_contour_core.py": "modify", "src/rt_dvh/_contour_checks.py": "modify", "docs/plans/overlap-batching/findings.md": "modify"},
+      "test_approach": "Follow spec decisions 9 and 10 and task-01's audit list in findings.md. src/rt_dvh/_contour_checks.py may change only to fix a defect these tests expose (record it in findings.md). Run the full suite; use UV_PROJECT_ENVIRONMENT=D:/DevCache/venvs/rt_dvh-task-04 (UNC DLL trap), deleted when done.",
+      "criteria": [
+        "Mode in tests/contour_gen.py has a new batched mode that keeps _BATCH_MAX_EDGES as shipped and sets _BATCH_MIN_SMALL = 0, _CHUNK_PAIRS = 24 and _BATCH_POINTS = 7, spies on _plane_batched, _build_grid and _OwnerRows, and whose finish(grid=..., rows=..., batched=...) asserts as spec decision 9 says: in batched mode grid asserts _build_grid ran, rows asserts _OwnerRows was built, batched=True asserts _plane_batched ran at least once and _build_grid ran during it, and finish() with no argument asserts nothing; in shipped and indexed modes batched=True asserts _plane_batched never ran",
+        "The existing two-valued mode fixtures stay; a new three-valued plane_mode fixture (shipped, indexed, batched) replaces mode in these 18 tests of test_contour_checks.py: test_the_a_b_c_chain_gives_2_in_every_input_order_and_no_overlap, test_check_planes_gives_every_literal_count_and_equals_the_reference, test_empty_planes_and_planes_of_only_non_finite_contours_give_zero, test_exact_copies_twice_give_nothing_here_and_one_duplicate, test_two_exact_copies_of_the_bowtie_give_two_self_intersecting_and_no_overlap, test_tolerance_zero_gives_one_near_duplicate_and_nothing_else, test_the_a_b_c_chain_gives_2_0_0_in_every_input_order, test_contours_on_different_planes_are_never_compared_through_check_planes, test_overlap_pairs_are_over_contours_with_every_copy_counted_and_skip_groups, test_the_l_shapes_are_found_only_with_the_split_contact_sample_points, test_a_plane_wider_than_the_guard_runs_no_decider_and_counts_zero, test_the_span_is_in_x_or_y_of_the_checked_contours_only_and_exactly_1000_is_checked, test_a_non_finite_contour_is_skipped_by_each_of_the_three_checks, test_the_caller_arrays_are_unchanged_by_check_planes, test_check_planes_never_raises_or_warns_and_counts_zero_with_a_coordinate_at_1e200_or_1_7e308, test_check_planes_equals_the_reference_on_random_planes_in_both_modes, test_check_planes_does_not_depend_on_the_input_order_of_random_planes, test_an_array_outside_the_contract_is_skipped_by_every_check; test_the_overlap_rules_in_isolation stays on mode",
+        "The L-shapes split test in batched mode patches _split_extras to return no extras and gives (0, 0, 0), as the per-item modes do by patching split_points; the guard test spies _plane_batched with the other deciders and it stays at 0 calls in every mode",
+        "Literal rows: every row of ref.CRIT1, ref.CRIT2 and ref.CRIT3 gives its literal counts and the reference counts through cc.check_planes in the shipped, indexed and batched plane modes; in batched mode _classify_batch or _batch_crossings ran for every CRIT3 row with an expected overlap count above 0, and _probe_windings ran on at least one CRIT2 row (asserted in a separate, non-parametrised test looping over ref.CRIT2 in batched mode)",
+        "Batched twins (each sets _BATCH_MIN_SMALL = 0): the never-classified test's twin asserts _classify_batch receives none of those pairs; the classified test's twin asserts _classify_batch receives the pair; the close-boxes test's twin asserts the _batch_pairs pair count is 1, and 0 for the one-group plane and the single-contour plane; test_overlap_uses_the_index_above_the_threshold_only_and_the_result_is_the_same stays pinned only",
+        "The three switch tests are renamed: test_the_switch_is_read_at_call_time_and_is_the_only_one -> test_the_brute_force_switch_is_read_at_call_time_and_is_the_only_one and test_the_switch_is_still_the_only_one_for_self_intersection -> test_the_brute_force_switch_is_still_the_only_one_for_self_intersection (test_contour_checks.py), test_the_switch_is_one_module_constant_and_the_only_one -> test_the_brute_force_switch_is_one_module_constant_and_the_only_one (test_contour_core.py), each with a one-line docstring saying _BRUTE_FORCE_MAX_EDGES is the only brute-force switch",
+        "Quiet: in the batched plane mode (_BATCH_MIN_SMALL = 0), every plane of the quiet/extreme-coordinate tests' plane lists (near +-1e200 and +-1.7e308, and the subnormal quiet_shapes planes) returns plain ints equal to the _BATCH_MAX_EDGES = -1 counts with warnings as errors, and _plane_batched ran on each quiet_shapes plane",
+        "No existing assertion is removed or loosened; the full suite and ruff pass"
+      ]
+    },
+    {
+      "id": "task-05",
+      "title": "Seeded random-plane generator and the differential proof",
+      "depends_on": ["task-04"],
+      "files": ["tests/contour_gen.py", "tests/test_contour_batching.py", "docs/plans/overlap-batching/findings.md", "src/rt_dvh/_contour_checks.py"],
+      "file_ops": {"tests/contour_gen.py": "modify", "tests/test_contour_batching.py": "modify", "docs/plans/overlap-batching/findings.md": "modify", "src/rt_dvh/_contour_checks.py": "modify"},
+      "test_approach": "Port random_plane and far_run from docs/plans/overlap-batching/prototype/diff.py into tests/contour_gen.py (synthetic numpy geometry only; near shifts are {0, 1e6, 1e9} only, so drop diff.py's 1e12 from the near choice) and assert spec criteria 2 and 3. src/rt_dvh/_contour_checks.py may change only to fix a defect these tests expose (record it in findings.md). Time the test locally and record it in findings.md. Use UV_PROJECT_ENVIRONMENT=D:/DevCache/venvs/rt_dvh-task-05 (UNC DLL trap), deleted when done.",
+      "criteria": [
+        "A seeded generator in tests/contour_gen.py makes planes of these kinds: random pairs; touching sets; jittered square lattices; variant clusters; circle clusters of 5-90 vertices; a 100-400-vertex outline with 3-15 small contours inside touching or crossing it; copy clusters (exact, rolled or reversed, and jittered copies plus a crossing contour)",
+        "At least 300 near planes (untranslated or translated by 1e6 or 1e9 mm), of which at least 100 have a non-zero count and at least 20 each have a non-zero near-duplicate, self-intersecting and overlapping count (asserted)",
+        "For each near plane and each _BATCH_MAX_EDGES in {0, 8, 64, 256, 10**6} with _BATCH_MIN_SMALL = 0, and again at 256 with the shipped minimum, the counts equal the batching-off counts; they also equal ref.check_planes when every contour has at most 60 vertices",
+        "At least 60 far planes translated by 1e12 or 1e15 mm holding only contours of at most 64 edges: the counts at the shipped _BATCH_MAX_EDGES equal ref.check_planes, and _plane_batched ran on at least 10 of the far planes (spy)",
+        "On at least 60 generator planes with _CHUNK_PAIRS = 24 and _BATCH_POINTS = 7 the counts equal batching off, and on at least one of them _classify_batch ran more than once in one direction, the calls of that direction covering two or more distinct pair ids, each call having one distinct pair id or at most _BATCH_POINTS points",
+        "Caps on generator planes (qualifying by the _batch_pairs / _batch_hits counts at the default caps): with _MAX_BATCH_PAIRS = 3 a plane with more than 3 batched pairs does not call _classify_batch, calls overlap_pair once per candidate pair and self_intersects once per contour, and gives equal counts; with _MAX_BATCH_HITS = 5 a plane with more than 5 split hits takes the per-item path (same spies) with equal counts",
+        "The differential test's local run time is recorded in findings.md and is under 60 s; the full suite and ruff pass"
+      ]
+    },
+    {
+      "id": "task-06",
+      "title": "Timing bounds and counts-only workloads",
+      "depends_on": ["task-01", "task-05"],
+      "files": ["tests/test_contour_batching.py", "docs/plans/overlap-batching/findings.md", "src/rt_dvh/_contour_checks.py"],
+      "file_ops": {"tests/test_contour_batching.py": "modify", "docs/plans/overlap-batching/findings.md": "modify", "src/rt_dvh/_contour_checks.py": "modify"},
+      "test_approach": "Committed timing tests in the style of criterion 14 in tests/test_contour_checks.py (one cc.check_planes call timed alone, printed as a percentage of its bound), with workloads and bounds exactly as spec criteria 8 and 9 give them, built as docs/plans/overlap-batching/prototype/bench_bounds.py (criterion 8) and bench_inputs.py (criterion 9) build them, at plane_tol_mm 0.05 (criterion 14's _timed default), jitter seeded with default_rng(0). If a bound fails locally, fix the batched path or stop and report; never loosen a bound. src/rt_dvh/_contour_checks.py may change only for such a fix (record it in findings.md). Record the measured times next to task-01's baseline in findings.md. Use UV_PROJECT_ENVIRONMENT=D:/DevCache/venvs/rt_dvh-task-06 (UNC DLL trap), deleted when done.",
+      "criteria": [
+        "Under 2.0 s with count (0, 0, 0): 1000 unit squares, square i at (i mod 32, i div 32)",
+        "Under 2.0 s with count (0, 0, 0): 1000 40-vertex circles of radius 1 centred at 2 x (i mod 32, i div 32), tangent neighbours sharing a vertex",
+        "Under 2.0 s with count (0, 0, 0): a 2000-vertex circle of radius 60 centred at (0, 0), 400 40-vertex circles of radius 1 centred at 2 x (i mod 20, i div 20) - (19, 19), and 100 40-vertex circles of radius 1 centred at 59 x (cos a_k, sin a_k), a_k = 2 pi k / 100",
+        "Under 1.5 s with count (0, 0, 0): 300 exact copies of a 100-vertex circle of radius 5",
+        "Under 1.5 s with count (299, 0, 0): 300 copies of that circle, each vertex jittered by a seeded uniform +-0.01 mm",
+        "Counts only: 300 40-vertex circles of radius 1 centred at 1.5 x (i mod 18, i div 18) give (0, 0, 565); 300 100-vertex circles of radius 1 at 3 x (i mod 18, i div 18) give (0, 0, 0); 100 exact copies of a 40-vertex circle of radius 5 plus one shifted by (3, 0) give (0, 0, 100)",
+        "Every existing criterion-14 timing test passes with its bound unchanged; findings.md records the new times beside the v0.9.0 times; the full suite and ruff pass"
+      ]
+    },
+    {
+      "id": "task-07",
+      "title": "Docs and release v0.10.0",
+      "depends_on": ["task-02", "task-03", "task-04", "task-05", "task-06"],
+      "files": ["src/rt_dvh/_contour_checks.py", "src/rt_dvh/__init__.py", "README.md", "CHANGELOG.md"],
+      "file_ops": {"src/rt_dvh/_contour_checks.py": "modify", "src/rt_dvh/__init__.py": "modify", "README.md": "modify", "CHANGELOG.md": "modify"},
+      "test_approach": "Docs only plus the version bump; test_packaging compares the wheel against __version__. Run the full suite, ruff and DVH_GOLDEN_EXACT=1 golden. Use UV_PROJECT_ENVIRONMENT=D:/DevCache/venvs/rt_dvh-task-07 (UNC DLL trap), deleted when done.",
+      "criteria": [
+        "The module docstring's Switch paragraph names _BRUTE_FORCE_MAX_EDGES, _BATCH_MAX_EDGES and _BATCH_MIN_SMALL and what each decides; its Exactness paragraph covers the keyed grids and the scaled batch pad",
+        "README Conventions' Self-intersecting and Overlapping cost sentences give the batched costs measured in task-06 and the 256-edge rule",
+        "CHANGELOG [0.10.0] lists the change, closing #47, with Numeric changes reading: \"None for coordinates within about 1e9 mm of the origin. Beyond that, the self-intersection and overlap checks of contours with 65-256 edges now take the batched path, which agrees with the brute-force reference where v0.9.0's index could miss a contact (#48)\"",
+        "__version__ in src/rt_dvh/__init__.py and the README install line say 0.10.0",
+        "DVH_GOLDEN_EXACT=1 golden passes with no fixture change; tests/test_isolation.py passes with __all__, PUBLIC_API and PHANTOMS_API unchanged; the full suite and ruff pass"
+      ]
+    }
+  ],
+  "groups": [["task-01"], ["task-02"], ["task-03"], ["task-04"], ["task-05"], ["task-06"], ["task-07"]],
+  "metadata": {
+    "created": "2026-12-21",
+    "spec": "docs/specs/2026-12-21-overlap-batching.md",
+    "profile": "project-profile.yml",
+    "issue": 47,
+    "release": "v0.10.0",
+    "guardrails": [
+      "vault: no relevant notes (only the heredoc-backslash trap: never pipe a heredoc into python in Git Bash; write a script file instead)",
+      "memory unc-venv-dll-load: the U: share venv fails numpy's DLL load; every run sets UV_PROJECT_ENVIRONMENT=D:/DevCache/venvs/rt_dvh-<task-id> (one per worktree, deleted when the task ends), uv sync --locked --extra dev -p 3.13, then uv run --no-sync",
+      "AGENTS.md: synthetic test data only (in-memory numpy contours); no DICOM files; warning text unchanged; golden corpus never edited; public API pinned; library imports stdlib, numpy and pydicom only",
+      "Phase 2 orchestrator also comments on #48 about the per-item indexes' fixed 1e-6 mm slack far from the origin (user-approved, spec decision 11)",
+      "Auto-merge after a clean review round is allowed; pushing the v0.10.0 tag needs the user's confirmation; py_o3 is not touched"
+    ],
+    "prototype": "docs/plans/overlap-batching/prototype/ is committed with the plan (task worktrees need it) and ships to main with the squash merge as design evidence cited by the spec; it is outside src and tests, so ruff, the isolation test and the wheel do not see it. No task edits it.",
+    "prefreeze_checks": "Prototype, 2026-12-21: bench_bounds.py / bench_inputs.py use plane_tol_mm 0.05 and default_rng(0); far_run's generator (seed 52) gives 79 of 80 far planes with at least 4 contours; at MIN_SMALL = 0 every CRIT3 row with an overlap count above 0 ran the batched crossing and classification, and CRIT2 rows ran the winding probe (classify) without falling back."
+  }
+}
