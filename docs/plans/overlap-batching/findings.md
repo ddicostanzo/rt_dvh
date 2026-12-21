@@ -25,3 +25,176 @@ plane mode, `plane_mode` fixture, batched twins, renames) -> task-05 (generator 
   DLLs).
 - Never pipe a heredoc into `python -` in Git Bash (it hangs); write a script file.
 - Synthetic numpy geometry only; no DICOM; golden never edited; warning text unchanged; public API pinned.
+
+## task-01
+
+Baseline and seam audit on the worktree of `ba03c3a` plus docs only (`src/` is v0.9.0: `rt_dvh.__version__` 0.9.0, no
+`_BATCH_MAX_EDGES`; `rt_dvh.__file__` resolved into the worktree's `src`). Nothing outside `docs/plans/overlap-batching/`
+changed.
+
+### v0.9.0 baseline (criteria 8 and 9)
+
+Machine: Dell Precision 7820 Tower (Intel Xeon Silver 4110 @ 2.10 GHz, 8 cores), Windows 11 Enterprise 10.0.26100,
+CPython 3.13.4, numpy 2.5.5 (locked), repo on a network share (U:), venv local (`D:/DevCache/venvs/rt_dvh-task-01`). One
+`cc.check_planes([plane], 0.05)` call per timing, 3 runs per workload, run back to back in one process per criterion (the criterion-8 workloads in one process, the criterion-9 ones in another; each timed call is the only work running in it, inputs built before the timer), the shipped code unmodified
+(the per-item path). Builders copied from `prototype/bench_bounds.py` (`lattice`, `mixed`, the workloads) and called from
+`prototype/bench_inputs.py` (criterion 9); jitter `np.random.default_rng(0)`. Background load: the machine was not idle
+(about 30 % total CPU from unrelated user processes, none of them started by this task; the 8-core box left idle cores),
+so the worst-of-3 numbers carry some noise. The best-of-3 numbers agree with the spec's prototype measurements (5.0, 8.3,
+11.2, 0.73, 0.90 s).
+
+Criterion 8 (counts are (near-duplicate, self-intersecting, overlapping)):
+
+| Workload | Contours | v0.9.0 counts | Expected | Best of 3 | Worst of 3 | Runs (s) |
+|---|---|---|---|---|---|---|
+| 1000 unit squares, square i at (i mod 32, i div 32) | 1000 | (0, 0, 0) | (0, 0, 0) | 5.01 s | 6.32 s | 5.01, 5.61, 6.32 |
+| 1000 touching 40-vertex circles, r 1, centres 2 x (i mod 32, i div 32) | 1000 | (0, 0, 0) | (0, 0, 0) | 8.80 s | 9.89 s | 8.80, 9.89, 8.98 |
+| 2000-vertex outline r 60 + 400 lattice circles + 100 circles tangent inside | 501 | (0, 0, 0) | (0, 0, 0) | 10.77 s | 12.08 s | 12.08, 11.48, 10.77 |
+| 300 exact copies of a 100-vertex circle, r 5 | 300 | (0, 0, 0) | (0, 0, 0) | 0.617 s | 0.694 s | 0.694, 0.617, 0.664 |
+| 300 jittered copies (seeded uniform +-0.01 mm) | 300 | (299, 0, 0) | (299, 0, 0) | 0.900 s | 0.959 s | 0.900, 0.959, 0.940 |
+
+The first three exceed 2.0 s and the last two are under 1.5 s on v0.9.0, as the spec says.
+
+Criterion 9 (counts only; times recorded for reference):
+
+| Workload | Contours | v0.9.0 counts | Expected | Best of 3 | Worst of 3 |
+|---|---|---|---|---|---|
+| 300 40-vertex circles, r 1, centres 1.5 x (i mod 18, i div 18) | 300 | (0, 0, 565) | (0, 0, 565) | 1.223 s | 1.291 s |
+| 300 100-vertex circles, r 1, centres 3 x (i mod 18, i div 18) | 300 | (0, 0, 0) | (0, 0, 0) | 0.560 s | 0.576 s |
+| 100 exact copies of a 40-vertex circle r 5 + one shifted by (3, 0) | 101 | (0, 0, 100) | (0, 0, 100) | 0.201 s | 0.215 s |
+
+All eight counts equal the spec's expected counts.
+
+### Seam audit (tests/*.py)
+
+Method: an AST pass over every `tests/*.py` for `setattr` calls (`monkeypatch.setattr(cc, ...)` and `setattr(...)`), plus
+a grep for `patch.object`, `mock`, string-target `setattr`, `setitem` and direct assignment to `cc.<name>` (none found
+besides `monkeypatch.setattr`). Only `tests/contour_gen.py`, `tests/test_contour_checks.py` and
+`tests/test_contour_core.py` patch attributes of `rt_dvh._contour_checks`; the other `setattr` hits patch
+`dvh_compute` (`_check_planes`, `_count_duplicates`, `_group_planes`, ...), `np`, the accumulator or the golden helpers,
+which are unrelated to the per-item seams. No test patches `_overlap_count`, `_ray_counts`, `_crossing_any`,
+`self_proper_crossing` or `_CHUNK_POINTS` outside `Mode`. Labels: pinned (sets `_BATCH_MAX_EDGES = -1`), twinned (decision
+10; implies pinned), plane_mode (decision 9: the three-valued fixture), unaffected.
+
+Fact that shapes the labels: no literal row of `ref.CRIT1`/`CRIT2`/`CRIT3` (94 rows) has a plane of four or more checked
+contours (the largest is 3), so at the shipped `_BATCH_MIN_SMALL = 4` every literal-row test takes the per-item path
+whatever `_BATCH_MAX_EDGES` is. The pins on those tests are therefore needed only once a twin or mode lowers
+`_BATCH_MIN_SMALL` to 0, and they keep the tests meaningful then. Planes of four or more contours do occur in the
+tests that are marked below.
+
+Hits on the criterion's seam list (14 names) and `Mode`:
+
+| # | Test (file:line) | Seam patched | Label | Reason |
+|---|---|---|---|---|
+| 1 | `Mode.__init__` (tests/contour_gen.py:100-118) | `_build_grid`, `_build_row_index` (spies, both modes); `_BRUTE_FORCE_MAX_EDGES` = 0, `_CHUNK_PAIRS` = 24 (and `_CHUNK_POINTS` = 5, not on the list) in indexed | plane_mode | The helper behind every `mode` fixture; decision 9 adds the `_BATCH_MAX_EDGES = -1` pin for shipped/indexed and the `batched` value. Its `finish()` asserts no grid or row index in shipped mode, which batching on would break. |
+| 2 | `test_a_grid_that_cannot_be_built_falls_back_to_all_pairs_never_to_none` (test_contour_checks.py:400; patches at 402-406) | `_BRUTE_FORCE_MAX_EDGES`, `_MAX_GRID_SPAN_MM`, `_build_grid` | unaffected | Runs `_count` = `near_duplicate_count`, which does not go through `_plane_counts`. |
+| 3 | `test_the_switch_is_read_at_call_time_and_is_the_only_one` (test_contour_checks.py:413; 418, 421) | `_build_grid`, `_BRUTE_FORCE_MAX_EDGES` | unaffected | `near_duplicate_count` only. |
+| 4 | `test_an_index_that_cannot_be_built_falls_back_to_all_pairs_never_to_none` (test_contour_checks.py:853; 855-860) | `_BRUTE_FORCE_MAX_EDGES`, `_MAX_GRID_SPAN_MM`, `_build_row_index`, `_build_grid` | unaffected | `_self_count` calls `self_intersects` per contour directly (a kept primitive), not `check_planes`. |
+| 5 | `test_the_switch_is_still_the_only_one_for_self_intersection` (test_contour_checks.py:866; 870, 873) | `_build_grid`, `_BRUTE_FORCE_MAX_EDGES` | unaffected | Direct `self_intersects`. Holds a `"BRUTE"` name-list assert (line 875). |
+| 6 | `test_a_pair_with_no_contact_or_a_proper_crossing_is_never_classified` (test_contour_checks.py:1074; spy installed by `_spy_classify`, line 1070; 7 params: `zero_hole_inside`, `zero_island_in_hole`, `zero_disjoint`, `one_offset_5_3`, `one_hole_crossing_outer`, `zero_near_duplicate_pair`, `zero_exact_twice`) | `inside_and_outside` | pinned + twinned | Calls `cc.check_planes` without a mode and asserts the per-item seam never ran. Decision 10: twin asserts `_classify_batch` receives none of the pairs. Rows hold 2-3 contours, so only `_BATCH_MIN_SMALL = 0` makes the twin batched. |
+| 7 | `test_a_pair_in_contact_without_a_proper_crossing_is_classified` (test_contour_checks.py:1083; same spy; 5 params: `zero_sharing_an_edge`, `one_collinear_edges`, `one_l_shapes`, `one_triangle_two_vertices_on_edges`, `zero_part_of_edge_rot_0.37`) | `inside_and_outside` | pinned + twinned | Asserts the per-item seam ran. Twin: `_classify_batch` receives the pair. All five rows hold 2 contours. |
+| 8 | `test_the_l_shapes_are_found_only_with_the_split_contact_sample_points` (test_contour_checks.py:1092; 1095) | `split_points` | plane_mode | Takes `mode` and calls `cc.check_planes` twice; decision 9: per-item modes patch `split_points`, batched mode patches `_split_extras`; both give (0, 0, 0). |
+| 9 | `test_the_plane_only_tests_pairs_with_close_boxes_in_different_groups` (test_contour_checks.py:1128; 1131) | `overlap_pair` (call counter) | pinned + twinned | `cc.check_planes` without a mode, counts `overlap_pair` calls. The first plane has 5 contours (`sq1`, `sq2`, 3 far squares), so it is a batched plane at the shipped minimum and needs the pin; the other two planes have 3 and 1 contours. Decision 10 twin: batched pair count 1, and 0 for the one-group and single-contour planes. |
+| 10 | `test_a_plane_wider_than_the_guard_runs_no_decider_and_counts_zero` (test_contour_checks.py:1159; spy `_spy_deciders`, 1146-1155, dynamic names `self_intersects`, `near_duplicate_groups`, `overlap_pair`, `exact_classes`) | `self_intersects`, `overlap_pair` (also non-listed `near_duplicate_groups`, `exact_classes`) | plane_mode | Takes `mode`; decision 9: `_plane_batched` joins the spied deciders and stays at 0 calls in every mode. Its `inside` list has 5 contours, so batching on would make that plane batched. |
+| 11 | `test_an_index_that_cannot_be_built_falls_back_to_all_pairs_for_every_literal_row` (test_contour_checks.py:1280; 1281-1286) | `_BRUTE_FORCE_MAX_EDGES`, `_MAX_GRID_SPAN_MM`, `_build_row_index`, `_build_grid` | pinned | `cc.check_planes` over all 94 rows, no mode. Per-item index-failure test. Decision 10 does not name it (no literal row has 4 contours, so it is behaviourally unreachable today); pinned by structure like row 12, no twin (the batched fallback is criterion 5's). |
+| 12 | `test_overlap_uses_the_index_above_the_threshold_only_and_the_result_is_the_same` (test_contour_checks.py:1292; 1296, 1299) | `_build_grid`, `_BRUTE_FORCE_MAX_EDGES` | pinned (no twin) | Two 200-vertex circles; decision 10 says pinned only. Holds a `"BRUTE"` name-list assert (line 1301). |
+| 13 | `test_a_three_vertex_contour_is_decided_before_the_winding_fallback` (test_contour_checks.py:1307; 1310) | `winding_fallback` | unaffected | Direct `self_intersects`; the primitive stays. |
+| 14 | `test_the_cell_cap_input_gives_the_reference_counts_quickly_and_a_grid_below_its_cap` (test_contour_checks.py:1594; `_spy_grids`, 1580) | `_build_grid` (spy with the fixed signature `spy(boxes, cell_min)`) | pinned (by structure; unreachable today) | `cc.check_planes` without a mode, spying a per-item index builder, like rows 11 and 12. It never reaches the batched path today: its planes hold 1 and 2 contours of 721 edges (a 720-vertex circle plus one inserted vertex), large (above 256) and under the minimum of 4 small contours. Decision 10 does not name it; it is pinned here only so every no-mode `check_planes` test that spies a per-item seam is treated alike (planner may instead mark it unaffected, which costs nothing). |
+| 15 | `test_a_lowered_cell_cap_decides_the_cell_size_and_changes_no_count` (test_contour_checks.py:1614; `_spy_grids`, 1622; also `_MAX_GRID_CELLS` at 1630, not on the list) | `_build_grid`, `_MAX_GRID_CELLS` | pinned (by structure; unreachable today) | Same inputs and same reasoning as row 14. |
+| 16 | `test_grid_caps_enlarge_the_cell_without_changing_a_result` (test_contour_core.py:561; 563, 568, 570, 579) | `_BRUTE_FORCE_MAX_EDGES`, `_MAX_GRID_CELLS`, `_MAX_GRID_ENTRIES`, `_build_grid` | unaffected | Primitives (`within_mask`, `proper_crossing_between`); no `check_planes`. |
+| 17 | `test_a_contour_without_a_usable_row_index_takes_every_edge` (test_contour_core.py:596; 599) | `_BRUTE_FORCE_MAX_EDGES` | unaffected | Primitives. |
+| 18 | `test_row_index_entries_are_capped_on_a_full_height_sawtooth` (test_contour_core.py:607; 609, 610, 622) | `_BRUTE_FORCE_MAX_EDGES`, `_MAX_GRID_ENTRIES`, `_build_row_index` | unaffected | Primitives. |
+| 19 | `test_cells_are_at_least_two_ctol_wide` (test_contour_core.py:632; 633, 642) | `_BRUTE_FORCE_MAX_EDGES`, `_build_grid` | unaffected | Primitives. |
+| 20 | `test_primitives_never_emit_runtime_warnings_on_extreme_coordinates` (test_contour_core.py:654; 659) | `_BRUTE_FORCE_MAX_EDGES` | unaffected | Primitives. |
+
+Counts: 20 hits = the `Mode` helper (row 1) plus 19 test functions (rows 2-20). By label: pinned + twinned 3 functions
+(rows 6, 7, 9; rows 6 and 7 are 7 and 5 parametrized instances), pinned only 4 (rows 11, 12, 14, 15), plane_mode 3
+(the `Mode` helper and the tests of rows 8 and 10), unaffected 10 (rows 2-5, 13 and 16-20). Total 3 + 4 + 3 + 10 = 20.
+
+Judgement calls for the planner (the audit is structural, the plan's named lists are the contract): decision 10 names
+only rows 6, 7, 9 (twinned) and 12 (pinned only); rows 11, 14 and 15 are pinned by structure, not by decision 10's
+letter, and none of the three can reach the batched path today. Task-03's criterion pins "every test marked pinned or
+twinned in task-01's audit", so rows 11, 14 and 15 would be pinned there; drop them from the pin set if the planner
+prefers the letter of decision 10. Task-04's list of 18 `plane_mode` tests equals the 18 `mode` tests that call
+`cc.check_planes` below, name for name (`:83` included). The "exact_classes" test (:1187) is named by task-03's criteria
+(it must pass unchanged with its first plane taking `_plane_batched`), so it is deliberately left unpinned.
+
+Patches of other `_contour_checks` attributes (outside the criterion's 14-name list, so not hits; listed with test
+names for completeness). All are unaffected:
+
+| Test (file:line) | Attribute patched | Label | Reason |
+|---|---|---|---|
+| `test_exact_classes_match_the_canonical_key_and_skip_keys_for_lone_contours` (test_contour_checks.py:165; 172) | `_canonical_key` | unaffected | Direct `exact_classes`. |
+| `test_the_box_prefilter_runs_before_any_distance` (test_contour_checks.py:241; `_spy_within_all`, 238) | `within_all` | unaffected | `near_duplicate_count` and `near_pair` only. |
+| `test_self_intersects_does_not_modify_its_input_and_uses_ranks_and_counts` (test_contour_checks.py:765; 768) | `ranks_and_counts` | unaffected | Direct `self_intersects`. |
+| `test_the_probes_are_the_edge_midpoints_plus_and_minus_two_ctol_along_the_unit_normal` (:792; `_spy_probes`, 783; 794 `_PROBE_CHUNK_EDGES`) | `within_mask`, `_PROBE_CHUNK_EDGES` | unaffected | Direct `winding_fallback`. |
+| `test_zero_length_edges_get_no_probes_and_a_contour_without_edges_has_none` (:807; `_spy_probes`) | `within_mask` | unaffected | Direct `winding_fallback`. |
+| `test_the_winding_fallback_is_the_same_for_every_chunk_size` (:820; 821) | `_PROBE_CHUNK_EDGES` | unaffected | Direct `winding_fallback`. |
+| `test_the_winding_fallback_stops_at_the_first_chunk_that_decides_and_only_then` (:829; 830, 833) | `_PROBE_CHUNK_EDGES`, `winding_numbers` | unaffected | Direct `winding_fallback`. |
+| `test_the_contour_box_prefilter_skips_far_pairs_and_keeps_near_ones` (:1116; 1119) | `proper_crossing_between` | unaffected | Direct `overlap_pair` (a kept primitive). |
+| `test_exact_classes_run_once_per_plane_and_canonical_keys_are_not_computed_twice` (:1187; 1190, 1191) | `exact_classes`, `_canonical_key` | unaffected (batched at the shipped minimum, no pin) | Goes through `check_planes`; the seams run before `_plane_counts`; must still give `calls == [4, 2, 2]`. Its first plane has 4 contours, so `_plane_batched` runs on it at the shipped minimum; task-03's criteria require it to pass unchanged. |
+| rows 15, 16, 18 above | `_MAX_GRID_CELLS` (test_contour_checks.py:1630, test_contour_core.py:568), `_MAX_GRID_ENTRIES` (test_contour_core.py:570, 610) | as in those rows | |
+| `Mode.__init__` (tests/contour_gen.py:118) | `_CHUNK_POINTS` | plane_mode | As row 1. |
+
+Completeness greps: no `usefixtures` and no `Mode(` construction in `tests/*.py` other than the two `mode` fixtures
+(test_contour_checks.py:38, test_contour_core.py:181); `git diff --stat ba03c3a HEAD -- src tests` is empty, so the
+worktree's `src/` and `tests/` are exactly those of `ba03c3a`.
+
+Other test files (`test_contour_warnings.py`, `test_duplicate_contours.py`, `test_perf_memory.py`, `test_compute*.py`)
+patch only `dvh_compute` names. `test_contour_warnings.py:345-348` calls `check_planes` directly and asserts
+(1, 1, 1): unaffected.
+
+### The `mode` fixture users
+
+`mode` is defined twice, identically (`params=["shipped", "indexed"]`, `Mode(request.param, monkeypatch)`): at
+tests/test_contour_checks.py:36 and tests/test_contour_core.py:179. Other files use a parameter named `mode` for
+unrelated things (`test_compute.py` legacy/default, `test_contour_warnings.py` and `test_duplicate_contours.py`
+`every_mode`, `test_crosscheck_dicompyler.py`): not this fixture. 56 test functions take it (38 in test_contour_checks.py,
+18 in test_contour_core.py); 36 call `mode.finish` (arguments below); 2 read `mode.grid` and `mode.rows` directly (500,
+1377); 11 read `mode.name`.
+
+Calls `cc.check_planes` (18, all in tests/test_contour_checks.py; these are the `plane_mode` candidates of decision 9;
+"finish" shows its argument):
+
+- :83 `test_the_a_b_c_chain_gives_2_in_every_input_order_and_no_overlap` (no finish)
+- :989 `test_check_planes_gives_every_literal_count_and_equals_the_reference` (94 rows; `finish()` in shipped, `finish(grid=True)` in indexed when an overlap is expected; reads `mode.name`)
+- :1009 `test_empty_planes_and_planes_of_only_non_finite_contours_give_zero`
+- :1020 `test_exact_copies_twice_give_nothing_here_and_one_duplicate`
+- :1026 `test_two_exact_copies_of_the_bowtie_give_two_self_intersecting_and_no_overlap`
+- :1031 `test_tolerance_zero_gives_one_near_duplicate_and_nothing_else`
+- :1036 `test_the_a_b_c_chain_gives_2_0_0_in_every_input_order`
+- :1045 `test_contours_on_different_planes_are_never_compared_through_check_planes`
+- :1054 `test_overlap_pairs_are_over_contours_with_every_copy_counted_and_skip_groups`
+- :1092 `test_the_l_shapes_are_found_only_with_the_split_contact_sample_points` (also patches `split_points`)
+- :1159 `test_a_plane_wider_than_the_guard_runs_no_decider_and_counts_zero` (also `_spy_deciders`)
+- :1174 `test_the_span_is_in_x_or_y_of_the_checked_contours_only_and_exactly_1000_is_checked`
+- :1202 `test_a_non_finite_contour_is_skipped_by_each_of_the_three_checks`
+- :1224 `test_the_caller_arrays_are_unchanged_by_check_planes`
+- :1247 `test_check_planes_never_raises_or_warns_and_counts_zero_with_a_coordinate_at_1e200_or_1_7e308` (planes of up to 4 contours; the quiet row of criterion 7)
+- :1377 `test_check_planes_equals_the_reference_on_random_planes_in_both_modes` (reads `mode.grid`, `mode.rows`, `mode.name`; shipped asserts `(mode.grid, mode.rows) == (g0, r0)` per plane; else `finish(grid=True, rows=True)`)
+- :1409 `test_check_planes_does_not_depend_on_the_input_order_of_random_planes`
+- :1458 `test_an_array_outside_the_contract_is_skipped_by_every_check`
+
+Do not call `cc.check_planes` (take `mode`, use `near_duplicate_count` / `self_intersects` / `overlap_pair` /
+`near_duplicate_groups` or primitives; they stay two-valued per decision 9). tests/test_contour_checks.py (20): :60
+(`finish` none), :96, :118, :126, :138, :153, :194, :270, :354, :370, :1550 (all `finish(grid=True)`); :200 and :224
+(`finish()`); :213 (none); :500 (`finish()` and `finish(grid=True)`; reads `mode.grid`, `mode.rows`, `mode.name`); :558,
+:705, :950 (`finish(grid=True, rows=True)`; :558 reads `mode.name`); :1099 (none); :1420 (`finish(grid=True)`).
+tests/test_contour_core.py (18, none call `check_planes`): :258, :270, :285, :298, :310, :323, :337, :363
+(`finish(grid=len(xy) >= 4)`), :421, :433, :519 (`finish(grid=True)`); :369, :384, :394, :406 (`finish(rows=True)`); :491,
+:510 (`finish(grid=True)`, read `mode.name`); :675 (none).
+
+### Gotchas for later tasks
+
+- No literal row has four contours on a plane, so the batched plane mode needs `_BATCH_MIN_SMALL = 0` for the rows to
+  reach `_plane_batched` at all (spec decision 9 already sets it; criterion 1 depends on it).
+- The shipped-mode `Mode.finish()` and the per-plane `(mode.grid, mode.rows) == (g0, r0)` assert at :1393 fail if a
+  batched plane builds a grid: shipped/indexed must keep `_BATCH_MAX_EDGES = -1`, as decision 9 says.
+- `"BRUTE"` name-list asserts: test_contour_checks.py:875 and :1301, test_contour_core.py:138-139 (the third is in
+  `test_the_switch_is_one_module_constant_and_the_only_one`, :136). No new module constant may contain "BRUTE"; names
+  mentioning "only one" are :413, :866 and test_contour_core.py:136.
+- test_contour_core.py:99 (`test_the_module_is_not_exported_and_imports_only_stdlib_numpy_and_constants`) parses the module source: new imports must stay stdlib, numpy and `rt_dvh.constants`.
+- `_spy_grids` (test_contour_checks.py:1570) wraps `_build_grid` as `spy(boxes, cell_min)`; the batched path must keep
+  calling `_build_grid(boxes, cell_min)` positionally if those tests ever batch (they do not today).
+- test_contour_checks.py:1002-1005 asserts `__wrapped__` (`@_quiet`) on `overlap_pair`, `check_plane`, `check_planes`
+  only; criterion 7 covers the batched path's quietness.
