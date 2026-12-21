@@ -63,11 +63,13 @@ Hardening after the contour overlap warnings (#46, items 1-11). Items 1-11 only;
 
 ### Numeric changes
 - A non-finite z in a contour of 3 or more rows, or a z whose mean overflows (for example 1.7e308 in every row), now
-  raises `ValueError("contour coordinates must be finite")` before the planes are grouped, whatever it did before: an
-  inf z added volume silently (with `RuntimeWarning`s); an all-NaN z skipped with `OUT_OF_GRID` (or
-  `NO_SLAB_THICKNESS` on a single-frame grid); a NaN z mixed with good contours raised an unrelated error ("cannot
-  convert float NaN to integer", or "dose and weight must be finite" in the legacy mode); a z near 1.7e308 raised
-  `OverflowError` (or the legacy "dose and weight must be finite"). It is never skipped, and it comes before the x/y
+  raises `ValueError("contour coordinates must be finite")` before the planes are grouped, whatever it did before
+  (a result, any skip, or another error, depending on the input and the mode). For example: an inf z could add volume
+  silently (with `RuntimeWarning`s), skip with `OUT_OF_GRID` when alone, or raise `OverflowError`; an all-NaN z skipped
+  with `OUT_OF_GRID` (or `NO_SLAB_THICKNESS` on a single-frame grid); a NaN z mixed with good contours raised an
+  unrelated error ("cannot convert float NaN to integer", or "dose and weight must be finite" in the legacy mode); a z
+  near 1.7e308 raised `OverflowError` or the legacy "dose and weight must be finite", skipped when alone, or returned
+  a result in the legacy mode on a single-frame grid. It is never skipped, and it comes before the x/y
   rule. Non-finite or oversize x/y keeps the v0.8.0 rule: it skips with `NO_SLAB_THICKNESS` where that applies and
   raises otherwise. A contour with fewer than 3 rows is dropped before either check, as before. py_o3's RTSTRUCT path
   already drops non-finite contours, so this reaches only direct `compute_dvh` callers.
@@ -79,10 +81,10 @@ Hardening after the contour overlap warnings (#46, items 1-11). Items 1-11 only;
   sentences moved to one row) plus the two statements above in the Contour extent row.
 
 ### Follow-ups
-Not in this release. Issue numbers are added when they are filed.
-- #46 item 12: the count-neutral batching of `_overlap_count` / `self_intersects` (1,000 edge-sharing contours take about
+Not in this release.
+- #47 (#46 item 12): the count-neutral batching of `_overlap_count` / `self_intersects` (1,000 edge-sharing contours take about
   4.6 s). It needs a timing bound and proof against tests/contour_reference.py that the counts do not change.
-- Very large or far contour z, all present since v0.8.0: the per-plane mean of the contour means in `compute_dvh`
+- #48, very large or far contour z, all present since v0.8.0: the per-plane mean of the contour means in `compute_dvh`
   (`zs`) and `np.diff(zs)` in `_slab_thickness` and `_slab_halves` can overflow (for example several contours at
   z = 5e307: `OverflowError` and `RuntimeWarning`; the legacy mode returns 7.7e306 cc); and a single contour far from
   the dose grid (z = 1e6 mm) has an unbounded sub-slab cost (over 40 s in the default mode). The per-contour mean check

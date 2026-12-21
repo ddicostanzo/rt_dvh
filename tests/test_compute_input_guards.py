@@ -168,8 +168,12 @@ class TestContourShape:
 
     @pytest.mark.parametrize("bad", [np.zeros(2), np.zeros((2, 2)), np.zeros((1, 5, 5))])
     def test_an_array_under_three_rows_is_still_dropped_silently(self, bad):
+        alone = compute_dvh(_good(), _grid(), ["D95%[cGy]"])
         res = compute_dvh([*_good(), bad], _grid(), ["D95%[cGy]"])
-        assert isinstance(res, DVHResult)
+        assert isinstance(res, DVHResult) and isinstance(alone, DVHResult)
+        for name in NUMERIC:
+            assert getattr(res, name) == getattr(alone, name), name
+        assert res.metrics == alone.metrics and res.warnings == alone.warnings
 
     @BOTH_MODES
     @pytest.mark.parametrize("mode_contours", ["clean", "overlap"])

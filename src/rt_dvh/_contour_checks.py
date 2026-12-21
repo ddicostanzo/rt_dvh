@@ -983,8 +983,8 @@ def _overlap_count(items: list[Checked], labels: list[int]) -> int:
 def check_plane(plane, plane_tol_mm: float) -> tuple[int, int, int]:
     """(near-duplicates, self-intersecting, overlapping) of one plane: a list of ``(N, 3)`` contours.
 
-    Contours that ``normalise`` skips (see there) are skipped. A plane whose checked contours span more than ``_MAX_EXTENT_MM`` in x or y counts 0
-    (the guard comes before every decider). The near-duplicate groups are computed once and their labels decide which
+    Contours that ``normalise`` skips (see there) are skipped. A plane whose checked contours span more than
+    ``_MAX_EXTENT_MM`` in x or y counts 0 (the guard comes before every decider). The near-duplicate groups are computed once and their labels decide which
     pairs are never tested for overlap.
     """
     items = checked_contours(plane)
