@@ -99,14 +99,15 @@ class Mode:
     (batching on for every plane, small chunks and slices); spy on the index builders and on the batched path.
 
     ``grid`` and ``rows`` count ``_build_grid`` and ``_build_row_index`` calls (every mode). ``batched_calls`` counts
-    ``_plane_batched`` calls (every mode, so "never ran" is checkable in the per-item modes), ``batched_grids`` the
-    ``_build_grid`` calls made while ``_plane_batched`` ran, and ``owner_rows`` the ``_OwnerRows`` constructions.
+    ``_plane_batched`` calls (every mode, so "never ran" is checkable in the per-item modes), ``batched_done`` the calls
+    that returned (a ``_NoBatch`` fallback is not one), ``batched_grids`` the ``_build_grid`` calls made while
+    ``_plane_batched`` ran, and ``owner_rows`` the ``_OwnerRows`` constructions.
     """
 
     def __init__(self, name, monkeypatch):
         self.name = name
         self.grid = self.rows = 0
-        self.batched_calls = self.batched_grids = self.owner_rows = 0
+        self.batched_calls = self.batched_done = self.batched_grids = self.owner_rows = 0
         self._in_batched = 0
         grid, rows = cc._build_grid, cc._build_row_index
         batched, owner_rows = cc._plane_batched, cc._OwnerRows
@@ -124,7 +125,9 @@ class Mode:
             self.batched_calls += 1
             self._in_batched += 1
             try:
-                return batched(*a, **k)
+                out = batched(*a, **k)
+                self.batched_done += 1
+                return out
             finally:
                 self._in_batched -= 1
 
@@ -150,13 +153,13 @@ class Mode:
 
     def finish(self, *, grid=False, rows=False, batched=False):
         """Shipped: no index was built. Indexed: the named builders ran. Batched: ``grid`` means ``_build_grid`` ran,
-        ``rows`` that ``_OwnerRows`` was built and ``batched`` that ``_plane_batched`` ran and built its grids; with no
+        ``rows`` that ``_OwnerRows`` was built and ``batched`` that ``_plane_batched`` returned and built its grids; with no
         argument nothing is asserted. In the per-item modes ``batched=True`` asserts that ``_plane_batched`` never ran."""
         if self.name == "batched":
             assert not grid or self.grid > 0, "the grid was never built"
             assert not rows or self.owner_rows > 0, "the owner rows were never built"
             if batched:
-                assert self.batched_calls > 0, "_plane_batched never ran"
+                assert self.batched_done > 0, "_plane_batched never ran to the end (no call, or every call fell back)"
                 assert self.batched_grids > 0, "_plane_batched built no grid"
             return
         if batched:

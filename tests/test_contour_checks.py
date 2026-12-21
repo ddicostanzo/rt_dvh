@@ -1166,24 +1166,26 @@ def test_a_pair_in_contact_without_a_proper_crossing_is_classified(monkeypatch, 
 @pytest.mark.parametrize("cid", _NEVER_CLASSIFIED)
 def test_batched_a_pair_with_no_contact_or_a_proper_crossing_gives_no_point_to_classify_batch(monkeypatch, cid):
     monkeypatch.setattr(cc, "_BATCH_MIN_SMALL", 0)  # the rows' planes hold one to three contours
-    batched = _spy_calls(monkeypatch, "_plane_batched")
+    done = []  # results of the _plane_batched calls that returned (a _NoBatch fallback appends nothing)
+    _spy_calls(monkeypatch, "_plane_batched", results=done)
     classified = _spy_calls(monkeypatch, "_classify_batch")
     _, planes, tol, expected = _row(cid)
     assert cc.check_planes(planes, tol)[2] == expected[2]
-    assert batched  # the batched path decided the plane
+    assert done  # the batched path decided the plane (it did not fall back)
     assert sum(len(a[0]) for _, a in classified) == 0  # _classify_batch received none of these pairs
 
 
 @pytest.mark.parametrize("cid", _CLASSIFIED)
 def test_batched_a_pair_in_contact_without_a_proper_crossing_is_given_to_classify_batch(monkeypatch, cid):
     monkeypatch.setattr(cc, "_BATCH_MIN_SMALL", 0)
-    batched = _spy_calls(monkeypatch, "_plane_batched")
+    done = []
+    _spy_calls(monkeypatch, "_plane_batched", results=done)
     pairs = []
     _spy_calls(monkeypatch, "_batch_pairs", results=pairs)
     classified = _spy_calls(monkeypatch, "_classify_batch")
     _, planes, tol, expected = _row(cid)
     assert cc.check_planes(planes, tol)[2] == expected[2]
-    assert batched
+    assert done  # returned, not fallen back
     ids = {int(i) for _, a in classified for i in a[0]}
     assert ids  # _classify_batch received the pair
     assert ids <= set(range(max(len(r[0]) for r in pairs)))  # and its ids are pair ids of the plane
@@ -1247,21 +1249,22 @@ def test_the_plane_only_tests_pairs_with_close_boxes_in_different_groups(monkeyp
 
 def test_batched_the_plane_only_pairs_contours_with_close_boxes_in_different_groups(monkeypatch):
     monkeypatch.setattr(cc, "_BATCH_MIN_SMALL", 0)  # the planes below hold one to five contours
-    batched = _spy_calls(monkeypatch, "_plane_batched")
+    done = []  # results of the _plane_batched calls that returned
+    _spy_calls(monkeypatch, "_plane_batched", results=done)
     pairs = []
     _spy_calls(monkeypatch, "_batch_pairs", results=pairs)
     sq1, sq2 = ref.square(0, 0, 10, 10), ref.square(5, 3, 15, 13)
     far = [ref.square(100 * k, 100 * k, 100 * k + 10, 100 * k + 10) for k in range(1, 4)]
     assert cc.check_planes([_plane(sq1, sq2, *far)], 0.05) == (0, 0, 1)
-    assert len(batched) == 1 and len(pairs) == 1 and len(pairs[0][0]) == 1  # sq1 with sq2 only
-    batched.clear()
+    assert len(done) == 1 and len(pairs) == 1 and len(pairs[0][0]) == 1  # sq1 with sq2 only
+    done.clear()
     pairs.clear()
     assert cc.check_planes([_plane(ref.S, ref.S + 0.03, ref.S)], 0.05) == (1, 0, 0)
-    assert len(batched) == 1 and len(pairs) == 1 and len(pairs[0][0]) == 0  # one group: nothing to test
-    batched.clear()
+    assert len(done) == 1 and len(pairs) == 1 and len(pairs[0][0]) == 0  # one group: nothing to test
+    done.clear()
     pairs.clear()
     assert cc.check_planes([_plane(sq1)], 0.05) == (0, 0, 0)
-    assert len(batched) == 1 and len(pairs) == 1 and len(pairs[0][0]) == 0  # a single contour: no pair
+    assert len(done) == 1 and len(pairs) == 1 and len(pairs[0][0]) == 0  # a single contour: no pair
 
 
 # --- the large plane guard comes before every decider -----------------------------------------------------------------

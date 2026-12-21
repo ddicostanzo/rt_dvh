@@ -406,3 +406,20 @@ Test modes only: no change to `src/` (no defect exposed). Files: `tests/contour_
 - ruff clean; `DVH_GOLDEN_EXACT=1` golden 18 passed; full suite 1860 passed, 2 skipped in 269 s (task-03: 1718 passed, about
   280 s; +142 tests: the batched instances of the 18 `plane_mode` tests (94 literal rows among them), the 13 twin cases, the
   CRIT2 probe test and the Mode test). Venv `rt_dvh-task-04` deleted.
+
+## review-group-4
+
+Wave review (fresh Opus) of task-04: PASS, no assertion removed or loosened; the 18 `plane_mode` tests and three
+renames match the plan. Mutation matrix on a scratch copy: early fallback fails 19 tests, fallback before `_batch_hits`
+7, no batched crossing 18, no winding probe 7, every pair in contact 2, every contour paired 1, late fallback 1.
+
+- WARNING (fixed by the orchestrator, `fix(review)`): "the batched path ran" was counted when `_plane_batched` was
+  entered, so a `_NoBatch` fallback still counted and the never-classified twins passed with the batched path falling
+  back. Class: at-entry "ran" guards that mean "decided the plane". Instances: the three twins and
+  `Mode.finish(batched=True)` in batched mode. They now count returned calls (`_spy_calls(..., results=done)`;
+  `Mode.batched_done`). The quiet check keeps the at-entry count on purpose: falling back is correct on those extreme
+  planes, and criterion 7 asks only that `_plane_batched` was called.
+- Correction to task-04's text above: the never-classified twin counts the per-point pair-id entries `_classify_batch`
+  received (`sum(len(...)) == 0`), not their values, so pair id 0 cannot pass it by accident.
+- NOTEs (deferred): the CRIT3 literal-row check accepts `_batch_crossings` alone (spec wording); only the L-shapes test
+  shows the counts come from the batched path after it ran in full (both paths give equal counts by design).
