@@ -44,12 +44,16 @@ Nothing here logs: warnings are returned as ``DVHWarning`` values whose text hol
 an ROI name, label or DICOM value. Besides partial grid coverage and metrics without a value, ``compute_dvh`` warns
 (``DUPLICATE_CONTOURS``) when contours on one plane repeat an earlier contour exactly, as the same x/y vertex cycle
 from any start vertex in either direction. An even number of copies cancel in the even-odd fill and an odd number fill
-like one. Three more checks run on each plane (``rt_dvh._contour_checks.check_planes``, called once right after the
-duplicate count): ``NEAR_DUPLICATE_CONTOURS`` (contours that nearly coincide), ``SELF_INTERSECTING_CONTOURS`` (a contour
-that crosses or retraces itself) and ``OVERLAPPING_CONTOURS`` (pairs that overlap without nesting). They only report,
-so no number changes. The geometry warnings come first, in that order, then ``PARTIAL_GRID_COVERAGE`` and
-``METRICS_WITHOUT_VALUE``, in ``DVHResult.warnings``, ``DVHSkip.warnings`` (every skip after the planes are grouped)
-and ``MetricParseError.warnings``; each is present only when its count is above 0.
+like one. Three more checks run on each plane (``rt_dvh._contour_checks.check_planes``, called once through
+``_add_geometry_warnings``, after the slab thickness is decided and, unless that decision skips, after the x/y extent
+check, so an input rejected there pays nothing for them): ``NEAR_DUPLICATE_CONTOURS`` (contours that nearly coincide),
+``SELF_INTERSECTING_CONTOURS`` (a contour that crosses or retraces itself) and ``OVERLAPPING_CONTOURS`` (pairs that
+overlap without nesting). They only report, so no number changes. The geometry warnings come first, in that order, then
+``PARTIAL_GRID_COVERAGE`` and ``METRICS_WITHOUT_VALUE``, in ``DVHResult.warnings``, ``DVHSkip.warnings`` (every skip
+after the planes are grouped) and ``MetricParseError.warnings``; each is present only when its count is above 0.
+
+Two input guards run before the planes are grouped: a contour array that is not 2-D with at least 3 columns raises
+``TypeError``, and a non-finite z (or a contour whose mean z is not finite) raises ``ValueError``.
 """
 from __future__ import annotations
 
@@ -503,6 +507,22 @@ def _count_duplicates(planes: list[list[np.ndarray]]) -> int:
     return total
 
 
+def _add_geometry_warnings(planes: list[list[np.ndarray]], plane_tol_mm: float, warnings: list[DVHWarning]) -> None:
+    """Append the near-duplicate, self-intersecting and overlapping warnings for ``planes``, in that order.
+
+    The one place ``_check_planes`` is called, so the two paths of ``compute_dvh`` that report these warnings cannot
+    drift. ``_check_planes`` is looked up at call time. It warns only and never raises on grouped (N, 3) float contours.
+    """
+    near_duplicates, self_intersecting, overlapping = _check_planes(planes, plane_tol_mm)
+    for code, count in (
+        (WarningCode.NEAR_DUPLICATE_CONTOURS, near_duplicates),
+        (WarningCode.SELF_INTERSECTING_CONTOURS, self_intersecting),
+        (WarningCode.OVERLAPPING_CONTOURS, overlapping),
+    ):
+        if count:
+            warnings.append(DVHWarning(code, count=count))
+
+
 def _accumulate_interpolated(
     acc: DoseAccumulator, grid: DoseGrid, planes: list[list[np.ndarray]], zs: np.ndarray, thickness: np.ndarray,
     below: np.ndarray, *, x0: float, y0: float, nx: int, ny: int, sample_mm: float, plane_tol_mm: float, z_sampling: str,
@@ -697,18 +717,23 @@ def compute_dvh(
         ``warnings`` of either starts with the geometry warnings that apply, in this order: ``DUPLICATE_CONTOURS``
         (contours on one plane that repeat an earlier contour exactly; the count is the number of extra copies),
         ``NEAR_DUPLICATE_CONTOURS``, ``SELF_INTERSECTING_CONTOURS`` and ``OVERLAPPING_CONTOURS`` (see ``WarningCode``).
-        They are counted once, right after the planes are grouped, so every skip except ``NO_CONTOURS`` carries them
-        too. A ``DVHResult`` then adds ``PARTIAL_GRID_COVERAGE`` and ``METRICS_WITHOUT_VALUE`` when they apply. None
+        The duplicate count is made when the planes are grouped, and the three geometry checks run once, after the slab
+        thickness is decided and (unless that decision ends in ``NO_SLAB_THICKNESS``) after the x/y extent check, so an
+        input rejected by that check does no geometry work; every skip except ``NO_CONTOURS`` carries them. A
+        ``DVHResult`` then adds ``PARTIAL_GRID_COVERAGE`` and ``METRICS_WITHOUT_VALUE`` when they apply. None
         of them changes a volume or dose.
 
     Raises
     ------
     ValueError
         On an invalid parameter (checked before any contour is read; ``z_sampling`` before ``shape``), contours
-        spanning more than ``_MAX_EXTENT_MM`` (1000 mm) in x or y or with non-finite coordinates, or a sampled dose above
-        ``max_dose_cgy``.
+        spanning more than ``_MAX_EXTENT_MM`` (1000 mm) in x or y or with non-finite x or y (not raised when the
+        slab thickness cannot be decided and the structure is skipped with ``NO_SLAB_THICKNESS``), a non-finite z in
+        any contour of 3 or more points or a contour whose mean z is not finite (``"contour coordinates must be
+        finite"``, raised before the planes are grouped, so it never skips), or a sampled dose above ``max_dose_cgy``.
     TypeError
-        When ``contours`` is neither a ``ContourSet`` nor a non-mapping iterable of arrays.
+        When ``contours`` is neither a ``ContourSet`` nor a non-mapping iterable of arrays, or when a contour of 3 or
+        more points is not a 2-D array with at least 3 columns.
     MetricParseError
         When an objective does not parse. Its ``warnings`` attribute holds the warnings found before the metrics
         were evaluated (the geometry warnings in the order above, then a partial grid coverage), so a caller can still
@@ -732,37 +757,38 @@ def compute_dvh(
     contours = [np.asarray(c, dtype=float) for c in contours if len(c) >= 3]
     if not contours:
         return DVHSkip(SkipReason.NO_CONTOURS)
+    # every contour is shape-checked before any is read for z, so the verdict does not depend on the order
+    if any(c.ndim != 2 or c.shape[1] < 3 for c in contours):
+        raise TypeError("contours must be a ContourSet or a sequence of (N, 3) arrays")
+    with np.errstate(over="ignore", invalid="ignore"):  # a huge z overflows its mean to inf: caught, not warned about
+        z_ok = all(np.isfinite(c[:, 2]).all() and np.isfinite(c[:, 2].mean()) for c in contours)
+    if not z_ok:  # a NaN z would break the plane grouping and the slab thickness, so no skip is decided on it
+        raise ValueError("contour coordinates must be finite")
 
     planes = _group_planes(contours, plane_tol_mm)
     warnings: list[DVHWarning] = []
     if (duplicates := _count_duplicates(planes)):  # warn only: the fill below is unchanged
         warnings.append(DVHWarning(WarningCode.DUPLICATE_CONTOURS, count=duplicates))
-    # warn only; never raises on grouped (N, 3) float contours
-    near_duplicates, self_intersecting, overlapping = _check_planes(planes, plane_tol_mm)
-    for code, count in (
-        (WarningCode.NEAR_DUPLICATE_CONTOURS, near_duplicates),
-        (WarningCode.SELF_INTERSECTING_CONTOURS, self_intersecting),
-        (WarningCode.OVERLAPPING_CONTOURS, overlapping),
-    ):
-        if count:
-            warnings.append(DVHWarning(code, count=count))
     zs = np.array([np.mean([c[:, 2].mean() for c in plane]) for plane in planes])
     frame_spacing = float(np.median(np.diff(grid.z))) if len(grid.z) > 1 else None
     legacy = z_sampling == "plane" and shape == "extrude"
     thickness = _slab_thickness(zs, frame_spacing, cap_at_median=legacy)
     halves = _slab_halves(zs, frame_spacing, cap_at_median=legacy)
     if thickness is None or halves is None:
+        _add_geometry_warnings(planes, plane_tol_mm, warnings)
         return DVHSkip(SkipReason.NO_SLAB_THICKNESS, tuple(warnings))
     below = halves[0]  # slab extent below each plane; the extent above is ``thickness - below``
     z_first, z_last = float(grid.z[0]), float(grid.z[-1])
 
     allxy = np.concatenate([c[:, :2] for c in contours])
     x0, y0 = allxy.min(axis=0)
-    extent = allxy.max(axis=0) - (x0, y0)
+    with np.errstate(over="ignore", invalid="ignore"):  # x near +-1.7e308 or +-inf gives inf or nan: rejected below
+        extent = allxy.max(axis=0) - (x0, y0)
     if not np.all(np.isfinite(extent)):
         raise ValueError("contour coordinates must be finite")
     if extent.max() > _MAX_EXTENT_MM:  # a corrupt coordinate would otherwise size the raster without limit
         raise ValueError(f"contours span more than {_MAX_EXTENT_MM:g} mm in x or y")
+    _add_geometry_warnings(planes, plane_tol_mm, warnings)  # after the extent raise: a rejected input does no check work
     nx = max(1, math.ceil(extent[0] / sample_mm - 1e-9))
     ny = max(1, math.ceil(extent[1] / sample_mm - 1e-9))
     total_cc = in_cc = 0.0

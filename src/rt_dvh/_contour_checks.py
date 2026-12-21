@@ -103,13 +103,20 @@ def _canonical_key(xy: np.ndarray) -> bytes:
 
 @_quiet
 def normalise(c) -> np.ndarray | None:
-    """x/y of a contour as an ``(n, 2)`` float64 copy, or ``None`` when any x or y is not finite.
+    """x/y of a contour as an ``(n, 2)`` float64 copy, or ``None`` when the contour is skipped.
+
+    A contour is skipped (``None``) when its array is not 2-D, has 0 rows, has fewer than 2 columns, has a dtype that is
+    not a real integer or float (bool, complex and object arrays are skipped), or has any x or y that is not finite.
+    The shape and dtype are decided before any arithmetic, so such an array never raises.
 
     The same normalisation as ``_count_duplicates``: ``+ 0.0`` turns -0.0 into 0.0 on the copy, then runs of
     consecutive equal vertices are collapsed cyclically (one vertex is kept for a point contour). The caller's array is
     never modified.
     """
-    xy = np.add(np.asarray(c)[:, :2], 0.0, dtype=np.float64)
+    arr = np.asarray(c)
+    if arr.ndim != 2 or arr.shape[0] == 0 or arr.shape[1] < 2 or arr.dtype.kind not in "iuf":
+        return None
+    xy = np.add(arr[:, :2], 0.0, dtype=np.float64)
     if not np.isfinite(xy).all():
         return None
     keep = np.empty(len(xy), dtype=bool)
@@ -209,7 +216,7 @@ def segment_d2(p, a, b) -> np.ndarray:
     """Squared distance from points p to segments ab (broadcasting over the leading axes of ``(..., 2)`` arrays).
 
     The projection parameter is clamped to [0, 1]; a zero-length segment is its point. Compare the result with a
-    squared bound; never take a square root.
+    squared bound; never take a square root. Test-facing primitive: not called by check_planes.
     """
     p, a, b = (np.asarray(v, dtype=np.float64) for v in (p, a, b))
     abx = b[..., 0] - a[..., 0]
@@ -584,7 +591,10 @@ def winding_numbers(pts, xy) -> np.ndarray:
 
 @_quiet
 def crossing_counts(pts, xy) -> np.ndarray:
-    """Number of edges that the +x ray from each point crosses (its parity is the even-odd rule of the fill)."""
+    """Number of edges that the +x ray from each point crosses (its parity is the even-odd rule of the fill).
+
+    Test-facing primitive: not called by check_planes.
+    """
     pts = _points(pts)
     return _ray_counts(pts, _boundary(xy))[1] if len(pts) else np.zeros(0, dtype=np.int64)
 
@@ -602,7 +612,10 @@ def _classify(pts: np.ndarray, bd: Boundary) -> np.ndarray:
 
 @_quiet
 def classify_points(pts, xy) -> np.ndarray:
-    """+1 strictly inside the contour (even-odd), -1 strictly outside, 0 within ctol of an edge (on the boundary)."""
+    """+1 strictly inside the contour (even-odd), -1 strictly outside, 0 within ctol of an edge (on the boundary).
+
+    Test-facing primitive: not called by check_planes.
+    """
     pts, bd = _points(pts), _boundary(xy)
     out = np.zeros(len(pts), dtype=np.int8)
     for s in range(0, len(pts), _CHUNK_POINTS):
@@ -710,7 +723,11 @@ class Checked:
 
 @_quiet
 def checked_contours(plane) -> list[Checked]:
-    """The checked contours of one plane, in input order: ``normalise`` each, skipping a non-finite one."""
+    """The checked contours of one plane, in input order: ``normalise`` each, skipping the ones it returns ``None`` for.
+
+    An array that is not 2-D, has 0 rows, has fewer than 2 columns or has a dtype that is not a real integer or float
+    is skipped, as is a contour with a non-finite x or y.
+    """
     out = []
     for c in plane:
         xy = normalise(c)
@@ -771,6 +788,9 @@ def near_pair(a: Checked, b: Checked, ntol: float) -> bool:
     B differs by at most ``ntol`` plus ``_SLACK_MM``. It is implied by the distance condition (a vertex of one contour
     at each extreme lies within ``ntol`` of the other), so it only skips work, and no distance is computed for a pair
     that fails it.
+
+    Test-facing primitive: not called by check_planes (``near_duplicate_groups`` inlines the same two steps; a test
+    checks that the two agree).
     """
     if not _boxes_close(a.lo, a.hi, b.lo, b.hi, ntol):
         return False
@@ -817,6 +837,7 @@ def near_duplicate_count(plane, plane_tol_mm: float) -> int:
 
     Contours with a non-finite x or y are skipped; fewer than two checked contours give 0. Exact copies are one node
     (they count under ``DUPLICATE_CONTOURS`` only). The oversize-plane guard belongs to the caller (the entry point).
+    Test-facing: not called by check_planes (which calls ``near_duplicate_groups`` after its own guard).
     """
     items = checked_contours(plane)
     if len(items) < 2:
@@ -831,9 +852,11 @@ def smallest_period(ranks: list[int]) -> int:
     """Smallest p with ``len(ranks) % p == 0`` and ``ranks[i] == ranks[(i + p) % n]`` for all i, else ``len(ranks)``.
 
     The prefix function (KMP) of ``ranks`` in plain Python ints, O(n): a cycle that is a whole repetition of a shorter
-    one has ``n - prefix[n - 1]`` dividing n. ``ranks`` has at least one element.
+    one has ``n - prefix[n - 1]`` dividing n. An empty ``ranks`` gives 0 (no library path passes one).
     """
     n = len(ranks)
+    if n == 0:
+        return 0
     fail = [0] * n
     k = 0
     for i in range(1, n):
@@ -960,8 +983,8 @@ def _overlap_count(items: list[Checked], labels: list[int]) -> int:
 def check_plane(plane, plane_tol_mm: float) -> tuple[int, int, int]:
     """(near-duplicates, self-intersecting, overlapping) of one plane: a list of ``(N, 3)`` contours.
 
-    Non-finite contours are skipped. A plane whose checked contours span more than ``_MAX_EXTENT_MM`` in x or y counts 0
-    (the guard comes before every decider). The near-duplicate groups are computed once and their labels decide which
+    Contours that ``normalise`` skips (see there) are skipped. A plane whose checked contours span more than
+    ``_MAX_EXTENT_MM`` in x or y counts 0 (the guard comes before every decider). The near-duplicate groups are computed once and their labels decide which
     pairs are never tested for overlap.
     """
     items = checked_contours(plane)
@@ -983,9 +1006,10 @@ def check_planes(planes, plane_tol_mm: float) -> tuple[int, int, int]:
     ``(N, 3)`` contours): the per-plane entry point of the contour-overlap warnings.
 
     Contours on different planes are never compared. It never raises and never warns on floating-point trouble, leaves
-    the caller's arrays alone and returns plain ints. Caller contract: every contour is a float array with at least 3
-    rows and x, y in its first two columns; a non-finite contour is skipped and a plane whose finite
-    contours span more than ``_MAX_EXTENT_MM`` in x or y is not checked (it counts 0).
+    the caller's arrays alone and returns plain ints. Caller contract: every contour is a 2-D integer or float array
+    with at least 3 rows and x, y in its first two columns. An array that is not 2-D, has 0 rows, has fewer than 2
+    columns or has a dtype outside integer/float (bool, complex, object) is skipped, as is a contour with a non-finite
+    x or y; a plane whose finite contours span more than ``_MAX_EXTENT_MM`` in x or y is not checked (it counts 0).
     """
     total = [0, 0, 0]
     for plane in planes:

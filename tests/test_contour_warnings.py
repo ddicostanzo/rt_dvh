@@ -1,8 +1,10 @@
 """The three contour-overlap warning codes and their fixed ``DVHWarning`` messages (#44).
 
 The first half covers the enum members and the message text. The second half covers the ``compute_dvh`` wiring
-(task-06): one ``_check_planes`` call per call that reaches plane grouping, the warning order, the skips and
-``MetricParseError`` that carry the warnings, unchanged numbers, the extent guard and an RTSTRUCT end to end.
+(task-06): one ``_check_planes`` call per call that gets past the input guards, the extent raise and the slab-thickness
+decision (none when the x/y extent check raises), the warning order, the skips and ``MetricParseError`` that carry the
+warnings, unchanged numbers, the extent guard and an RTSTRUCT end to end. The guards that run before grouping (contour
+shape, non-finite z) are in tests/test_compute_input_guards.py.
 """
 
 from __future__ import annotations
@@ -242,13 +244,13 @@ class TestCallOnce:
         assert isinstance(res, DVHSkip) and res.reason is SkipReason.OUT_OF_GRID
         assert len(calls) == 2
 
-    def test_once_when_the_extent_check_raises_later(self, monkeypatch):
+    def test_not_called_when_the_extent_check_raises(self, monkeypatch):
         calls = _spy(monkeypatch)
         bad = _sq(10, 6.0)
         bad[1, 0] = 1e7
         with pytest.raises(ValueError, match="span more than"):
             compute_dvh([bad, _sq(10, 9.0)], _grid())
-        assert len(calls) == 1
+        assert len(calls) == 0
 
     def test_not_called_without_contours(self, monkeypatch):
         calls = _spy(monkeypatch)
@@ -418,6 +420,10 @@ class TestNumbersAreUnchanged:
         assert warned.metrics == plain.metrics
         assert warned.warnings == (DVHWarning(code, count=1), *plain.warnings)  # before METRICS_WITHOUT_VALUE
         assert warned.accumulator.total_volume_cc == plain.accumulator.total_volume_cc
+        # the histogram bit for bit: tobytes() tells -0.0 from 0.0, which == does not
+        assert warned.accumulator._hist.shape == plain.accumulator._hist.shape
+        assert warned.accumulator._hist.tobytes() == plain.accumulator._hist.tobytes()
+        assert warned.accumulator._top == plain.accumulator._top
 
     def test_a_skip_keeps_its_reason(self, monkeypatch):
         contours = [_poly(RECT_A, 6.0), _poly(RECT_B, 6.0)]

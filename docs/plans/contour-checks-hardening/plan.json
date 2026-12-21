@@ -1,0 +1,135 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "task-01",
+      "title": "Move the shared contour test generators to tests/contour_gen.py (#46 item 10)",
+      "depends_on": [],
+      "files": [
+        "tests/contour_gen.py",
+        "tests/test_contour_core.py",
+        "tests/test_contour_checks.py"
+      ],
+      "file_ops": {
+        "tests/contour_gen.py": "create",
+        "tests/test_contour_core.py": "modify",
+        "tests/test_contour_checks.py": "modify"
+      },
+      "test_approach": "Spec docs/specs/2026-12-19-contour-checks-hardening.md, decision 10 and criterion 12. A pure move, nothing else in this commit. Before editing, save `uv run --no-sync pytest --collect-only -q tests` output to a scratch file; after the move, diff it (must be identical). Move the Mode class, PTOLS and the generators tests/test_contour_checks.py imports from tests/test_contour_core.py (_star_polygon, _loopy_polygon, _lattice_polygon, _touching_set, _variant, _random_pair) plus every helper they call, into tests/contour_gen.py; both test files import them from tests.contour_gen. The `mode` pytest fixture and _rng stay in the test modules: do not create tests/conftest.py; both test files keep their own `mode` fixture and `_rng` (tests/test_contour_checks.py lines 36-42 already define them; pytest does not discover fixtures from a helper module). Keep the moved code byte-identical except for imports. tests/test_isolation.py scans every tests/*.py for imports: contour_gen.py may import only stdlib, numpy, rt_dvh and tests. Run in a local-disk venv (UV_PROJECT_ENVIRONMENT=<scratchpad>/venv-<task>, `uv sync --locked --extra dev -p 3.13`, `uv run --no-sync`), and check rt_dvh.__file__ is inside this task's worktree.",
+      "criteria": [
+        "tests/contour_gen.py exists, defines Mode, PTOLS, _star_polygon, _loopy_polygon, _lattice_polygon, _touching_set, _variant and _random_pair, and contains no function or class whose name starts with test_ or Test",
+        "Neither tests/test_contour_core.py nor tests/test_contour_checks.py imports from the other (grep for 'test_contour_core' in test_contour_checks.py and 'test_contour_checks' in test_contour_core.py finds no import)",
+        "The `::` lines of `pytest --collect-only -q tests` are identical before and after the move, except exactly one added ID: `tests/test_isolation.py::test_tests_import_only_the_library_and_their_helpers[tests/contour_gen.py]` (diff recorded in findings.md)",
+        "The commit changes only tests/contour_gen.py, tests/test_contour_core.py and tests/test_contour_checks.py (docs/plans/contour-checks-hardening/findings.md excepted); no tests/conftest.py is created",
+        "Full suite and `uv run ruff check src tests` pass"
+      ]
+    },
+    {
+      "id": "task-02",
+      "title": "compute_dvh: shape and z guards before grouping, checks after the extent raise, quiet extent overflow, histogram-equality test (#46 items 1, 2, 3, 9)",
+      "depends_on": [
+        "task-01"
+      ],
+      "files": [
+        "src/rt_dvh/compute.py",
+        "tests/test_contour_warnings.py",
+        "tests/test_compute_input_guards.py"
+      ],
+      "file_ops": {
+        "src/rt_dvh/compute.py": "modify",
+        "tests/test_contour_warnings.py": "modify",
+        "tests/test_compute_input_guards.py": "create"
+      },
+      "test_approach": "Spec docs/specs/2026-12-19-contour-checks-hardening.md, decisions 1, 2, 2a, 3, 9 and criteria 1, 1a, 2, 3, 4, 5, 11, 13a. RED first: write tests/test_compute_input_guards.py and the test_contour_warnings.py changes, see them fail on the unchanged code, then implement. Inputs are in-memory numpy contours and a DoseGrid built directly (as tests/test_contour_warnings.py does with _grid/_poly/_sq); no DICOM. Spies: monkeypatch dvh_compute._group_planes and dvh_compute._check_planes with wrappers that record calls. Run every RuntimeWarning-sensitive test under warnings.simplefilter('error'). Order in compute_dvh after the existing 3-row filter and NO_CONTOURS return: (a) shape check, run over EVERY contour before the z check runs on any, any array with ndim != 2 or shape[1] < 3 raises TypeError with the existing exact text 'contours must be a ContourSet or a sequence of (N, 3) arrays'; (b) z check, any non-finite z or a non-finite per-contour mean z (mean computed under np.errstate(over='ignore', invalid='ignore')) raises ValueError('contour coordinates must be finite'); (c) _group_planes and _count_duplicates as today; (d) zs, thickness and halves; on the NO_SLAB_THICKNESS path run the geometry checks and return the skip with the warnings; (e) otherwise the x/y extent block (subtraction under np.errstate(over='ignore', invalid='ignore')) then the geometry checks. Both check call sites go through ONE module-level helper `_add_geometry_warnings(planes, plane_tol_mm, warnings)` that calls the module-global `_check_planes` (looked up at call time, so monkeypatch spies keep working) and appends the three warnings in order (vault [[duplicated-advance-blocks-drift-key-the-segment]]). Flip TestCallOnce.test_once_when_the_extent_check_raises_later to expect 0 calls (rename it to say so) and update the module docstring of tests/test_contour_warnings.py; update compute.py's module docstring (around line 47), the Warnings text (around line 700) and the Raises text. Item 9: in TestNumbersAreUnchanged compare warned.accumulator._hist and plain.accumulator._hist by shape and tobytes(), and _top by equality. Vault [[fix-removes-test-failure-inducer-vacuous-green]]: prove new tests are load-bearing by mutation, run once by hand and record in findings.md: (i) remove the z check, criterion-1 tests fail; (ii) move _check_planes back before the extent block, the 0-call spy test and the criterion-4 timing fail; (iii) set one zero bin of the warned run's _hist to -0.0, the tobytes test fails (a plain == would not); (iv) remove the np.errstate around the extent subtraction, the +-1.7e308 x test fails. Expected green already on unchanged code (pins, not RED): the (N, 4) equality, the drop of contours under 3 rows, a lone x = +inf, the v0.8.0-text x/y raise. Measure the criterion-4 workload on the unchanged e589c1f code (the RED run at the worktree's starting HEAD) and record the time in findings.md; it must be > 1 s, and if it is not, stop and report rather than change the input. Build the inputs before t0 in the timed test. Never use a contour z far beyond the dose grid (a 1e6 mm z does not finish; deferred). Local-disk venv as in task-01.",
+      "criteria": [
+        "With a 3+ row contour whose z contains NaN, +inf or -inf, or whose z are 1.7e308 in every row, compute_dvh raises ValueError with the exact text 'contour coordinates must be finite' in default and legacy (z_sampling='plane', shape='extrude') modes, mixed with good contours and alone, on a multi-frame and a single-frame grid, with no RuntimeWarning, and the _group_planes and _check_planes spies record no call",
+        "A 3+ row contour array shaped (N, 3, 1), 1-D with 3+ elements, or (N, 2) makes compute_dvh raise TypeError with the exact text 'contours must be a ContourSet or a sequence of (N, 3) arrays'; an (N, 4) array gives a result equal (volumes, metrics, warnings) to its first three columns; a list holding a NaN-z (N, 3) contour and an (N, 2) array raises that TypeError, in either order; a ContourSet holding an (N, 2) array raises the same TypeError",
+        "A contour with fewer than 3 rows and a non-finite z is dropped silently: compute_dvh returns what it returns for the other contours alone",
+        "For finite z with a non-finite or >1000 mm x/y on the non-skip path, compute_dvh raises the same ValueError text as v0.8.0 and the _check_planes spy records no call; the renamed TestCallOnce test asserts 0 calls",
+        "Every pre-existing test in tests/test_contour_warnings.py except the flipped call-count test and the item-9 assertions added to TestNumbersAreUnchanged passes unmodified, including TestSkipsCarryTheWarnings and the NO_SLAB_THICKNESS skip tests",
+        "Four clean 100k-vertex circles on four planes plus a small contour with one vertex at 1e7 on a fifth plane raise the extent ValueError in under 0.5 s; the same input's time on e589c1f code is recorded in findings.md and exceeds 1 s",
+        "A contour with x = 1.7e308 and x = -1.7e308, and one with x = +inf, raise the 'finite' ValueError with no RuntimeWarning (warnings as errors)",
+        "compute.py has exactly one call to `_check_planes`, inside `_add_geometry_warnings`; compute_dvh calls the helper on the NO_SLAB_THICKNESS return and after the extent check; the spies record 1 call on each of those paths (existing TestCallOnce tests) and 0 on the extent raise",
+        "TestNumbersAreUnchanged compares accumulator _hist by shape and tobytes() and _top by equality, and fails when one _hist bin of the warned run is perturbed (mutation run recorded in findings.md)",
+        "`grep -n 'right after' src/rt_dvh/compute.py` finds 0 hits, and tests/test_contour_warnings.py's module docstring no longer says the check runs once per call that reaches plane grouping",
+        "compute_dvh's Raises docstring lists the non-finite / overflowing-mean z ValueError and the shape TypeError",
+        "No new test passes compute_dvh a finite contour z more than a few frames beyond the dose grid (spec criterion 13a)",
+        "Full suite, ruff, and DVH_GOLDEN_EXACT=1 pytest tests/test_golden_core.py pass; git diff shows no change under tests/fixtures/dvh_golden/"
+      ]
+    },
+    {
+      "id": "task-03",
+      "title": "_contour_checks robustness, test-facing helpers, near_pair drift test, cell-cap test (#46 items 4, 5, 6, 7)",
+      "depends_on": [
+        "task-01"
+      ],
+      "files": [
+        "src/rt_dvh/_contour_checks.py",
+        "tests/test_contour_checks.py"
+      ],
+      "file_ops": {
+        "src/rt_dvh/_contour_checks.py": "modify",
+        "tests/test_contour_checks.py": "modify"
+      },
+      "test_approach": "Spec docs/specs/2026-12-19-contour-checks-hardening.md, decisions 4, 5, 6, 7 and criteria 6, 7, 8, 9. RED first. Item 4: update the docstrings of normalise, checked_contours and check_planes (its 'Caller contract') to state the skip rule. normalise returns None when np.asarray(c) has ndim != 2, 0 rows, fewer than 2 columns, or dtype.kind not in 'iuf'; the check happens before any arithmetic. Item 5: smallest_period([]) returns 0, docstring updated. Item 6: add one sentence to the docstrings of segment_d2, crossing_counts, classify_points, near_pair and near_duplicate_count saying each is a test-facing primitive not called by check_planes; add a test that, on at least 200 seeded synthetic planes in both Mode settings (shipped and indexed, from tests/contour_gen.py), builds checked contours, computes the union-find of near_pair over all pairs in different exact classes, and asserts labels and count equal near_duplicate_groups. Union-find nodes are the cc.exact_classes ids: union cid[i], cid[j] when near_pair holds for i < j with cid[i] != cid[j]; label = first-appearance renumbering of root(cid[i]); count = ncls - number of roots. Build the planes so at least a quarter have near-duplicate count > 0 and some have chains (A~B, B~C, A not ~ C); assert those proportions inside the test so it cannot pass vacuously. Mutation (vault [[fix-removes-test-failure-inducer-vacuous-green]]): change the call site inside near_duplicate_groups (for example skip _near_distances for j == i + 1, or tighten ntol there), confirm the drift test fails, revert, record in findings.md. Do not mutate _near_distances itself (both sides share it). Item 7: in test_the_cell_cap_input_gives_the_reference_counts_quickly_and_a_grid_below_its_cap also assert len(g.keys) <= max(cc._MAX_GRID_ENTRIES, 4 * number_of_boxes) for every built grid; add a variant that monkeypatches cc._MAX_GRID_CELLS low enough that the cap decides the cell size, asserts counts equal tests/contour_reference.py, every built grid has ncx * ncy <= the lowered cap, and the largest g.cell built exceeds the largest g.cell built by the same input unpatched. Local-disk venv as in task-01. For the entries bound, the number of boxes is the total box count passed to _build_grid in that call (from the spy's arguments).",
+      "criteria": [
+        "cc.check_planes returns (0, 0, 0) without raising for a plane holding each of: a 0-row (0, 3) array, a 1-D array, an (N, 3, 1) array, an object-dtype array holding a bowtie, a complex array, a bool array holding the bowtie (0,0),(1,1),(1,0),(0,1) (today the bool bowtie counts as self-intersecting and the object one raises UFuncTypeError, so the skip is shown for both); with a valid bowtie placed 50 mm away on the same plane the result is (0, 1, 0)",
+        "cc.smallest_period([]) == 0 and its docstring states it",
+        "The docstrings of segment_d2, crossing_counts, classify_points, near_pair and near_duplicate_count each say the function is test-facing and not called by check_planes",
+        "The docstrings of normalise, checked_contours and check_planes state that arrays that are not 2-D, have 0 rows, fewer than 2 columns or a dtype outside integer/float are skipped",
+        "The near_pair drift test passes on at least 200 seeded planes in both modes, asserts that at least a quarter of them have a near-duplicate count > 0 and that at least one has a chain, and fails under a mutation of the call site in near_duplicate_groups (mutation run recorded in findings.md)",
+        "The original cell-cap test asserts the entries bound for every built grid, and the new variant with _MAX_GRID_CELLS lowered gives the reference counts, keeps every built grid within the lowered cap, and builds a larger largest cell than the unpatched run",
+        "Full suite and ruff pass; check_planes results are unchanged for every existing test input (no existing test modified except the cell-cap test's added assertion)"
+      ]
+    },
+    {
+      "id": "task-04",
+      "title": "README Conventions, CI -rP, CHANGELOG and v0.9.0 release metadata (#46 items 8, 11)",
+      "depends_on": [
+        "task-02",
+        "task-03"
+      ],
+      "files": [
+        "README.md",
+        "CHANGELOG.md",
+        "src/rt_dvh/__init__.py",
+        ".github/workflows/ci.yml"
+      ],
+      "file_ops": {
+        "README.md": "modify",
+        "CHANGELOG.md": "modify",
+        "src/rt_dvh/__init__.py": "modify",
+        ".github/workflows/ci.yml": "modify"
+      },
+      "test_approach": "Spec docs/specs/2026-12-19-contour-checks-hardening.md, decisions 8, 11 and criteria 10, 13, 14, 15; AGENTS.md release checklist. README Conventions: state the 1000 mm plane-span guard sentence and the geometry-warning order sentence once (one new Conventions row right after the Overlapping contours row, labelled 'Geometry warnings: guard and order') and have the three rows point to it; the shared guard sentence says that the per-plane guard matters only on the NO_SLAB_THICKNESS path, since the extent ValueError otherwise comes first. Update the Contour extent row: any non-finite z, or z whose mean overflows, in a contour of 3+ rows raises before grouping; non-finite or >1000 mm x/y keeps the not-skipped rule; a contour array that is not 2-D with 3+ columns raises TypeError. Update the README install line to v0.9.0. CI: in the test job replace `- run: uv run pytest -q` with exactly `- run: uv run pytest -q ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.13' && '-rP' || '' }}`; nothing else in ci.yml changes. CHANGELOG [0.9.0] - <the date the task runs, YYYY-MM-DD>: Changed / Fixed / Tests sections; Numeric changes lists: any non-finite z, or z whose mean overflows, in a contour of 3+ rows now raises ValueError('contour coordinates must be finite') before grouping, whatever it did before (examples: inf z added volume silently; all-NaN z skipped with OUT_OF_GRID or NO_SLAB_THICKNESS; NaN z mixed with good contours raised an unrelated error); a contour array that is not 2-D with 3+ columns now raises the fixed TypeError (it raised IndexError or a broadcast ValueError before); every other item changes no dose, volume, metric, skip or warning. Note that py_o3's RTSTRUCT path already drops non-finite contours. Name the deferred items (#46 item 12, the count-neutral overlap optimisation; very large or far contour z) as follow-ups without issue numbers (the session adds the numbers when it files them). Bump __version__ to 0.9.0 (tests/test_packaging.py compares against it). Run the full suite, ruff and DVH_GOLDEN_EXACT=1 golden check last, in a local-disk py3.13 venv with the locked numpy (UV_PROJECT_ENVIRONMENT=<scratchpad>/venv-<task>, `uv sync --locked --extra dev -p 3.13`, `uv run --no-sync`; check rt_dvh.__file__ is inside this task's worktree).",
+      "criteria": [
+        "In README.md the strings 'The geometry codes come first' and 'is not checked (it counts 0' each occur exactly once",
+        "The README Contour extent row states the non-finite / overflowing-mean z raise for contours of 3+ rows, keeps the not-skipped rule for x/y, and states the TypeError for arrays that are not 2-D with 3+ columns",
+        "README install line and src/rt_dvh/__init__.py __version__ both say 0.9.0",
+        "CHANGELOG.md has a [0.9.0] entry whose Numeric changes section lists the z raise and the shape TypeError as above and states that every other item changes no number",
+        ".github/workflows/ci.yml passes -rP to pytest on the ubuntu-latest / 3.13 test leg only; the other three test legs and the lowest, build and crosscheck jobs are unchanged",
+        "Full suite, `uv run ruff check src tests`, and DVH_GOLDEN_EXACT=1 pytest tests/test_golden_core.py pass; no file under tests/fixtures/dvh_golden/ changed"
+      ]
+    }
+  ],
+  "groups": [
+    [
+      "task-01"
+    ],
+    [
+      "task-02",
+      "task-03"
+    ],
+    [
+      "task-04"
+    ]
+  ],
+  "metadata": {
+    "created": "2026-12-20",
+    "spec": "docs/specs/2026-12-19-contour-checks-hardening.md",
+    "profile": "project-profile.yml",
+    "issue": "#46 (items 1-11); item 12 and far-z deferred to new issues",
+    "release": "v0.9.0",
+    "merge": "auto squash-merge after a clean review round (user decision); tag and py_o3 pin bump wait for the user"
+  }
+}
