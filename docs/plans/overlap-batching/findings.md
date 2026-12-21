@@ -357,3 +357,52 @@ values, types and raises. The `near_duplicate_groups`-before-self-checks reorder
   sweep in batched mode covers it).
 - The criterion-4 test's single-entry exemption for `_d2_gather` is looser than the wording; the per-stream chunking
   test pins it.
+
+## task-04
+
+Test modes only: no change to `src/` (no defect exposed). Files: `tests/contour_gen.py`, `tests/test_contour_checks.py`,
+`tests/test_contour_core.py` (one rename), this file.
+
+### What changed
+
+- `Mode` (tests/contour_gen.py) has a third name, `batched`: `_BATCH_MAX_EDGES` as shipped, `_BATCH_MIN_SMALL = 0`,
+  `_CHUNK_PAIRS = 24`, `_BATCH_POINTS = 7`. Shipped and indexed keep `_BATCH_MAX_EDGES = -1`. All three modes spy
+  `_build_grid`, `_build_row_index`, `_plane_batched` and `_OwnerRows` (so "never ran" is checkable in the per-item
+  modes). Counters: `grid`, `rows` (as before), `batched_calls`, `batched_grids` (`_build_grid` calls made while
+  `_plane_batched` ran; try/finally, so a `_NoBatch` exit counts), `owner_rows` (constructions that returned).
+  `finish(grid, rows, batched)`: batched mode asserts `grid` = `_build_grid` ran, `rows` = `_OwnerRows` built,
+  `batched` = `_plane_batched` ran and built a grid, no argument asserts nothing; shipped/indexed keep their old asserts and
+  `batched=True` asserts `_plane_batched` never ran. A new test checks the constants and each `finish` outcome.
+- `plane_mode` fixture (shipped, indexed, batched) in test_contour_checks.py on exactly the 18 listed tests (checked by a
+  scratch script against plan.json); `test_the_overlap_rules_in_isolation` and the other `mode` users stay two-valued.
+  Adaptations: the L-shapes test patches `_split_extras` to empty arrays in batched mode; the guard test adds
+  `_plane_batched` to `_spy_deciders` and to the final dict (0 calls in every mode); the random-planes test ends in
+  `finish(grid=True, rows=True, batched=True)` for indexed and batched (indexed thereby also asserts `_plane_batched`
+  never ran); the literal-rows test also spies `_classify_batch`/`_batch_crossings` (asserts none ran in the per-item modes;
+  in batched mode asserts one ran for every CRIT3 row with expected overlap > 0).
+- New tests: `test_the_winding_fallback_probes_ran_on_a_criterion_2_row_in_batched_mode` (all CRIT2 rows,
+  `_probe_windings` ran); the three twins (`test_batched_a_pair_with_no_contact_or_a_proper_crossing_gives_no_point_to_classify_batch`
+  x7, `test_batched_a_pair_in_contact_without_a_proper_crossing_is_given_to_classify_batch` x5,
+  `test_batched_the_plane_only_pairs_contours_with_close_boxes_in_different_groups`), each sets `_BATCH_MIN_SMALL = 0` and
+  asserts `_plane_batched` was called (so none passes through a silent fallback). The never-classified twin sums the ids
+  `_classify_batch` received (0); the classified twin checks the received ids are pair ids of the plane's `_batch_pairs`;
+  the close-boxes twin reads `len(_batch_pairs result[0])` = 1, 0, 0. The two parametrised id lists became module constants
+  `_NEVER_CLASSIFIED` and `_CLASSIFIED` shared with the per-item tests (same ids).
+- Quiet (batched plane mode): after the existing asserts, every plane of `plane_list + quiet_shapes` at every tol returns
+  plain ints equal to the `_BATCH_MAX_EDGES = -1` counts (compared inside `monkeypatch.context()`), warnings as errors, and
+  `batched_calls` rises on each `quiet_shapes` plane. The `plane_list` planes are stopped by the span guard before
+  `_plane_batched` (as the criterion's "ran" is only asked of quiet_shapes).
+- Renames (three, one-line docstrings); old names occur nowhere outside docs/plans (plan.json and earlier findings keep
+  them).
+- `test_overlap_uses_the_index_above_the_threshold_only_and_the_result_is_the_same` stays pinned only.
+
+### Checks
+
+- Every removed diff line under tests/ is a `mode` -> `plane_mode` rename, a decorator moved to a shared constant, or a
+  line re-emitted with a stricter or equal assertion (`finish(...)` gained `batched=True`; the guard dict gained a key);
+  no assertion removed or loosened.
+- Mutation (scratch, reverted): `_BATCH_MIN_SMALL` left at 4 in the batched mode fails 13 tests (literal rows, the CRIT2
+  probe test, the Mode test, the L-shapes, the quiet test).
+- ruff clean; `DVH_GOLDEN_EXACT=1` golden 18 passed; full suite 1860 passed, 2 skipped in 269 s (task-03: 1718 passed, about
+  280 s; +142 tests: the batched instances of the 18 `plane_mode` tests (94 literal rows among them), the 13 twin cases, the
+  CRIT2 probe test and the Mode test). Venv `rt_dvh-task-04` deleted.

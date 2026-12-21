@@ -95,31 +95,72 @@ def _random_pair(rng):
 
 
 class Mode:
-    """Run a test as shipped or with the indexed path forced (both per-item: batching off); spy on the index builders."""
+    """Run a test as ``shipped`` or ``indexed`` (both per-item: batching off, ``_BATCH_MAX_EDGES = -1``) or ``batched``
+    (batching on for every plane, small chunks and slices); spy on the index builders and on the batched path.
+
+    ``grid`` and ``rows`` count ``_build_grid`` and ``_build_row_index`` calls (every mode). ``batched_calls`` counts
+    ``_plane_batched`` calls (every mode, so "never ran" is checkable in the per-item modes), ``batched_grids`` the
+    ``_build_grid`` calls made while ``_plane_batched`` ran, and ``owner_rows`` the ``_OwnerRows`` constructions.
+    """
 
     def __init__(self, name, monkeypatch):
         self.name = name
         self.grid = self.rows = 0
+        self.batched_calls = self.batched_grids = self.owner_rows = 0
+        self._in_batched = 0
         grid, rows = cc._build_grid, cc._build_row_index
+        batched, owner_rows = cc._plane_batched, cc._OwnerRows
 
         def spy_grid(*a, **k):
             self.grid += 1
+            self.batched_grids += bool(self._in_batched)
             return grid(*a, **k)
 
         def spy_rows(*a, **k):
             self.rows += 1
             return rows(*a, **k)
 
+        def spy_batched(*a, **k):
+            self.batched_calls += 1
+            self._in_batched += 1
+            try:
+                return batched(*a, **k)
+            finally:
+                self._in_batched -= 1
+
+        def spy_owner_rows(*a, **k):
+            out = owner_rows(*a, **k)  # counted once built: a ``_NoBatch`` from the constructor is not a build
+            self.owner_rows += 1
+            return out
+
         monkeypatch.setattr(cc, "_build_grid", spy_grid)
         monkeypatch.setattr(cc, "_build_row_index", spy_rows)
-        monkeypatch.setattr(cc, "_BATCH_MAX_EDGES", -1)  # the per-item path keeps its meaning (spec decision 9)
+        monkeypatch.setattr(cc, "_plane_batched", spy_batched)
+        monkeypatch.setattr(cc, "_OwnerRows", spy_owner_rows)
+        if name == "batched":  # batching as shipped, but planes of one to three contours are batched too (decision 9)
+            monkeypatch.setattr(cc, "_BATCH_MIN_SMALL", 0)
+            monkeypatch.setattr(cc, "_CHUNK_PAIRS", 24)
+            monkeypatch.setattr(cc, "_BATCH_POINTS", 7)
+        else:
+            monkeypatch.setattr(cc, "_BATCH_MAX_EDGES", -1)  # the per-item path keeps its meaning (spec decision 9)
         if name == "indexed":
             monkeypatch.setattr(cc, "_BRUTE_FORCE_MAX_EDGES", 0)
             monkeypatch.setattr(cc, "_CHUNK_PAIRS", 24)
             monkeypatch.setattr(cc, "_CHUNK_POINTS", 5)
 
-    def finish(self, *, grid=False, rows=False):
-        """Shipped: no index was built. Indexed: the named builders ran."""
+    def finish(self, *, grid=False, rows=False, batched=False):
+        """Shipped: no index was built. Indexed: the named builders ran. Batched: ``grid`` means ``_build_grid`` ran,
+        ``rows`` that ``_OwnerRows`` was built and ``batched`` that ``_plane_batched`` ran and built its grids; with no
+        argument nothing is asserted. In the per-item modes ``batched=True`` asserts that ``_plane_batched`` never ran."""
+        if self.name == "batched":
+            assert not grid or self.grid > 0, "the grid was never built"
+            assert not rows or self.owner_rows > 0, "the owner rows were never built"
+            if batched:
+                assert self.batched_calls > 0, "_plane_batched never ran"
+                assert self.batched_grids > 0, "_plane_batched built no grid"
+            return
+        if batched:
+            assert self.batched_calls == 0, "_plane_batched ran in a per-item mode"
         if self.name == "shipped":
             assert (self.grid, self.rows) == (0, 0), "the brute-force path should serve small inputs"
         else:
