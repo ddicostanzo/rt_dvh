@@ -343,3 +343,17 @@ circles (0, 0, 565) in 0.19 s; 300 100-vertex circles (0, 0, 0) in 0.31 s; 100 c
   `_BATCH_MAX_EDGES = 256` with `_BATCH_MIN_SMALL` 0 and 4, and at `_BATCH_MAX_EDGES` 0, 8, 64, 10**6 (minimum 0): 0 differences.
 - seeds 48, 49, 50, 100 planes each, with `_CHUNK_PAIRS` 24 and `_BATCH_POINTS` 7; `_CHUNK_PAIRS` 1000, `_BATCH_POINTS` 40 and
   `_MAX_BATCH_PAIRS` 3; `_CHUNK_PAIRS` 24, `_BATCH_POINTS` 7 and `_MAX_BATCH_HITS` 5: 0 differences each.
+
+## review-group-3
+
+Wave review (fresh Opus) of task-03: PASS, no BLOCKING. Differential: 652 planes (252 hand-made adversarial planes at
+shifts 0 / 1e6 / +-1e9 and two rotations, leave-one-out subsets, 400 generator planes, 94 CRIT rows) x 13 batching
+configurations against batching off, and against `ref.check_planes` where contours have at most 60 vertices: 0
+differences, with real coverage (10,292 batched planes, 17,000 `_classify_batch` calls, 715 fallbacks). HEAD vs
+v0.9.0 (ba03c3a) on 329 extreme, non-finite, guard and malformed cases with warnings as errors: 0 differences in
+values, types and raises. The `near_duplicate_groups`-before-self-checks reorder changes nothing. NOTEs (deferred):
+- `_OwnerRows` repeats `_build_row_index`'s row-height loop (index sizing, not decision arithmetic).
+- tests/test_contour_batching.py quiet test may fall back before building a grid on the 1.7e308 plane (task-04's quiet
+  sweep in batched mode covers it).
+- The criterion-4 test's single-entry exemption for `_d2_gather` is looser than the wording; the per-stream chunking
+  test pins it.
