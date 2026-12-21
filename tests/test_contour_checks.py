@@ -1074,6 +1074,7 @@ def _spy_classify(monkeypatch):
 @pytest.mark.parametrize("cid", ["zero_hole_inside", "zero_island_in_hole", "zero_disjoint", "one_offset_5_3",
                                  "one_hole_crossing_outer", "zero_near_duplicate_pair", "zero_exact_twice"])
 def test_a_pair_with_no_contact_or_a_proper_crossing_is_never_classified(monkeypatch, cid):
+    monkeypatch.setattr(cc, "_BATCH_MAX_EDGES", -1)  # the per-item path (spec decision 10)
     calls = _spy_classify(monkeypatch)
     _, planes, tol, expected = _row(cid)
     assert cc.check_planes(planes, tol)[2] == expected[2]
@@ -1083,6 +1084,7 @@ def test_a_pair_with_no_contact_or_a_proper_crossing_is_never_classified(monkeyp
 @pytest.mark.parametrize("cid", ["zero_sharing_an_edge", "one_collinear_edges", "one_l_shapes",
                                  "one_triangle_two_vertices_on_edges", "zero_part_of_edge_rot_0.37"])
 def test_a_pair_in_contact_without_a_proper_crossing_is_classified(monkeypatch, cid):
+    monkeypatch.setattr(cc, "_BATCH_MAX_EDGES", -1)  # the per-item path (spec decision 10)
     calls = _spy_classify(monkeypatch)
     _, planes, tol, expected = _row(cid)
     assert cc.check_planes(planes, tol)[2] == expected[2]
@@ -1126,6 +1128,7 @@ def test_the_contour_box_prefilter_skips_far_pairs_and_keeps_near_ones(monkeypat
 
 
 def test_the_plane_only_tests_pairs_with_close_boxes_in_different_groups(monkeypatch):
+    monkeypatch.setattr(cc, "_BATCH_MAX_EDGES", -1)  # the per-item path (spec decision 10)
     calls = []
     real = cc.overlap_pair
     monkeypatch.setattr(cc, "overlap_pair", lambda a, b: calls.append(1) or real(a, b))
@@ -1278,6 +1281,7 @@ def test_check_planes_never_raises_or_warns_and_counts_zero_with_a_coordinate_at
 
 
 def test_an_index_that_cannot_be_built_falls_back_to_all_pairs_for_every_literal_row(monkeypatch):
+    monkeypatch.setattr(cc, "_BATCH_MAX_EDGES", -1)  # the per-item path (spec decision 10)
     monkeypatch.setattr(cc, "_BRUTE_FORCE_MAX_EDGES", 0)
     monkeypatch.setattr(cc, "_MAX_GRID_SPAN_MM", 0.0)
     monkeypatch.setattr(cc, "_build_row_index", lambda e: None)
@@ -1290,6 +1294,7 @@ def test_an_index_that_cannot_be_built_falls_back_to_all_pairs_for_every_literal
 
 
 def test_overlap_uses_the_index_above_the_threshold_only_and_the_result_is_the_same(monkeypatch):
+    monkeypatch.setattr(cc, "_BATCH_MAX_EDGES", -1)  # the per-item path (spec decision 10)
     plane = _plane(_circle(200, 10.0), _circle(200, 10.0, (3.0, 2.0)))
     built = []
     build = cc._build_grid
@@ -1593,6 +1598,7 @@ def _cell_cap_planes():
 
 def test_the_cell_cap_input_gives_the_reference_counts_quickly_and_a_grid_below_its_cap(monkeypatch):
     """A 720-vertex circle (r 50) with a vertex at (900, 900) inside its sequence: mixed scales within the guard."""
+    monkeypatch.setattr(cc, "_BATCH_MAX_EDGES", -1)  # the per-item path (spec decision 10)
     planes, planes2 = _cell_cap_planes()
     want = ref.check_planes(planes, 0.05)
     calls = _spy_grids(monkeypatch)
@@ -1613,6 +1619,7 @@ def test_the_cell_cap_input_gives_the_reference_counts_quickly_and_a_grid_below_
 
 def test_a_lowered_cell_cap_decides_the_cell_size_and_changes_no_count(monkeypatch):
     """Same input with ``_MAX_GRID_CELLS`` low: the cap enlarges the cell (so it was engaged), the counts stay."""
+    monkeypatch.setattr(cc, "_BATCH_MAX_EDGES", -1)  # the per-item path (spec decision 10)
     lowered = 10_000
     planes, planes2 = _cell_cap_planes()
     wants = [ref.check_planes(p, 0.05) for p in (planes, planes2)]
@@ -1627,6 +1634,7 @@ def test_a_lowered_cell_cap_decides_the_cell_size_and_changes_no_count(monkeypat
     assert got == wants and _built(calls)
     largest_unpatched = max(g.cell for g in _built(calls))
     monkeypatch.undo()  # drop the spy; the cap is patched below with a fresh one
+    monkeypatch.setattr(cc, "_BATCH_MAX_EDGES", -1)  # the per-item path (spec decision 10)
     monkeypatch.setattr(cc, "_MAX_GRID_CELLS", lowered)
     got, calls = run()
     built = _built(calls)

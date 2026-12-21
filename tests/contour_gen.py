@@ -95,7 +95,7 @@ def _random_pair(rng):
 
 
 class Mode:
-    """Run a test as shipped or with the indexed path forced; spy on the index builders."""
+    """Run a test as shipped or with the indexed path forced (both per-item: batching off); spy on the index builders."""
 
     def __init__(self, name, monkeypatch):
         self.name = name
@@ -112,6 +112,7 @@ class Mode:
 
         monkeypatch.setattr(cc, "_build_grid", spy_grid)
         monkeypatch.setattr(cc, "_build_row_index", spy_rows)
+        monkeypatch.setattr(cc, "_BATCH_MAX_EDGES", -1)  # the per-item path keeps its meaning (spec decision 9)
         if name == "indexed":
             monkeypatch.setattr(cc, "_BRUTE_FORCE_MAX_EDGES", 0)
             monkeypatch.setattr(cc, "_CHUNK_PAIRS", 24)

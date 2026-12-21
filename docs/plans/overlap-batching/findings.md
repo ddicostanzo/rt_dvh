@@ -251,3 +251,95 @@ chunk 8192 and 2: 0 mismatches). NOTEs for task-03:
 - The keyed branch of `_piece_midpoints` has no caller yet and assumes non-negative integer keys; task-03 should test it
   directly.
 - `_crossing_mask` assumes equal-length 1-D `i`, `j` (true for every caller).
+
+## task-03
+
+Batched plane path in `src/rt_dvh/_contour_checks.py`, its tests in `tests/test_contour_batching.py` (new, 48 tests),
+the decision 9 (first bullet) and 10 pins in `tests/contour_gen.py` and `tests/test_contour_checks.py`. No new import, no
+public name, `__all__` unchanged, warning text unchanged, no name containing "BRUTE" besides `_BRUTE_FORCE_MAX_EDGES`.
+
+### Files changed
+
+- `src/rt_dvh/_contour_checks.py`: constants `_BATCH_MAX_EDGES = 256`, `_BATCH_MIN_SMALL = 4`, `_BATCH_POINTS`,
+  `_MAX_BATCH_PAIRS`, `_MAX_BATCH_HITS` (all `1 << 20`), the seams below, `_point_cells` (split out of `_point_lookup`, which
+  calls it, so the cell-of-a-point expression has one copy), `check_plane` routed through `_plane_counts`, a 3-line
+  "Batching" paragraph in the module docstring (task-07 owns the rest of the docs).
+- `tests/test_contour_batching.py` (new), `tests/contour_gen.py` (`Mode.__init__`: `_BATCH_MAX_EDGES = -1` for shipped and
+  indexed), `tests/test_contour_checks.py` (the pins).
+
+### Seam signatures (all module-level, looked up through module globals at call time; spies see them)
+
+- `_plane_counts(items, labels) -> (nself, nover)`, `@_quiet`. Decides the minimum rule first: batched only when
+  `_BATCH_MAX_EDGES >= 0` and the plane has at least `_BATCH_MIN_SMALL` checked small contours; any `_NoBatch` from
+  `_plane_batched` runs the per-item path (`self_intersects` per contour, `_overlap_count` for two or more contours).
+  `check_plane` keeps its guard, calls `near_duplicate_groups` for two or more contours (labels `[0]` for one) and then
+  `_plane_counts`. (v0.9.0 ran `self_intersects` before the groups; the order changed, no count can.)
+- `_plane_batched(items, labels) -> (nself, nover)`, `@_quiet`; steps in the order of decision 6.
+- `_batch_pairs(items, labels, small) -> (pa, pb, big)`: int64 arrays `pa < pb` (the batched pairs) and the list of
+  large-large `(i, j)`; raises `_NoBatch` once the running count passes `_MAX_BATCH_PAIRS`. Called on every batched plane.
+- `_batch_crossings(e, gu, own, off, n, gend, pkey, m, self_cand, self_hit) -> cross`: the per-pair bool mask
+  (`len == len(pa)`); `self_hit` is updated in place with the self candidates that cross.
+- `_batch_hits(e, gp, own, in_pair, E_all, gstart, gend, cross, pkey, m, pb) -> (contact, hp, hd, he, ht)`: contact per pair
+  and the split hits sorted by pair id (`hd` is 1 when the hit edge belongs to `pb[hp]`; `len(hp)` is the split-hit count);
+  raises `_NoBatch` past `_MAX_BATCH_HITS`.
+- `_split_extras(e, hp, he, ht) -> (pair_ids, x, y)`: global pair ids (int64), float64 coordinates; typed length-0 arrays
+  for no hits (it does not call `_piece_midpoints` then, which needs one hit). The keyed branch of `_piece_midpoints` is
+  tested directly against the unkeyed branch per key.
+- `_classify_batch(pair_ids, px, py, direction, e, gp, rows, rank, pa, pb) -> int8` (+1 strictly inside, -1 strictly
+  outside, 0 within ctol), `len(pair_ids) == len(px)`, global ids, direction 0 queries `pb`'s contour, 1 queries `pa`'s.
+- `_probe_windings(e, own, rest, gp, rows, rank, m) -> bool[m]` (the winding fallback of the contours `rest`).
+- `_KeyedGrid(lo, hi, eids, own, rank, m, cell_min)` (boxes are those of `eids`; raises `_NoBatch` when `_build_grid`
+  returns `None` or `ncx * ncy * m >= 2**62`), with `ranges`, `owner`, `other_groups`, `same_owner_pairs`,
+  `cross_group_pairs`; `_OwnerRows(e, own, eids, m)` with `pairs(q, py)` (raises `_NoBatch` for no finite positive row
+  height or a row key at 2**62); `_NoBatch(Exception)`; `_batch_pad(m) = ctol + max(_SLACK_MM, 1e-12 * m)`.
+- Private helpers that are not named seams: `_batch_overlaps` (the slicing loop; calls `_split_extras` then
+  `_classify_batch`), `_point_classes` (near / ray count / winding; shared by `_classify_batch` and `_probe_windings`, which
+  never call each other), `_plane_edges`, `_pair_ids`, `_any_by`.
+
+### Decisions and gotchas
+
+- The prototype's `Table` is the plane's `_Edges` (built from the concatenated vertex columns; `abx`, `l2` come out bitwise as
+  per contour). Boxes come from `_edge_boxes(e, 0.0)[E_all]` then `lo - pad` / `hi + pad` (`min - 0.0` is `min`, so these
+  are the same floats as `_edge_boxes(e, pad)`). Sample columns (`sn`/`soff`/`sx`/`sy`) are local arrays in
+  `_batch_overlaps`, built only when some pair is in contact without crossing.
+- Slice bookkeeping uses global pair ids (no `pos_in_sub`): the slice's hits are found by `searchsorted` on the sorted
+  pair ids, and per-slice `any` reductions use the position of a pair in the slice.
+- `_OwnerRows` repeats the row-height loop of `_build_row_index` (the spec says "chosen as `_build_row_index` does");
+  `_build_row_index` was left untouched so the per-item path stays bit for bit.
+- The existing exact-classes test passes unchanged and its first plane (four contours) takes `_plane_batched`; a copy in
+  the new file asserts that with spies and that neither entry calls `near_duplicate_groups`, `exact_classes` or
+  `_canonical_key`.
+- Pins (criterion 12): `Mode` shipped and indexed; the seven audit rows 6, 7, 9, 11, 12, 14, 15 (the four named by the plan
+  plus rows 11, 14, 15, as the audit marks them). Row 15 calls `monkeypatch.undo()` midway, so it pins again after the undo.
+  `test_exact_classes_...` stays unpinned. A test in the new file checks that each of the seven sets the pin.
+  No `batched` mode, `plane_mode`, twins or renames (task-04).
+- Mutation spot checks of the new tests (scratch, reverted): dropping the `_BATCH_MAX_EDGES >= 0` guard fails two tests;
+  removing the hit cap fails the hits-trigger and cap tests; bypassing `_expand` in `same_owner_pairs` fails the stream
+  chunking test (the plan's criterion-4 plane alone does not see it: the self pairs are filtered to non-adjacent edges
+  before `_crossing_mask`, so that test only sees small calls from that stream).
+- Full suite on this machine: 1718 passed, 2 skipped, about 280 s (1669 before; +48 tests of the new file and one more case that test_isolation adds for the new test file) (v0.9.0 baseline 312 s, with the
+  machine under some unrelated load in both runs).
+
+### Timing (criterion 14; one `cc.check_planes` call each, plane_tol_mm 0.05, builders as `bench_bounds.py`, best and worst of 3)
+
+Same machine and venv as task-01 (CPython 3.13.4, numpy 2.5.5), unrelated background load present. Counts equal the spec's.
+
+| Workload | Counts | Runs (s) | Best | Worst | Bound | Best / bound (<= 0.80) | v0.9.0 best (task-01) |
+|---|---|---|---|---|---|---|---|
+| 1000 unit squares | (0, 0, 0) | 0.467, 0.404, 0.407 | 0.404 | 0.467 | 2.0 | 0.20 | 5.01 |
+| 1000 touching 40-vertex circles | (0, 0, 0) | 1.024, 0.991, 0.963 | 0.963 | 1.024 | 2.0 | 0.48 | 8.80 |
+| outline 2000 + 400 inside + 100 tangent | (0, 0, 0) | 0.587, 0.569, 0.559 | 0.559 | 0.587 | 2.0 | 0.28 | 10.77 |
+| 300 exact copies | (0, 0, 0) | 0.583, 0.612, 0.584 | 0.583 | 0.612 | 1.5 | 0.39 | 0.617 |
+| 300 jittered copies | (299, 0, 0) | 0.723, 0.727, 0.777 | 0.723 | 0.777 | 1.5 | 0.48 | 0.900 |
+
+All five meet best <= 80 % of the bound and worst under the bound. Counts-only (criterion 9): 300 overlapping 40-vertex
+circles (0, 0, 565) in 0.19 s; 300 100-vertex circles (0, 0, 0) in 0.31 s; 100 copies + one shifted (0, 0, 100) in 0.11 s.
+
+### Differential sanity check (scratch, not committed)
+
+`diff.random_plane` of the prototype (shift drawn from {0, 0, 0, 1e6, 1e9, 1e12} per plane, so some 1e12 planes are in it),
+`cc.check_planes` with batching off against the batched path:
+- seed 47, 200 planes (159 with a non-zero count, all entered `_plane_batched` at `_BATCH_MIN_SMALL = 0`): at
+  `_BATCH_MAX_EDGES = 256` with `_BATCH_MIN_SMALL` 0 and 4, and at `_BATCH_MAX_EDGES` 0, 8, 64, 10**6 (minimum 0): 0 differences.
+- seeds 48, 49, 50, 100 planes each, with `_CHUNK_PAIRS` 24 and `_BATCH_POINTS` 7; `_CHUNK_PAIRS` 1000, `_BATCH_POINTS` 40 and
+  `_MAX_BATCH_PAIRS` 3; `_CHUNK_PAIRS` 24, `_BATCH_POINTS` 7 and `_MAX_BATCH_HITS` 5: 0 differences each.

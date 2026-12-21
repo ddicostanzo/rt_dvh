@@ -1,0 +1,681 @@
+"""The batched plane path of the contour checks (#47): seams, caps, fallback, the minimum rule and one copy of the arithmetic.
+
+Spec: docs/specs/2026-12-21-overlap-batching.md, decisions 2-6, 3a and 9-11; criteria 3-6. Planes are in-memory numpy
+contours. Spies are installed with ``monkeypatch`` on the module seams, which the code looks up at call time. The
+seeded generator planes and the differential proof are a later task.
+"""
+from __future__ import annotations
+
+import contextlib
+import inspect
+import warnings
+
+import numpy as np
+import pytest
+
+from rt_dvh import _contour_checks as cc
+from tests import contour_reference as ref
+from tests.contour_reference import contour
+
+PLAN_TOL = 0.05
+
+
+def circle(n, r=1.0, c=(0.0, 0.0)):
+    t = 2 * np.pi * np.arange(n) / n
+    return np.column_stack([r * np.cos(t) + c[0], r * np.sin(t) + c[1]])
+
+
+def plane_of(*xys):
+    return [contour(xy) for xy in xys]
+
+
+def far_squares():
+    """Four disjoint 4-edge squares, far from the shapes near the origin and inside the 1000 mm guard."""
+    return [ref.square(400 + 20 * k, 400, 402 + 20 * k, 402) for k in range(4)]
+
+
+def lattice(n_side, gap=1.0, size=1.0, origin=(0.0, 0.0)):
+    return [ref.square(origin[0] + gap * i, origin[1] + gap * j, origin[0] + gap * i + size, origin[1] + gap * j + size)
+            for j in range(n_side) for i in range(n_side)]
+
+
+def spy(monkeypatch, name, log=None, results=None):
+    """Wrap ``cc.<name>``: record the call arguments (and the result when ``results`` is given)."""
+    real = getattr(cc, name)
+    calls = []
+
+    def wrapper(*a, **k):
+        calls.append((a, k))
+        if log is not None:
+            log.append(name)
+        out = real(*a, **k)
+        if results is not None:
+            results.append(out)
+        return out
+
+    monkeypatch.setattr(cc, name, wrapper)
+    return calls
+
+
+def counts_off(monkeypatch, planes, tol=PLAN_TOL):
+    with monkeypatch.context() as mp:
+        mp.setattr(cc, "_BATCH_MAX_EDGES", -1)
+        return cc.check_planes(planes, tol)
+
+
+def _items(*xys):
+    items = cc.checked_contours(plane_of(*xys))
+    labels, _ = cc.near_duplicate_groups(items, cc.near_tolerance(PLAN_TOL)) if len(items) > 1 else ([0], 0)
+    return items, labels
+
+
+def _row(cid):
+    return next(c for c in [*ref.CRIT1, *ref.CRIT2, *ref.CRIT3] if c[0] == cid)
+
+
+# --- criterion 1: the constants -----------------------------------------------------------------------------------------
+
+
+def test_the_batching_constants_exist_with_their_defaults():
+    assert cc._BATCH_MAX_EDGES == 256
+    assert cc._BATCH_MIN_SMALL == 4
+    assert cc._BATCH_POINTS == cc._MAX_BATCH_PAIRS == cc._MAX_BATCH_HITS == 1 << 20
+    assert issubclass(cc._NoBatch, Exception)
+    assert [n for n in vars(cc) if "BRUTE" in n.upper()] == ["_BRUTE_FORCE_MAX_EDGES"]
+
+
+def test_the_batched_entry_and_the_plane_entry_run_under_quiet():
+    assert hasattr(cc._plane_counts, "__wrapped__") and hasattr(cc._plane_batched, "__wrapped__")
+
+
+# --- criterion 6 (far planes): the batch pad -----------------------------------------------------------------------------
+
+
+def test_batch_pad_scales_with_the_largest_coordinate_and_has_the_fixed_floor():
+    assert cc._batch_pad(1e12) >= cc._CONTACT_TOL_MM + 1.0
+    assert cc._batch_pad(0.0) == cc._CONTACT_TOL_MM + cc._SLACK_MM
+    assert cc._batch_pad(1.0) == cc._CONTACT_TOL_MM + cc._SLACK_MM
+
+
+# --- criterion 5 (one copy): the crossing kernel against the reference ------------------------------------------------
+
+
+def _random_segments(rng, n):
+    """n segments with coordinates k / 64 (exact orient arithmetic): collinear, zero-length and NaN cases included."""
+    pts = rng.integers(-12, 13, (n, 4, 2)) / 64.0
+    zero = rng.random(n) < 0.08
+    pts[zero, 1] = pts[zero, 0]  # a zero-length first segment
+    zero = rng.random(n) < 0.08
+    pts[zero, 3] = pts[zero, 2]
+    line = rng.random(n) < 0.15  # four collinear points on a line y = x / 2 (k even)
+    k = rng.integers(-6, 7, (n, 4)) * 2 / 64.0
+    pts[line, :, 0] = k[line]
+    pts[line, :, 1] = k[line] / 2
+    nan = rng.random(n) < 0.02
+    pts[nan, rng.integers(0, 4, n)[nan], rng.integers(0, 2, n)[nan]] = np.nan
+    return pts
+
+
+def test_the_crossing_mask_equals_the_reference_element_by_element_and_the_contact_test_decides_some():
+    rng = np.random.default_rng(3)
+    pts = _random_segments(rng, 6000)
+    a, b, c, d = pts[:, 0], pts[:, 1], pts[:, 2], pts[:, 3]
+    # the first segments of all pairs form one edge set, the second segments another (mask over distinct sets)
+    e1, e2 = cc._Edges(a, b), cc._Edges(c, d)
+    i = j = np.arange(len(pts))
+    got = cc._crossing_mask(e1, i, e2, j)
+    want = ref._proper(a, b, c, d)
+    assert got.dtype == bool and got.shape == want.shape
+    assert np.array_equal(got, want)
+    assert want.any()
+    # pairs that pass the box and both orient tests but fail the contact test only: a pair is rejected by contact alone
+    cross = ref._opposite(ref.orient(a, b, c), ref.orient(a, b, d)) & ref._opposite(ref.orient(c, d, a), ref.orient(c, d, b))
+    by_contact = ref._boxes_meet(a, b, c, d) & cross & (ref._min_end_d2(a, b, c, d) <= ref.CT2)
+    assert by_contact.any() and not got[by_contact].any()
+    # arbitrary index lists into edge sets of different lengths, one edge set for both sides
+    e = cc._Edges(np.vstack([a, c]), np.vstack([b, d]))
+    ii, jj = rng.integers(0, len(e.ax), 5000), rng.integers(0, len(e.ax), 5000)
+    allp, allq = np.vstack([a, c]), np.vstack([b, d])
+    assert np.array_equal(cc._crossing_mask(e, ii, e, jj), ref._proper(allp[ii], allq[ii], allp[jj], allq[jj]))
+
+
+def test_the_batched_seams_hold_no_second_copy_of_the_pinned_arithmetic():
+    names = ["_plane_batched", "_batch_pairs", "_batch_crossings", "_batch_hits", "_split_extras", "_classify_batch",
+             "_probe_windings", "_KeyedGrid", "_OwnerRows", "_point_classes", "_batch_overlaps"]
+    src = "".join(inspect.getsource(getattr(cc, n)) for n in names)
+    for forbidden in ("np.sign", "np.clip", "np.sqrt", "np.hypot", "abx *", "aby *", "l2s"):
+        assert forbidden not in src, forbidden
+
+
+# --- criterion 2: the seams --------------------------------------------------------------------------------------------
+
+
+def test_batch_pairs_returns_the_batched_pairs_and_the_large_large_pairs_and_runs_on_one_contour(monkeypatch):
+    items, labels = _items(*lattice(2))
+    small = np.ones(len(items), dtype=bool)
+    pa, pb, big = cc._batch_pairs(items, labels, small)
+    assert len(pa) == len(pb) == 6 and big == [] and (pa < pb).all()  # all four unit squares touch (corners included)
+    items, labels = _items(circle(300, 5.0), circle(300, 5.0, (9.0, 0.0)), ref.square(0, 0, 1, 1), ref.square(20, 20, 21, 21))
+    small = np.array([x.bd.edges.n <= 256 for x in items])
+    pa, pb, big = cc._batch_pairs(items, labels, small)
+    assert big == [(0, 1)] and len(pa) == 1 and (pa[0], pb[0]) == (0, 2)  # the unit square touches the first circle's box
+    monkeypatch.setattr(cc, "_MAX_BATCH_PAIRS", 0)
+    with pytest.raises(cc._NoBatch):
+        cc._batch_pairs(items, labels, small)
+    monkeypatch.undo()
+    calls = spy(monkeypatch, "_batch_pairs")
+    monkeypatch.setattr(cc, "_BATCH_MIN_SMALL", 0)
+    assert cc.check_planes([plane_of(ref.SQ)], PLAN_TOL) == (0, 0, 0)  # a plane of one contour is batched at min 0
+    assert len(calls) == 1
+
+
+def test_batch_crossings_returns_the_per_pair_crossing_mask(monkeypatch):
+    monkeypatch.setattr(cc, "_BATCH_MIN_SMALL", 0)
+    results = []
+    calls = spy(monkeypatch, "_batch_crossings", results=results)
+    pairs = []
+    spy(monkeypatch, "_batch_pairs", results=pairs)
+    planes = [plane_of(ref.square(0, 0, 10, 10), ref.square(5, 3, 15, 13), *far_squares())]
+    assert cc.check_planes(planes, PLAN_TOL) == (0, 0, 1) == counts_off(monkeypatch, planes)
+    assert len(calls) == 1
+    mask, pa = results[0], pairs[0][0]
+    assert mask.dtype == bool and len(mask) == len(pa) == 1 and mask.tolist() == [True]
+
+
+def test_batch_hits_returns_the_contact_and_the_split_hits(monkeypatch):
+    monkeypatch.setattr(cc, "_BATCH_MIN_SMALL", 0)
+    results = []
+    spy(monkeypatch, "_batch_hits", results=results)
+    pairs = []
+    spy(monkeypatch, "_batch_pairs", results=pairs)
+    planes = [plane_of(*lattice(2))]
+    assert cc.check_planes(planes, PLAN_TOL) == (0, 0, 0)
+    contact, hp, hd, he, ht = results[0]
+    npairs = len(pairs[0][0])
+    assert contact.shape == (npairs,) and contact.all()  # every pair of the lattice is in contact
+    nhits = len(hp)
+    assert nhits > 0 and len(hd) == len(he) == len(ht) == nhits  # the number of split hits is observable
+    assert (np.diff(hp) >= 0).all() and set(hd.tolist()) <= {0, 1}  # sorted by pair; direction 0 or 1
+    assert ((ht >= 0) & (ht <= 1)).all()
+
+
+def test_split_extras_gives_global_ids_and_empty_arrays_for_no_hits():
+    e = cc._Edges(np.array([(0.0, 0.0), (10.0, 0.0)]), np.array([(10.0, 0.0), (0.0, 0.0)]))
+    ids, x, y = cc._split_extras(e, np.array([7, 7], dtype=np.int64), np.array([0, 1], dtype=np.int64), np.array([0.5, 0.5]))
+    assert ids.tolist() == [7, 7, 7, 7]
+    assert sorted(zip(x.tolist(), y.tolist(), strict=True)) == [(2.5, 0.0), (2.5, 0.0), (7.5, 0.0), (7.5, 0.0)]
+    ids, x, y = cc._split_extras(e, np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64), np.zeros(0))
+    assert len(ids) == len(x) == len(y) == 0
+    assert ids.dtype == np.int64 and x.dtype == y.dtype == np.float64
+
+
+def test_piece_midpoints_keyed_branch_equals_the_unkeyed_branch_per_key():
+    rng = np.random.default_rng(5)
+    a = rng.uniform(-5, 5, (6, 2))
+    b = a + rng.uniform(-3, 3, (6, 2))
+    b[2] = a[2]  # a zero-length edge: no hit lands on it in the callers, but its midpoints are still defined
+    e = cc._Edges(a, b)
+    hit_e = rng.integers(0, 6, 40)
+    hit_t = np.round(rng.random(40), 1)  # repeated parameters, some 0 and 1
+    hit_k = rng.integers(0, 5, 40)
+    pts, kk = cc._piece_midpoints(e, hit_e, hit_t, hit_k)
+    assert pts.shape == (len(kk), 2)
+    for k in np.unique(hit_k):
+        sel = hit_k == k
+        want, none = cc._piece_midpoints(e, hit_e[sel], hit_t[sel])
+        assert none is None
+        assert pts[kk == k].tobytes() == want.tobytes()
+    assert np.array_equal(kk, np.sort(kk))  # ordered by key
+
+
+def test_probe_windings_is_reached_by_a_winding_fallback_candidate(monkeypatch):
+    monkeypatch.setattr(cc, "_BATCH_MIN_SMALL", 0)
+    results = []
+    calls = spy(monkeypatch, "_probe_windings", results=results)
+    planes = [plane_of(ref.BOWTIE_CENTRE, *far_squares()[:3])]
+    got = cc.check_planes(planes, PLAN_TOL)
+    assert got == counts_off(monkeypatch, planes) == ref.check_planes(planes, PLAN_TOL)
+    assert got[1] == 1 and len(calls) == 1
+    assert results[0].dtype == bool and results[0].sum() == 1
+
+
+def test_classify_batch_gets_one_global_pair_id_per_point_and_the_direction(monkeypatch):
+    monkeypatch.setattr(cc, "_BATCH_MIN_SMALL", 0)
+    seen = []
+    real = cc._classify_batch
+
+    def wrapper(pair_ids, px, py, direction, *a, **k):
+        seen.append((np.asarray(pair_ids).copy(), len(px), len(py), direction))
+        return real(pair_ids, px, py, direction, *a, **k)
+
+    monkeypatch.setattr(cc, "_classify_batch", wrapper)
+    pairs = []
+    spy(monkeypatch, "_batch_pairs", results=pairs)
+    planes = [plane_of(*lattice(2), ref.square(10, 0, 11, 1))]
+    assert cc.check_planes(planes, PLAN_TOL) == counts_off(monkeypatch, planes)
+    assert seen
+    npairs = len(pairs[0][0])
+    for ids, npx, npy, direction in seen:
+        assert len(ids) == npx == npy and direction in (0, 1)
+        assert ((ids >= 0) & (ids < npairs)).all()
+
+
+def test_the_split_contact_sample_points_come_from_split_extras_and_an_empty_return_is_accepted(monkeypatch):
+    monkeypatch.setattr(cc, "_BATCH_MIN_SMALL", 0)
+    _, planes, tol, _ = _row("one_l_shapes")
+    results = []
+    spy(monkeypatch, "_split_extras", results=results)
+    assert cc.check_planes(planes, tol) == (0, 0, 1)
+    assert results and any(len(r[0]) for r in results)
+    empty = (np.zeros(0, dtype=np.int64), np.zeros(0), np.zeros(0))
+    monkeypatch.setattr(cc, "_split_extras", lambda *a, **k: empty)
+    assert cc.check_planes(planes, tol) == (0, 0, 0)  # plain vertices and midpoints all lie on the other's boundary
+
+
+# --- the keyed grid and the owner rows -------------------------------------------------------------------------------
+
+
+def _edges_of(*xys):
+    es = [cc.Boundary(np.asarray(x, dtype=float)).edges for x in xys]
+    a = np.column_stack([np.concatenate([e.ax for e in es]), np.concatenate([e.ay for e in es])])
+    b = np.column_stack([np.concatenate([e.bx for e in es]), np.concatenate([e.by for e in es])])
+    own = np.repeat(np.arange(len(es)), [e.n for e in es])
+    return cc._Edges(a, b), own
+
+
+def test_keyed_grid_is_sorted_by_cell_and_owner_rank_and_looks_up_one_owner():
+    e, own = _edges_of(ref.square(0, 0, 4, 4), ref.square(2, 2, 6, 6))
+    eids = np.arange(e.n)
+    lo, hi = cc._edge_boxes(e, 0.0)
+    rank = np.array([1, 0])  # contour 1 has rank 0
+    g = cc._KeyedGrid(lo, hi, eids, own, rank, 2, 1.0)
+    assert (np.diff(g.key) >= 0).all() and len(g.key) == len(g.eids)
+    px, py = np.array([3.0]), np.array([3.0])
+    got = set()
+    for _, E in g.owner(px, py, np.array([1])):  # the point's cell, owner rank 1 = contour 0
+        got |= set(own[E].tolist())
+    assert got <= {0}
+    got = set()
+    for _, E in g.owner(px, py, np.array([0])):
+        got |= set(own[E].tolist())
+    assert got <= {1}
+    # other groups: the edges in the cell outside the point's own group run [gs, ge)
+    seen = set()
+    for _, E in g.other_groups(px, py, np.array([1]), np.array([2])):
+        seen |= set(own[E].tolist())
+    assert seen <= {1}
+
+
+def test_keyed_grid_raises_no_batch_when_no_grid_fits_or_the_key_would_overflow(monkeypatch):
+    e, own = _edges_of(ref.square(0, 0, 4, 4))
+    lo, hi = cc._edge_boxes(e, 0.0)
+    eids, rank = np.arange(e.n), np.array([0])
+    with pytest.raises(cc._NoBatch):
+        cc._KeyedGrid(lo, hi, eids, own, rank, 2**62, 1.0)  # cells x owners reach 2 ** 62
+    monkeypatch.setattr(cc, "_MAX_GRID_SPAN_MM", 0.0)
+    with pytest.raises(cc._NoBatch):
+        cc._KeyedGrid(lo, hi, eids, own, rank, 1, 1.0)  # _build_grid returns None
+
+
+def test_owner_rows_find_the_edges_of_one_owner_in_the_points_row_and_raise_no_batch_when_unusable():
+    e, own = _edges_of(ref.square(0, 0, 4, 4), ref.square(1, 1, 3, 3))
+    rows = cc._OwnerRows(e, own, np.arange(e.n), 2)
+    got = {0: set(), 1: set()}
+    for q in (0, 1):
+        for P, E in rows.pairs(np.array([q]), np.array([2.0])):
+            got[q] |= set(E.tolist())
+            assert set(own[E].tolist()) == {q} and (P == 0).all()
+    assert got[0] and got[1]
+    assert not list(rows.pairs(np.array([0]), np.array([100.0])))  # a point above every row
+    flat, fown = _edges_of(np.array([(0.0, 0.0), (1.0, 0.0)]))  # horizontal edges only: no rows, no chunks
+    assert not list(cc._OwnerRows(flat, fown, np.arange(flat.n), 1).pairs(np.array([0]), np.array([0.0])))
+    with pytest.raises(cc._NoBatch):
+        cc._OwnerRows(e, own, np.arange(e.n), 2**62)  # row keys reach 2 ** 62
+    huge, hown = _edges_of(np.array([(0.0, -1.7e308), (1.0, 1.7e308)]))
+    with pytest.raises(cc._NoBatch):
+        cc._OwnerRows(huge, hown, np.arange(huge.n), 1)  # no finite row height
+
+
+# --- criteria 3 and the exact-class seams ------------------------------------------------------------------------------
+
+
+def test_exact_classes_run_once_per_plane_and_the_batched_path_never_calls_them_or_the_groups(monkeypatch):
+    calls, keys = [], []
+    real_classes, real_key = cc.exact_classes, cc._canonical_key
+    monkeypatch.setattr(cc, "exact_classes", lambda items: calls.append(len(items)) or real_classes(items))
+    monkeypatch.setattr(cc, "_canonical_key", lambda xy: keys.append(len(xy)) or real_key(xy))
+    batched = spy(monkeypatch, "_plane_batched")
+    sq2 = ref.square(10, 5, 30, 25)
+    planes = [plane_of(ref.S, ref.S + 0.03, ref.S, sq2), plane_of(ref.SQ), plane_of(ref.S, ref.S), plane_of(ref.S, sq2)]
+    assert cc.check_planes(planes, PLAN_TOL) == (1, 0, 4)
+    assert calls == [4, 2, 2] and len(keys) == 4
+    assert len(batched) == 1 and len(batched[0][0][0]) == 4  # the first plane (four contours) takes the batched path
+
+
+def test_plane_counts_and_plane_batched_do_not_call_the_group_or_class_functions(monkeypatch):
+    items, labels = _items(ref.S, ref.S + 0.03, ref.S, ref.square(10, 5, 30, 25))
+    want = counts_off(monkeypatch, [plane_of(ref.S, ref.S + 0.03, ref.S, ref.square(10, 5, 30, 25))])
+    hits = {n: spy(monkeypatch, n) for n in ("near_duplicate_groups", "exact_classes", "_canonical_key")}
+    batched = spy(monkeypatch, "_plane_batched")
+    got = cc._plane_counts(items, labels)
+    assert (0, *got)[1:] == want[1:] and len(batched) == 1
+    assert all(not v for v in hits.values())
+    with monkeypatch.context() as mp:  # the same through the fallback
+        mp.setattr(cc, "_MAX_GRID_SPAN_MM", 0.0)
+        assert cc._plane_counts(items, labels) == got
+    assert all(not v for v in hits.values())
+
+
+# --- criterion 4: every candidate stream is chunked by cc._expand ----------------------------------------------------------
+
+
+def test_every_batched_stream_is_expanded_in_chunk_pairs_chunks(monkeypatch):
+    monkeypatch.setattr(cc, "_CHUNK_PAIRS", 24)
+    inside = []
+    real_batched = cc._plane_batched
+    sizes = {"_crossing_mask": [], "_d2_gather": []}
+
+    def batched_wrapper(*a, **k):
+        inside.append(1)
+        try:
+            return real_batched(*a, **k)
+        finally:
+            inside.pop()
+
+    monkeypatch.setattr(cc, "_plane_batched", batched_wrapper)
+
+    def watch(name, count, single):
+        real = getattr(cc, name)
+
+        def wrapper(*a, **k):
+            if inside:
+                sizes[name].append((count(a), single(a)))
+            return real(*a, **k)
+
+        monkeypatch.setattr(cc, name, wrapper)
+
+    watch("_crossing_mask", lambda a: len(a[1]), lambda a: len(np.unique(a[1])) == 1 or len(np.unique(a[3])) == 1)
+    watch("_d2_gather", lambda a: len(a[3]),
+          lambda a: len(np.unique(a[0])) == 1 or len(np.unique(a[1])) == 1 or len(np.unique(a[3])) == 1)
+    planes = [plane_of(*lattice(4))]
+    want = counts_off(monkeypatch, planes)
+    assert cc.check_planes(planes, PLAN_TOL) == want == (0, 0, 0)
+    for name, seen in sizes.items():
+        assert len(seen) > 1 and sum(n for n, _ in seen) > 24, name
+        assert all(n <= 24 or single for n, single in seen), name
+
+
+def test_each_keyed_stream_is_chunked_by_expand(monkeypatch):
+    """A one-cell grid, so every stream is large: each yields several chunks of at most ``_CHUNK_PAIRS`` pairs, or a
+    chunk of one entry's targets, and reads ``_CHUNK_PAIRS`` at call time."""
+    e, own = _edges_of(*lattice(2))
+    m, eids = 4, np.arange(e.n)
+    rank = np.arange(m)
+    lo, hi = cc._edge_boxes(e, 0.05)
+    g = cc._KeyedGrid(lo, hi, eids, own, rank, m, 10.0)
+    rows = cc._OwnerRows(e, own, eids, m)
+    pts, zero, one = np.full(8, 1.0), np.zeros(8, dtype=np.int64), np.ones(8, dtype=np.int64)
+    streams = {
+        "same_owner_pairs": lambda: g.same_owner_pairs(np.ones(len(g.eids), dtype=bool)),
+        "cross_group_pairs": lambda: g.cross_group_pairs(rank[own[g.eids]] + 1),
+        "owner": lambda: g.owner(pts, pts, zero),
+        "other_groups": lambda: g.other_groups(pts, pts, zero, one),
+        "rows": lambda: rows.pairs(zero, pts),
+    }
+    monkeypatch.setattr(cc, "_CHUNK_PAIRS", 3)
+    for name, make in streams.items():
+        chunks = list(make())
+        assert len(chunks) > 1, name
+        assert all(len(a) == len(b) and (len(a) <= 3 or len(np.unique(a)) == 1) for a, b in chunks), name
+
+
+# --- criterion 7 (path selection) --------------------------------------------------------------------------------------
+
+
+def _per_item_spies(monkeypatch, log=None):
+    return {n: spy(monkeypatch, n, log) for n in ("self_intersects", "self_proper_crossing", "winding_fallback",
+                                                   "overlap_pair", "_overlap_count")}
+
+
+@pytest.mark.parametrize("n, per_item", [(256, False), (257, True)])
+def test_a_256_edge_self_candidate_is_batched_and_one_of_257_edges_is_per_item(monkeypatch, n, per_item):
+    batched = spy(monkeypatch, "_plane_batched")
+    calls = _per_item_spies(monkeypatch)
+    planes = [plane_of(circle(n, 5.0), *far_squares())]
+    assert cc.check_planes(planes, PLAN_TOL) == (0, 0, 0)
+    assert len(batched) == 1
+    assert not calls["self_intersects"]
+    assert len(calls["self_proper_crossing"]) == (1 if per_item else 0)
+    assert len(calls["winding_fallback"]) == (1 if per_item else 0)
+
+
+def test_a_candidate_pair_of_two_300_edge_contours_calls_overlap_pair_once(monkeypatch):
+    batched = spy(monkeypatch, "_plane_batched")
+    calls = _per_item_spies(monkeypatch)
+    planes = [plane_of(circle(300, 5.0), circle(300, 5.0, (9.0, 0.0)), *far_squares())]
+    assert cc.check_planes(planes, PLAN_TOL) == (0, 0, 1)
+    assert len(batched) == 1
+    assert len(calls["overlap_pair"]) == 1 and not calls["self_intersects"]
+    assert counts_off(monkeypatch, planes) == (0, 0, 1)
+
+
+def test_the_pair_of_a_2000_edge_outline_and_a_touching_40_edge_contour_is_batched(monkeypatch):
+    batched = spy(monkeypatch, "_plane_batched")
+    calls = _per_item_spies(monkeypatch)
+    planes = [plane_of(circle(2000, 60.0), circle(40, 1.0, (59.0, 0.0)), *far_squares())]
+    got = cc.check_planes(planes, PLAN_TOL)
+    assert len(batched) == 1 and not calls["overlap_pair"] and not calls["self_intersects"]
+    assert got == counts_off(monkeypatch, planes) == (0, 0, 0)
+
+
+@pytest.mark.parametrize("min_small", [0, 4])
+def test_with_batching_off_the_plane_makes_exactly_the_v090_calls(monkeypatch, min_small):
+    monkeypatch.setattr(cc, "_BATCH_MAX_EDGES", -1)
+    monkeypatch.setattr(cc, "_BATCH_MIN_SMALL", min_small)
+    batched = spy(monkeypatch, "_plane_batched")
+    calls = _per_item_spies(monkeypatch)
+    planes = [plane_of(*lattice(2), ref.square(10, 0, 11, 1)), plane_of(ref.SQ), plane_of(ref.S, ref.S + 100),
+              plane_of(np.array([(1.0, 1.0)] * 3), ref.SQ, *far_squares())]
+    assert cc.check_planes(planes, PLAN_TOL) == (0, 0, 0)
+    assert not batched
+    assert len(calls["self_intersects"]) == 5 + 1 + 2 + 6
+    assert len(calls["_overlap_count"]) == 3  # the planes of two or more contours
+
+
+@pytest.mark.parametrize("n_small, n_large", [(1, 0), (2, 0), (3, 0), (1, 2), (2, 2), (3, 2)])
+def test_a_plane_below_the_minimum_of_small_contours_takes_the_per_item_path(monkeypatch, n_small, n_large):
+    batched = spy(monkeypatch, "_plane_batched")
+    calls = _per_item_spies(monkeypatch)
+    smalls = far_squares()[:n_small]
+    larges = [circle(300, 5.0, (60.0 * k, 0.0)) for k in range(n_large)]
+    planes = [plane_of(*smalls, *larges)]
+    assert cc.check_planes(planes, PLAN_TOL) == (0, 0, 0)
+    assert not batched
+    total = n_small + n_large
+    assert len(calls["self_intersects"]) == total
+    assert len(calls["_overlap_count"]) == (1 if total >= 2 else 0)
+
+
+def test_a_plane_with_four_small_contours_calls_plane_batched_once(monkeypatch):
+    batched = spy(monkeypatch, "_plane_batched")
+    planes = [plane_of(circle(300, 5.0), *far_squares())]
+    assert cc.check_planes(planes, PLAN_TOL) == (0, 0, 0)
+    assert len(batched) == 1
+
+
+def test_minus_one_wins_over_any_minimum(monkeypatch):
+    monkeypatch.setattr(cc, "_BATCH_MAX_EDGES", -1)
+    monkeypatch.setattr(cc, "_BATCH_MIN_SMALL", 0)
+    batched = spy(monkeypatch, "_plane_batched")
+    assert cc.check_planes([plane_of(ref.SQ), plane_of(ref.SQ, ref.S)], PLAN_TOL) == (0, 0, 0)
+    assert not batched
+
+
+# --- no candidate, no grid ------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name, xys, want", [
+    ("triangles", [ref.TRIANGLE + (20 * k, 0) for k in range(4)], (0, 0, 0)),
+    ("retraced squares", [np.vstack([ref.SQ, ref.SQ]) + (20 * k, 0) for k in range(4)], (0, 4, 0)),
+])
+def test_a_batched_plane_without_self_candidates_or_pairs_builds_no_grid(monkeypatch, name, xys, want):
+    batched = spy(monkeypatch, "_plane_batched")
+    pairs = spy(monkeypatch, "_batch_pairs")
+    built = [spy(monkeypatch, n) for n in ("_build_grid", "_KeyedGrid", "_OwnerRows", "_batch_crossings", "_batch_hits")]
+    planes = [plane_of(*xys)]
+    assert cc.check_planes(planes, PLAN_TOL) == want == counts_off(monkeypatch, planes)
+    assert len(batched) == 1 and len(pairs) == 1
+    assert all(not b for b in built)
+
+
+# --- criterion 8 (fallback) --------------------------------------------------------------------------------------------
+
+
+def _fallback_plane():
+    squares = lattice(2, origin=(100.0, 100.0))  # edge-sharing: six candidate pairs, contact and split hits
+    return [plane_of(circle(300, 5.0), circle(300, 5.0, (4.0, 0.0)), *squares)]
+
+
+def _raise_no_batch(*a, **k):
+    raise cc._NoBatch("forced")
+
+
+TRIGGERS = ["span", "keyed_grid", "owner_rows", "pairs", "hits"]
+
+
+def _force(mp, trigger):
+    if trigger == "span":
+        mp.setattr(cc, "_MAX_GRID_SPAN_MM", 0.0)
+    elif trigger == "keyed_grid":
+        mp.setattr(cc, "_KeyedGrid", _raise_no_batch)
+    elif trigger == "owner_rows":
+        mp.setattr(cc, "_OwnerRows", _raise_no_batch)
+    elif trigger == "pairs":
+        mp.setattr(cc, "_MAX_BATCH_PAIRS", 1)
+    else:
+        mp.setattr(cc, "_MAX_BATCH_HITS", 1)
+
+
+@pytest.mark.parametrize("trigger", TRIGGERS)
+def test_a_decision_6_trigger_sends_the_whole_plane_to_the_per_item_path_before_any_per_item_work(monkeypatch, trigger):
+    planes = _fallback_plane()
+    log = []
+    batched = spy(monkeypatch, "_plane_batched", log)
+    classify = spy(monkeypatch, "_classify_batch")
+    calls = _per_item_spies(monkeypatch, log)
+    off = counts_off(monkeypatch, planes)
+    n_self, n_overlap_pair = len(calls["self_intersects"]), len(calls["overlap_pair"])
+    assert (n_self, n_overlap_pair) == (6, 7) and not batched
+    for v in calls.values():
+        v.clear()
+    log.clear()
+    with monkeypatch.context() as mp:
+        _force(mp, trigger)
+        assert cc.check_planes(planes, PLAN_TOL) == off
+    assert len(batched) == 1 and not classify  # the batched path was entered, then given up
+    assert len(calls["self_intersects"]) == 6 and len(calls["overlap_pair"]) == 7
+    assert len(calls["_overlap_count"]) == 1
+    first_item = min(i for i, n in enumerate(log) if n in ("self_intersects", "_overlap_count"))
+    per_item_work = [i for i, n in enumerate(log) if n in ("self_proper_crossing", "winding_fallback", "overlap_pair")]
+    assert per_item_work and min(per_item_work) > first_item
+    # and the same plane without a trigger takes the batched path and gives the same counts
+    log.clear()
+    for v in calls.values():
+        v.clear()
+    assert cc.check_planes(planes, PLAN_TOL) == off
+    assert len(calls["overlap_pair"]) == 1 and len(calls["self_intersects"]) == 0
+    assert classify
+
+
+# --- slicing --------------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("points", [7, 40])
+def test_classification_runs_in_slices_of_at_most_batch_points_or_one_pair(monkeypatch, points):
+    planes = [plane_of(*lattice(3), ref.square(10, 0, 11, 1), ref.square(11, 0, 12, 1))]
+    want = counts_off(monkeypatch, planes)
+    monkeypatch.setattr(cc, "_CHUNK_PAIRS", 24)
+    monkeypatch.setattr(cc, "_BATCH_POINTS", points)
+    seen = []
+    real = cc._classify_batch
+
+    def wrapper(pair_ids, px, py, direction, *a, **k):
+        seen.append((len(np.unique(pair_ids)), len(px)))
+        return real(pair_ids, px, py, direction, *a, **k)
+
+    monkeypatch.setattr(cc, "_classify_batch", wrapper)
+    assert cc.check_planes(planes, PLAN_TOL) == want
+    assert len(seen) > 1
+    assert all(npairs == 1 or npts <= points for npairs, npts in seen)
+    assert points == 7 or any(npairs > 1 for npairs, _ in seen)  # a slice of several pairs
+
+
+def test_every_literal_row_gives_the_batching_off_counts_batched_with_tiny_chunks_and_slices(monkeypatch):
+    rows = [*ref.CRIT1, *ref.CRIT2, *ref.CRIT3]
+    want = {r[0]: counts_off(monkeypatch, r[1], r[2]) for r in rows}
+    monkeypatch.setattr(cc, "_BATCH_MIN_SMALL", 0)
+    monkeypatch.setattr(cc, "_CHUNK_PAIRS", 24)
+    monkeypatch.setattr(cc, "_BATCH_POINTS", 7)
+    batched = spy(monkeypatch, "_plane_batched")
+    for cid, planes, tol, _ in rows:
+        assert cc.check_planes(planes, tol) == want[cid], cid
+    assert batched
+
+
+# --- caps -------------------------------------------------------------------------------------------------------------------
+
+
+def test_the_caps_send_a_plane_to_the_per_item_path_with_the_same_counts(monkeypatch):
+    planes = [plane_of(*lattice(2), ref.square(5, 5, 7, 7), ref.square(6, 6, 8, 8))]
+    off = counts_off(monkeypatch, planes)
+    for name, value in (("_MAX_BATCH_PAIRS", 3), ("_MAX_BATCH_HITS", 5)):
+        with monkeypatch.context() as mp:
+            mp.setattr(cc, name, value)
+            classify = spy(mp, "_classify_batch")
+            calls = _per_item_spies(mp)
+            assert cc.check_planes(planes, PLAN_TOL) == off
+            assert not classify and len(calls["self_intersects"]) == 6 and len(calls["_overlap_count"]) == 1
+
+
+# --- the pins of the per-item tests (decisions 9 and 10) --------------------------------------------------------------
+
+
+def test_the_shipped_and_indexed_modes_pin_batching_off(monkeypatch):
+    from tests.contour_gen import Mode
+
+    for name in ("shipped", "indexed"):
+        with monkeypatch.context() as mp:
+            Mode(name, mp)
+            assert cc._BATCH_MAX_EDGES == -1
+
+
+def test_every_test_that_spies_a_per_item_seam_through_check_planes_pins_batching_off():
+    from tests import test_contour_checks as tcc
+
+    names = [
+        "test_a_pair_with_no_contact_or_a_proper_crossing_is_never_classified",
+        "test_a_pair_in_contact_without_a_proper_crossing_is_classified",
+        "test_the_plane_only_tests_pairs_with_close_boxes_in_different_groups",
+        "test_an_index_that_cannot_be_built_falls_back_to_all_pairs_for_every_literal_row",
+        "test_overlap_uses_the_index_above_the_threshold_only_and_the_result_is_the_same",
+        "test_the_cell_cap_input_gives_the_reference_counts_quickly_and_a_grid_below_its_cap",
+        "test_a_lowered_cell_cap_decides_the_cell_size_and_changes_no_count",
+    ]
+    for name in names:
+        src = inspect.getsource(getattr(tcc, name))
+        assert 'setattr(cc, "_BATCH_MAX_EDGES", -1)' in src, name
+
+
+# --- quiet ----------------------------------------------------------------------------------------------------------------
+
+
+def test_the_batched_path_never_warns_on_floating_point_trouble():
+    big = 1.7e308
+    xys = [ref.square(-big, -big, -big / 2, -big / 2), ref.square(big / 2, big / 2, big, big),
+           ref.square(-big, big / 2, -big / 2, big), ref.square(big / 2, -big, big, -big / 2)]
+    items, labels = _items(*xys)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with contextlib.suppress(cc._NoBatch):
+            cc._plane_batched(items, labels)
+        assert all(isinstance(v, int) for v in cc._plane_counts(items, labels))
