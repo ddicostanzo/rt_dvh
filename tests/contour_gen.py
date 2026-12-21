@@ -1,6 +1,6 @@
 """Shared generators of the contour-check tests: ``Mode``, ``PTOLS`` and the seeded random contour builders.
 
-Used by ``tests/test_contour_core.py`` and ``tests/test_contour_checks.py``. Not a test module: the ``mode`` pytest
+Used by ``tests/test_contour_core.py``, ``tests/test_contour_checks.py`` and ``tests/test_contour_batching.py``. Not a test module: the ``mode`` pytest
 fixture and ``_rng`` stay in each test module (pytest does not discover fixtures from a helper module).
 """
 from __future__ import annotations
@@ -92,6 +92,74 @@ def _random_pair(rng):
     if rng.random() < 0.3:  # a point contour (three equal points) against a polygon
         return np.tile(rng.integers(0, 4, 2).astype(float), (3, 1)), _lattice_polygon(rng)
     return _loopy_polygon(rng), _star_polygon(rng)
+
+
+PLANE_KINDS = ("pairs", "touching", "lattice", "variants", "circles", "outline", "copies")
+NEAR_SHIFTS = (0.0, 0.0, 0.0, 1e6, 1e9)  # mm; near planes (a shift of 1e12 or more is a far plane, see ``far_plane``)
+FAR_SHIFTS = (1e12, 1e15)
+
+
+def random_plane(rng, shift=None, kind=None):
+    """One seeded plane of (N, 3) contours (z = 0) of the given kind (an index into ``PLANE_KINDS``; random when None).
+
+    random pairs; touching sets; a lattice of unit squares, some shifted into each other; variant clusters; circle
+    clusters of 5-90 vertices; a 100-400 vertex outline with 3-15 small contours inside, touching or crossing it; copy
+    clusters (exact, rolled or reversed, and jittered copies plus a crossing contour). ``shift`` (mm, added to x and y)
+    is drawn from ``NEAR_SHIFTS`` when None.
+    """
+    kind = int(rng.integers(0, len(PLANE_KINDS))) if kind is None else kind
+    xs = []
+    if kind == 6:
+        base = [_star_polygon(rng) for _ in range(int(rng.integers(1, 3)))]
+        for b in base:
+            xs.extend(b.copy() for _ in range(int(rng.integers(2, 12))))
+            xs.extend(_variant(rng, b) for _ in range(int(rng.integers(0, 5))))
+        xs.append(base[0] + rng.uniform(-1, 1, 2) * float(rng.choice([0.03, 0.5, 3.0])))
+    elif kind == 0:
+        for _ in range(int(rng.integers(2, 8))):
+            xs.extend(_random_pair(rng))
+    elif kind == 1:
+        xs = list(_touching_set(rng)) + list(_touching_set(rng))
+    elif kind == 2:
+        side = int(rng.integers(2, 5))
+        for a in range(side):
+            for b in range(side):
+                d = rng.choice([0.0, 0.0, 0.01, 0.3]) * rng.uniform(-1, 1, 2)
+                xs.append(ref.square(a, b, a + 1, b + 1) + d)
+    elif kind == 3:
+        x = _star_polygon(rng)
+        xs = [x] + [_variant(rng, x) for _ in range(int(rng.integers(1, 5)))] + [_loopy_polygon(rng), _lattice_polygon(rng)]
+    elif kind == 4:
+        m = int(rng.integers(5, 90))
+        t = 2 * np.pi * np.arange(m) / m
+        c = np.column_stack([np.cos(t), np.sin(t)]) * rng.uniform(0.5, 3)
+        for _ in range(int(rng.integers(2, 12))):
+            xs.append(c + rng.uniform(-4, 4, 2))
+    else:
+        m = int(rng.integers(100, 400))
+        t = 2 * np.pi * np.arange(m) / m
+        xs.append(np.column_stack([np.cos(t), np.sin(t)]) * 10)
+        for _ in range(int(rng.integers(3, 15))):
+            k = int(rng.integers(4, 20))
+            u = 2 * np.pi * np.arange(k) / k
+            r = rng.uniform(0.3, 2)
+            ang = rng.uniform(0, 2 * np.pi)
+            dist = float(rng.choice([rng.uniform(0, 7), 10 - r, 10 - r + rng.uniform(-0.05, 0.05), 10]))
+            xs.append(np.column_stack([np.cos(u), np.sin(u)]) * r + dist * np.array([np.cos(ang), np.sin(ang)]))
+    shift = float(rng.choice(NEAR_SHIFTS)) if shift is None else shift
+    if shift:
+        xs = [x + shift for x in xs]
+    return [ref.contour(x) for x in xs]
+
+
+def far_plane(rng, kind=None):
+    """A plane translated by 1e12 or 1e15 mm that holds only contours of at most 64 vertices (the reference is the oracle
+    there: every per-item index is brute force at that size), or None when the drawn plane has no such contour."""
+    plane = [c for c in random_plane(rng, shift=0.0, kind=kind) if len(c) <= 64]
+    if not plane:
+        return None
+    shift = float(rng.choice(FAR_SHIFTS))
+    return [np.column_stack([c[:, :2] + shift, c[:, 2]]) for c in plane]
 
 
 class Mode:

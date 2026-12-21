@@ -1,20 +1,23 @@
 """The batched plane path of the contour checks (#47): seams, caps, fallback, the minimum rule and one copy of the arithmetic.
 
 Spec: docs/specs/2026-12-21-overlap-batching.md, decisions 2-6, 3a and 9-11; criteria 3-6. Planes are in-memory numpy
-contours. Spies are installed with ``monkeypatch`` on the module seams, which the code looks up at call time. The
-seeded generator planes and the differential proof are a later task.
+contours. Spies are installed with ``monkeypatch`` on the module seams, which the code looks up at call time. The last
+section is the differential proof on the seeded generator planes of ``tests/contour_gen.py`` (spec criteria 2 and 3).
 """
 from __future__ import annotations
 
 import contextlib
+import functools
 import inspect
 import warnings
+from typing import NamedTuple
 
 import numpy as np
 import pytest
 
 from rt_dvh import _contour_checks as cc
 from tests import contour_reference as ref
+from tests.contour_gen import PLANE_KINDS, PTOLS, far_plane, random_plane
 from tests.contour_reference import contour
 
 PLAN_TOL = 0.05
@@ -679,3 +682,170 @@ def test_the_batched_path_never_warns_on_floating_point_trouble():
         with contextlib.suppress(cc._NoBatch):
             cc._plane_batched(items, labels)
         assert all(isinstance(v, int) for v in cc._plane_counts(items, labels))
+
+
+# --- the differential proof on seeded generator planes (spec criteria 2 and 3) -----------------------------------------------
+#
+# One module-level list of planes is built once (with the batching-off counts, the reference counts and the per-item
+# candidate-pair count of each plane) and shared by every test below.
+
+N_NEAR, N_FAR, NEAR_SEED, FAR_SEED = 301, 60, 47, 52
+REF_MAX_VERTICES = 60  # the reference is brute force: only planes of contours of at most this many vertices are compared
+CONFIGS = [(0, 0), (8, 0), (64, 0), (256, 0), (10**6, 0), (256, None)]  # (_BATCH_MAX_EDGES, _BATCH_MIN_SMALL; None: shipped)
+
+
+class Case(NamedTuple):
+    plane: list
+    tol: float
+    kind: str
+    far: bool
+    off: tuple  # counts with batching off (the per-item path)
+    ref: tuple | None  # ref.check_planes counts (None: a contour has more than REF_MAX_VERTICES vertices)
+    cand: int  # candidate pairs of the per-item path: overlap_pair calls with batching off
+    items: int  # checked contours
+
+
+def _far(xs):
+    return max(float(np.abs(c[:, :2]).max()) for c in xs) >= 1e11
+
+
+@functools.cache
+def _near_cases():
+    rng = np.random.default_rng(NEAR_SEED)
+    out = []
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(cc, "_BATCH_MAX_EDGES", -1)
+        pair_calls = spy(mp, "overlap_pair")
+        for i in range(N_NEAR):
+            kind = i % len(PLANE_KINDS)
+            plane = random_plane(rng, kind=kind)
+            tol = float(rng.choice(PTOLS))
+            before = len(pair_calls)
+            off = cc.check_planes([plane], tol)
+            cand = len(pair_calls) - before
+            small = max(len(c) for c in plane) <= REF_MAX_VERTICES
+            out.append(Case(plane, tol, PLANE_KINDS[kind], False, off, ref.check_planes([plane], tol) if small else None,
+                            cand, len(cc.checked_contours(plane))))
+    return out
+
+
+@functools.cache
+def _far_cases():
+    rng = np.random.default_rng(FAR_SEED)
+    out = []
+    while len(out) < N_FAR:
+        plane = far_plane(rng)
+        if plane is None:
+            continue
+        tol = float(rng.choice(PTOLS))
+        out.append(Case(plane, tol, "far", True, (), ref.check_planes([plane], tol), 0, len(plane)))
+    return out
+
+
+def _set_batching(mp, k, min_small):
+    mp.setattr(cc, "_BATCH_MAX_EDGES", k)
+    if min_small is not None:
+        mp.setattr(cc, "_BATCH_MIN_SMALL", min_small)
+
+
+def test_the_near_planes_cover_every_kind_every_shift_and_every_count():
+    cases = _near_cases()
+    assert len(cases) >= 300
+    assert {c.kind for c in cases} == set(PLANE_KINDS)
+    top = [max(float(np.abs(x[:, :2]).max()) for x in c.plane) for c in cases]
+    assert sum(t < 1e5 for t in top) > 20 and sum(5e5 < t < 1e8 for t in top) > 20 and sum(5e8 < t < 1e11 for t in top) > 20
+    assert not any(_far(c.plane) for c in cases)
+    assert sum(any(c.off) for c in cases) >= 100
+    assert [sum(c.off[k] > 0 for c in cases) >= 20 for k in range(3)] == [True] * 3
+    assert sum(c.ref is not None for c in cases) >= 100
+    assert all(c.ref == c.off for c in cases if c.ref is not None)  # batching off is the reference where it can be checked
+
+
+@pytest.mark.parametrize("k, min_small", CONFIGS, ids=lambda v: "shipped-min" if v is None else str(v))
+def test_batched_counts_equal_the_batching_off_counts_and_the_reference_on_every_near_plane(monkeypatch, k, min_small):
+    _set_batching(monkeypatch, k, min_small)
+    done = []
+    spy(monkeypatch, "_plane_batched", results=done)
+    for n, c in enumerate(_near_cases()):
+        got = cc.check_planes([c.plane], c.tol)
+        assert got == c.off, (n, c.kind, k, got, c.off)
+        assert c.ref is None or got == c.ref, (n, c.kind, k)
+    assert done  # the batched path decided planes (a fallback is not a result)
+
+
+def test_far_planes_equal_the_reference_at_the_shipped_settings_and_the_batched_path_ran_on_some(monkeypatch):
+    cases = _far_cases()
+    assert len(cases) >= 60 and all(c.far and _far(c.plane) for c in cases)
+    assert all(len(x) <= 64 for c in cases for x in c.plane)
+    done = []
+    spy(monkeypatch, "_plane_batched", results=done)
+    ran = 0
+    for n, c in enumerate(cases):
+        before = len(done)
+        got = cc.check_planes([c.plane], c.tol)
+        ran += len(done) - before
+        assert got == c.ref, (n, got, c.ref)
+    assert ran >= 10
+    assert sum(any(c.ref) for c in cases) >= 10  # the reference has counts to match, not only zeros
+
+
+def test_slicing_with_tiny_chunks_and_slices_gives_the_batching_off_counts(monkeypatch):
+    monkeypatch.setattr(cc, "_BATCH_MIN_SMALL", 0)
+    monkeypatch.setattr(cc, "_CHUNK_PAIRS", 24)
+    monkeypatch.setattr(cc, "_BATCH_POINTS", 7)
+    seen = []  # (direction, distinct pair ids, points) of the calls of the plane being run
+    real = cc._classify_batch
+
+    def wrapper(pair_ids, px, py, direction, *a, **k):
+        seen.append((direction, set(np.unique(pair_ids).tolist()), len(px)))
+        return real(pair_ids, px, py, direction, *a, **k)
+
+    monkeypatch.setattr(cc, "_classify_batch", wrapper)
+    cases = _near_cases()[:70]
+    assert len(cases) >= 60
+    sliced = 0
+    for n, c in enumerate(cases):
+        seen.clear()
+        assert cc.check_planes([c.plane], c.tol) == c.off, n
+        assert all(len(ids) == 1 or pts <= 7 for _, ids, pts in seen), n
+        for direction in (0, 1):
+            calls = [ids for d, ids, _ in seen if d == direction]
+            sliced += len(calls) > 1 and len(set().union(*calls)) >= 2
+    assert sliced >= 1
+
+
+def _cap_stats():
+    """Per plane (``Case``, batched pairs, split hits) at the default caps with the minimum rule off, for the first 100 planes."""
+    out = []
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(cc, "_BATCH_MIN_SMALL", 0)
+        pairs, hits, classify = [], [], spy(mp, "_classify_batch")
+        spy(mp, "_batch_pairs", results=pairs)
+        spy(mp, "_batch_hits", results=hits)
+        for c in _near_cases()[:100]:
+            pairs.clear()
+            hits.clear()
+            before = len(classify)
+            assert cc.check_planes([c.plane], c.tol) == c.off
+            out.append((c, len(pairs[0][0]) if pairs else 0, len(hits[0][1]) if hits else 0, len(classify) - before))
+    return out
+
+
+@pytest.mark.parametrize("cap, over", [("_MAX_BATCH_PAIRS", 3), ("_MAX_BATCH_HITS", 5)])
+def test_a_plane_over_a_cap_takes_the_per_item_path_with_the_same_counts(monkeypatch, cap, over):
+    stats = _cap_stats()
+    column = 1 if cap == "_MAX_BATCH_PAIRS" else 2
+    qualify = [s for s in stats if s[column] > over]
+    assert len(qualify) >= 20
+    assert any(s[3] for s in qualify)  # at the default caps some of these planes did classify in batches
+    monkeypatch.setattr(cc, "_BATCH_MIN_SMALL", 0)
+    monkeypatch.setattr(cc, cap, over)
+    classify = spy(monkeypatch, "_classify_batch")
+    self_calls, pair_calls = spy(monkeypatch, "self_intersects"), spy(monkeypatch, "overlap_pair")
+    for c, *_ in qualify:
+        classify.clear()
+        self_calls.clear()
+        pair_calls.clear()
+        assert cc.check_planes([c.plane], c.tol) == c.off
+        assert not classify
+        assert len(self_calls) == c.items and len(pair_calls) == c.cand

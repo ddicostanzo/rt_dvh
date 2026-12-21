@@ -423,3 +423,60 @@ renames match the plan. Mutation matrix on a scratch copy: early fallback fails 
   received (`sum(len(...)) == 0`), not their values, so pair id 0 cannot pass it by accident.
 - NOTEs (deferred): the CRIT3 literal-row check accepts `_batch_crossings` alone (spec wording); only the L-shapes test
   shows the counts come from the batched path after it ran in full (both paths give equal counts by design).
+
+## task-05
+
+Generator and differential proof only: no change to `src/` (no defect exposed; 0 count differences). Files:
+`tests/contour_gen.py`, `tests/test_contour_batching.py`, this file.
+
+### What changed
+
+- `tests/contour_gen.py`: `random_plane(rng, shift=None, kind=None)` (the seven kinds of `PLANE_KINDS`: pairs, touching, lattice,
+  variants, circles, outline, copies; ported from `prototype/diff.py`), `far_plane(rng, kind=None)` (a kind drawn at shift 0,
+  contours of at most 64 vertices kept, translated by 1e12 or 1e15; None when nothing is left), `NEAR_SHIFTS = (0, 0, 0, 1e6, 1e9)`
+  (diff.py's 1e12 dropped from the near choice), `FAR_SHIFTS`. Deviation from the prototype: the lattice kind uses a side of 2-4
+  squares (diff.py: 2-5) to keep the run time under the bound; the reference alone cost 4.6 s of its 12 s on 44 side-2..5 lattices.
+- `tests/test_contour_batching.py` (last section, 11 new test cases): one module-level cached list of 301 near planes
+  (`_near_cases`: seed 47, kind = index mod 7, tol from `PTOLS`; each with its batching-off counts, the `ref.check_planes`
+  counts when every contour has at most 60 vertices, and its per-item candidate-pair count from an `overlap_pair` spy) and
+  one of 60 far planes (`_far_cases`: seed 52, reference counts). Tests: coverage; the six configurations; far planes;
+  slicing; the two caps.
+
+### Coverage (measured, asserted)
+
+| Quantity | Measured | Asserted |
+|---|---|---|
+| near planes | 301 (43 of each kind; shifts 0 / 1e6 / 1e9 all present) | >= 300 |
+| near planes with a non-zero count | 242 | >= 100 |
+| non-zero near-duplicate / self-intersecting / overlapping | 118 / 74 / 190 | >= 20 each |
+| near planes compared with `ref.check_planes` (all contours <= 60 vertices) | 242 (every kind but outline) | >= 100 |
+| far planes (1e12 / 1e15, contours <= 64 vertices) | 60; 47 with a count (20 / 18 / 38) | >= 60; >= 10 with a count |
+| far planes where `_plane_batched` returned (results spy) | 60 | >= 10 |
+| slicing planes (`_CHUNK_PAIRS` 24, `_BATCH_POINTS` 7) | 70, 434 `_classify_batch` calls, 36 planes with more than one call in one direction | >= 60 planes; >= 1 sliced plane |
+| cap planes (first 100 near planes, minimum 0) | 67 with more than 3 batched pairs, 35 with more than 5 split hits (47 and 35 of them classified at the default caps) | >= 20 each; at least one classifying at default caps |
+
+### Differential result
+
+0 differences: each near plane x `_BATCH_MAX_EDGES` in {0, 8, 64, 256, 10**6} with `_BATCH_MIN_SMALL = 0`, and 256 with the
+shipped minimum, equals batching off, and equals the reference on the 242 planes where it was computed; batching off equals the
+reference on those 242; the 60 far planes at the shipped settings equal the reference; slicing and both caps equal batching
+off, and a plane over a cap takes the per-item path (no `_classify_batch`, `self_intersects` once per checked contour,
+`overlap_pair` once per candidate pair of the batching-off run).
+
+### Run time
+
+The 11 new cases, one pytest run on this machine (CPython 3.13.4, numpy 2.5.5, repo on the share): 46 s (15 s building the plane
+lists with the off and reference counts, in the first test; about 3.2 s for each of the 256 / 64 / 10**6 / shipped-minimum
+configurations and 4.2-4.4 s for K = 0 and 8; far 4-5 s; slicing 2.3 s; caps 2-2.6 s each). An earlier trial with 308 planes, lattice
+sides 2-5 and 150 / 90 cap and slicing planes took 57-60 s, so the numbers above are the trimmed set. Full suite: 1871 passed, 2
+skipped, 314 s (task-04: 1860 passed, 269 s; this run had `test_large_box_streams_with_bounded_memory` at 66 s). ruff clean.
+
+### Notes
+
+- Mutation checks (scratch, reverted): classifying "outside" as "within ctol" in `_batch_overlaps` fails the K = 8 case
+  (a touching plane gives (0, 0, 1) for (0, 0, 0)); removing the scaled term of `_batch_pad` (fixed 1e-6 slack) is NOT caught by
+  the far-plane test (all 60 planes still match the reference, so none of them has a contact the unscaled pad misses). The scaled pad
+  stays pinned by `test_batch_pad_scales_with_the_largest_coordinate_and_has_the_fixed_floor`; no far plane that needs it was
+  searched for.
+- The reference is only compared on planes whose contours all have at most 60 vertices; the outline kind (100-400 vertex
+  outline) is therefore compared against batching off only.
