@@ -10,8 +10,9 @@ Exactness. Every decision is a comparison of float64 values computed by pinned a
 in tests/contour_reference.py repeats operation for operation: ``t = clip(((px - ax) * abx + (py - ay) * aby) / L2,
 0, 1)`` with ``t = 0`` when ``L2 == 0``, ``dx = px - (ax + t * abx)`` (``dy`` likewise), squared bounds computed once as
 ``tol * tol``, ``orient`` in the form of the spec. Nothing uses ``hypot`` or a square root for a decision. A spatial
-index only chooses which pairs get that arithmetic (its boxes are padded by the tolerance plus ``_SLACK_MM``, so it
-can only over-include; the proper-crossing grids use unpadded boxes, which the crossing kernel tests itself); the
+index only chooses which pairs get that arithmetic (its boxes are padded by the tolerance plus the slack
+``max(_SLACK_MM, 1e-14 * M)``, M the largest |x| or |y| of the coordinates the call compares, so it can only
+over-include; the proper-crossing grids use unpadded boxes, which the crossing kernel tests itself); the
 arithmetic itself is the same code for small and large inputs, and the batched path calls the same kernels as the
 per-item path.
 
@@ -20,11 +21,18 @@ and the rank the position of the contour in (near-duplicate group, index) order,
 one cell are then a range, the entries of one owner in a cell are a range, and a near-duplicate group, being a
 contiguous run of ranks, is a range too; so "same owner" and "other groups" are ``searchsorted`` ranges, never a
 per-pair filter. The grid of the proper crossings is unpadded (cells of at least twice ``ctol``). The grid of the
-contact hits, split points and "within ``ctol``" lookups is padded by the batch pad ``ctol + max(_SLACK_MM, 1e-12 * M)``
-(cells of at least twice the pad), M the largest |x| or |y| of the batched edges, so the pad stays above one ulp of the
-coordinates far from the origin (the fixed ``_SLACK_MM`` of the per-item indexes does not, beyond about 1e10 mm). Each
-decision is the same comparison as in the per-item path, so the batched counts equal the per-item counts (the batching
-is count-neutral).
+contact hits, split points and "within ``ctol``" lookups is padded by the batch pad ``ctol + _slack(M)`` (cells of at
+least twice the pad), M the largest |x| or |y| of the batched edges. Each decision is the same comparison as in the
+per-item path, so the batched counts equal the per-item counts (the batching is count-neutral).
+
+Slack. The one slack ``_slack(M) = max(_SLACK_MM, 1e-14 * M)`` pads every per-item index and pre-filter and the batched
+grid (#48): the fixed ``_SLACK_MM`` up to M = 1e8 mm, and 1e-14 * M beyond, which stays far above the few-ulp rounding
+of the decision arithmetic (an ulp of M is about 2e-16 * M) at any magnitude. M is one scalar per call: the boundary's
+largest |coordinate| for ``_proximity_grid`` (computed once per ``Boundary``), both box arrays, whole, for
+``_boxes_close`` and ``_boxes_touch`` (so a one-against-many call has one pad), the batched edges for ``_batch_pad``.
+Far out the pad is a cost, not a risk: at M = 1e15 mm it is about 10 mm, so contours within about 10 mm of each other
+become candidate pairs (more pairs, never a different count). Below M = 1e8 mm every per-item pad is the v0.10.0 pad,
+bit for bit.
 
 Switch. Three constants decide the path, each read at call time. ``_BRUTE_FORCE_MAX_EDGES`` is the only brute-force/
 indexed switch of the per-item path: a primitive builds an index only when the edge count of the queried boundary (of
@@ -59,7 +67,7 @@ _MAX_GRID_ENTRIES = 1 << 23  # cap on (box, cell) entries; at least 4 per box so
 _MAX_GRID_SPAN_MM = 1e7  # no grid beyond this span (the entry point guards 1000 mm): brute-force pairs instead
 _MAX_ROWS = 4_000_000  # cap on the rows of the ray-casting row index
 _PROBE_CHUNK_EDGES = 8192  # edges per step of the winding fallback; the steps are strided so a loop is met early
-_SLACK_MM = 1e-6  # added to every tolerance that pads a box or sizes a cell: only over-includes candidates
+_SLACK_MM = 1e-6  # floor of the slack added to every tolerance that pads a box or sizes a cell (see ``_slack``)
 _CT2 = _CONTACT_TOL_MM * _CONTACT_TOL_MM  # squared contact tolerance, computed once
 _BATCH_MAX_EDGES = 256  # edges; a contour with at most this many is small and takes the batched plane path (-1: off)
 _BATCH_MIN_SMALL = 4  # a plane batches only with at least this many small contours (else the per-item path)
@@ -77,6 +85,27 @@ def _quiet(fn):
             return fn(*args, **kwargs)
 
     return wrapper
+
+
+def _slack(m: float) -> float:
+    """The slack added to a tolerance that pads a box or sizes a cell: ``max(_SLACK_MM, 1e-14 * m)``.
+
+    ``m`` is the largest |x| or |y| of the coordinates the padded boxes are compared in. The fixed floor holds up to
+    m = 1e8 mm; beyond it the slack grows with ``m`` so it stays above the rounding of coordinates that far out (about
+    2e-16 * m). A larger slack only adds candidates: every decision is the same arithmetic. The coefficient is 1e-14
+    (not 1e-12) so the pad stays near 10 mm at m = 1e15 mm and the pre-filters still reject distant contours.
+    """
+    return max(_SLACK_MM, 1e-14 * m)
+
+
+def _max_abs(*arrays) -> float:
+    """The largest |value| over the arrays (0.0 when they hold none): the ``m`` of ``_slack`` (the arrays are finite)."""
+    m = 0.0
+    for a in arrays:
+        a = np.asarray(a)
+        if a.size:
+            m = max(m, float(a.max()), -float(a.min()))
+    return m
 
 
 # --- moved from compute.py, unchanged (the v0.7.0 duplicate-contour key) ------------------------------------------
@@ -176,7 +205,7 @@ class Boundary:
     primitives query it. There is no edge when n == 1; for distances the boundary of a point contour is its point.
     """
 
-    __slots__ = ("xy", "n", "edges", "prox", "_grids", "_rows")
+    __slots__ = ("xy", "n", "edges", "prox", "_grids", "_rows", "_m")
 
     def __init__(self, xy: np.ndarray):
         self.xy = xy
@@ -189,6 +218,7 @@ class Boundary:
             self.prox = _Edges(xy, xy)
         self._grids: dict[float, object] = {}
         self._rows: object = None
+        self._m: float | None = None  # largest |coordinate|, the ``m`` of the slack of ``_proximity_grid``; set on first use
 
 
 def _boundary(x) -> Boundary:
@@ -382,8 +412,14 @@ def _edge_boxes(e: _Edges, pad: float):
 
 
 def _proximity_grid(bd: Boundary, tol: float):
-    """Grid of ``bd``'s edge boxes padded by ``tol + _SLACK_MM`` (cells at least twice the padding); False if none."""
-    pad = tol + _SLACK_MM
+    """Grid of ``bd``'s edge boxes padded by ``tol + _slack(M)`` (cells at least twice the padding); False if none.
+
+    M is the largest |x| or |y| of the boundary's vertices (every vertex starts an edge), computed once per ``Boundary``,
+    so the pad, and with it the ``bd._grids`` cache key, is fixed for one boundary and a cached lookup stays O(1).
+    """
+    if bd._m is None:
+        bd._m = _max_abs(bd.prox.ax, bd.prox.ay)
+    pad = tol + _slack(bd._m)
     g = bd._grids.get(pad)
     if g is None:
         grids = _build_grid([_edge_boxes(bd.prox, pad)], 2 * pad)
@@ -848,9 +884,10 @@ def near_tolerance(plane_tol_mm: float) -> float:
 
 
 def _boxes_close(lo_a, hi_a, lo_b, hi_b, ntol: float):
-    """The pre-filter: each of the four box sides differs by at most ``ntol + _SLACK_MM`` (arrays broadcast on the
-    leading axes of ``(..., 2)`` corners, so one pair or one contour against many use the same test)."""
-    pad = ntol + _SLACK_MM
+    """The pre-filter: each of the four box sides differs by at most ``ntol + _slack(M)`` (arrays broadcast on the
+    leading axes of ``(..., 2)`` corners, so one pair or one contour against many use the same test). M is the largest
+    |coordinate| of the four arrays, whole: one pad per call."""
+    pad = ntol + _slack(_max_abs(lo_a, hi_a, lo_b, hi_b))
     return (np.abs(lo_a - lo_b) <= pad).all(axis=-1) & (np.abs(hi_a - hi_b) <= pad).all(axis=-1)
 
 
@@ -864,7 +901,8 @@ def near_pair(a: Checked, b: Checked, ntol: float) -> bool:
     """A and B are near-duplicates (the exact-class test is the caller's): box pre-filter, then the distances.
 
     Pre-filter (``_boxes_close``, also used by ``near_duplicate_groups``): each of the four bounding-box sides of A and
-    B differs by at most ``ntol`` plus ``_SLACK_MM``. It is implied by the distance condition (a vertex of one contour
+    B differs by at most ``ntol`` plus ``_slack(M)`` (``_SLACK_MM`` up to M = 1e8 mm, M the largest |coordinate| of
+    the four boxes). It is implied by the distance condition (a vertex of one contour
     at each extreme lies within ``ntol`` of the other), so it only skips work, and no distance is computed for a pair
     that fails it.
 
@@ -1026,10 +1064,11 @@ def self_intersects(x) -> bool:
 
 
 def _boxes_touch(lo_a, hi_a, lo_b, hi_b):
-    """The contour-pair pre-filter: the bounding boxes, each expanded by ``ctol + _SLACK_MM``, intersect (arrays
-    broadcast on the leading axes of ``(..., 2)`` corners). A proper crossing needs the boxes to meet and a contact
-    needs them within ctol, so it only skips pairs that can have neither."""
-    pad = _CONTACT_TOL_MM + _SLACK_MM
+    """The contour-pair pre-filter: the bounding boxes, each expanded by ``ctol + _slack(M)``, intersect (arrays
+    broadcast on the leading axes of ``(..., 2)`` corners), so the gap that passes is up to twice the pad. M is the
+    largest |coordinate| of the four arrays, whole: one pad per call (also for the batched pair pre-filter). A proper
+    crossing needs the boxes to meet and a contact needs them within ctol, so it only skips pairs that can have neither."""
+    pad = _CONTACT_TOL_MM + _slack(_max_abs(lo_a, hi_a, lo_b, hi_b))
     return ((lo_a - pad) <= (hi_b + pad)).all(axis=-1) & ((lo_b - pad) <= (hi_a + pad)).all(axis=-1)
 
 
@@ -1083,8 +1122,9 @@ class _NoBatch(Exception):
 
 
 def _batch_pad(m: float) -> float:
-    """Padding of the batched boxes: ``ctol`` plus the larger of ``_SLACK_MM`` and ``1e-12 * m`` (m: largest |coordinate|)."""
-    return _CONTACT_TOL_MM + max(_SLACK_MM, 1e-12 * m)
+    """Padding of the batched boxes: ``ctol`` plus ``_slack(m)`` (m: largest |coordinate|, so the larger of ``_SLACK_MM``
+    and ``1e-14 * m``). It equals the per-item pad of the same coordinates."""
+    return _CONTACT_TOL_MM + _slack(m)
 
 
 def _any_by(group, mask, m: int) -> np.ndarray:

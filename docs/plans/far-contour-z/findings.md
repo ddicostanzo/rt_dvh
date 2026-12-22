@@ -62,3 +62,46 @@ NOTEs (deferred to task-03 or the review round):
 - N2: tests/test_far_z.py:142 `assert isinstance(res, (DVHResult, DVHSkip))` cannot fail; pin the expected outcome.
 - N3: the session venv D:/DevCache/venvs/rt_dvh-far-contour-z is Python 3.15.2 (numpy 2.5.5); golden regeneration rules
   want 3.13, the byte check is numpy-bound. task-03 runs golden EXACT with `-p 3.13`.
+
+## task-02
+
+Files changed: src/rt_dvh/_contour_checks.py, tests/test_contour_slack.py (new), tests/test_contour_batching.py (the
+`_batch_pad` coefficient test only). tests/contour_gen.py, tests/fixtures and every other src file are untouched.
+
+Decisions
+- `_slack(m) = max(_SLACK_MM, 1e-14 * m)` is a separate private function, used by `_proximity_grid`, `_boxes_close`,
+  `_boxes_touch` and `_batch_pad` (`ctol + _slack(m)`). A second private helper, `_max_abs(*arrays)`, gives M (the largest
+  |value| over the arrays, via max and -min so no abs copy is made); the plan named only the slack helper, so this is an
+  addition. `_boxes_close` / `_boxes_touch` take M over all four box arrays whole (also in the one-against-many calls, so
+  `_batch_pairs`, `_overlap_count` and `near_duplicate_groups` use one pad per call).
+- `Boundary` gained a `_m` slot (None until first use): `_proximity_grid` sets it from the boundary's vertices (`prox.ax`,
+  `prox.ay`: every vertex starts an edge) once, so the `bd._grids` key `tol + _slack(M)` is deterministic and a cached
+  lookup stays O(1).
+- `1e-14 * 1e8 == 1e-6` exactly in float64, so the floor holds up to and including M = 1e8 (the tests include 1e8).
+- Tests: pad pins by direct calls (the helper, `_batch_pad`, `_boxes_close`, `_boxes_touch` with a gap a few ulp above or
+  below the fixed threshold at M <= 1e8, and a gap between the fixed and the scaled threshold at 1e10 / 1e15; the box
+  coordinates sit on the ulp lattice of M so the gap is exact; `_proximity_grid` through `bd._grids`); a whole-array-M
+  test; far planes with `random_plane(rng, shift=s, kind=k)` (one rng, seed 48, kind drawn per plane, shifts 1e10 / 1e12 /
+  1e15, 12 planes each, a contour above 64 edges) against tests/contour_reference.py with batching off and on; the
+  300-squares timing test (20 columns, 3 mm pitch) at 1e15 and 0. The `_batch_pad` test in test_contour_batching now pins
+  1e14 (1e-14 * 1e14 = 1) and 1e15 (below ctol + 11) instead of 1e12.
+- Mutation check (backup of the file in the scratchpad, restored from it each time): `_proximity_grid` -> `tol + _SLACK_MM`
+  fails 5 tests; `_boxes_close` fixed fails 5; `_boxes_touch` fixed fails 3; `_batch_pad` at 1e-12 fails 4 (3 in
+  test_contour_slack, the updated batching test); `_batch_pad` fixed fails 3. All are caught; the file was restored.
+
+Fixed-slack miss: NOT constructed. On the unmodified v0.10.0 code the RED run failed only the pad pins (26 tests); the six
+far-plane tests (36 planes: 12 per shift at 1e10 / 1e12 / 1e15, batching off and on) and the timing tests passed. That
+agrees with the pre-freeze probe. A short argument for why it is hard: a distance decision that passes needs the vertex
+(rounded to the coordinate lattice) to lie within the edge's box, and the pre-filters compare lattice points with
+monotone rounding, so a pair the reference decides on a distance of at most ctol has boxes that already meet. The CHANGELOG
+should therefore call the change defensive.
+
+Timing (idle machine, numpy 2.5.5, 300 squares, one check_planes call): at 1e15 batched 0.61 s (bound 2.0) and per-item
+4.63 s (bound 12: 2.6x headroom, a little under the 3x guardrail; the bound was not changed); at offset 0 batched 0.08 s and
+per-item 0.18 s.
+
+Gotchas
+- `UV_PROJECT_ENVIRONMENT` was forgotten for one Bash call (the edit script) and uv created a `.venv` (Python 3.15) in the
+  worktree; deleted before staging.
+- The four-file run (test_contour_slack, test_contour_checks, test_contour_core, test_contour_batching): 968 passed, about
+  3.5 min.
