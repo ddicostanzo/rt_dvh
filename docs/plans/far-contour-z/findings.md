@@ -146,3 +146,24 @@ Decisions
 Gotchas
 - The README/CHANGELOG were edited after the full run (wording only: pipes, history phrasing); test_isolation, test_packaging
   and ruff were re-run after, the only tests that read those files.
+
+## review-loop-pass-1
+
+Review round on PR #54 (head 6426eea): `/code-review high` + spec-axis reviewer. Run STUCK: plan bug (Step 2.9 item 3).
+- CR1 (important, plan bug): the z-span guard pools a contour's own `np.mean` with its vertices. The plain mean of
+  identical z can drift several ulps, so a single flat contour far out raises: 7 rows at z = 1e300 (mean 1.49e284 off,
+  vertex span 0) now raises "contours span more than 3000 mm in z"; v0.10.0 skipped it (OUT_OF_GRID). Contradicts
+  decision 6 / README ("alone skips quietly") and the CHANGELOG's "different row counts above about 1.8e19 mm".
+  Confirmed on numpy 2.5.5 / py3.13. The reviewer's 103-row case at 3.774e18 did not reproduce here.
+- CR2 (important): plane z (plain np.mean of contour means) is not bounded by the guard: 47 + 1 squares at
+  1.7730018089969711e19 give a plane gap of 12288 mm (4x the cap; bounded, 3.8 s interpolate / 6.1 s extrude), and
+  57 + 1 at 1.7491392219829592e19 give non-ascending planes (diff -2048; skipped on our grid, the reviewer got
+  "weight must be >= 0"). Same on v0.10.0; contradicts Failure handling ("no exception other than the z-span one").
+- CR3 (important, cost): the scaled slack also slows a single dense far contour: one 4000-edge circle at 1e15 0.04 ->
+  0.35 s here (reviewer: 0.01 -> 0.62 s), 50 dense circles 7.8 s vs 0.13 s (reviewer). Counts unchanged. The user saw
+  only the 300-squares costs.
+- Spec axis: no BLOCKING. W: `_build_grid` spy in test_contour_slack.py:217-224 also counts unpadded crossing grids
+  (spy `_proximity_grid` instead); W: nonzero-count floor aggregated across components (:225); W: offset-0 timing rows
+  cannot detect a change (:265-273); N: README / CHANGELOG should cite #53; N: PR title used the issue number (fixed:
+  now "(#54)").
+- CI on #54: all 7 legs green (ubuntu/windows x 3.13/3.14, lowest-deps, crosscheck, build).
