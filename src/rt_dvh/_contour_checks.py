@@ -12,16 +12,32 @@ in tests/contour_reference.py repeats operation for operation: ``t = clip(((px -
 ``tol * tol``, ``orient`` in the form of the spec. Nothing uses ``hypot`` or a square root for a decision. A spatial
 index only chooses which pairs get that arithmetic (its boxes are padded by the tolerance plus ``_SLACK_MM``, so it
 can only over-include; the proper-crossing grids use unpadded boxes, which the crossing kernel tests itself); the
-arithmetic itself is the same code for small and large inputs.
+arithmetic itself is the same code for small and large inputs, and the batched path calls the same kernels as the
+per-item path.
 
-Switch. ``_BRUTE_FORCE_MAX_EDGES`` is the only brute-force/indexed switch: a primitive builds an index only when the
-edge count of the queried boundary (of both contours, for a pair) exceeds it, read at call time. The caller bounds the
+The batched path keys its grids per plane: an entry's key is ``cell x m + owner rank``, m the number of checked contours
+and the rank the position of the contour in (near-duplicate group, index) order, and the keys are sorted. The entries of
+one cell are then a range, the entries of one owner in a cell are a range, and a near-duplicate group, being a
+contiguous run of ranks, is a range too; so "same owner" and "other groups" are ``searchsorted`` ranges, never a
+per-pair filter. The grid of the proper crossings is unpadded (cells of at least twice ``ctol``). The grid of the
+contact hits, split points and "within ``ctol``" lookups is padded by the batch pad ``ctol + max(_SLACK_MM, 1e-12 * M)``
+(cells of at least twice the pad), M the largest |x| or |y| of the batched edges, so the pad stays above one ulp of the
+coordinates far from the origin (the fixed ``_SLACK_MM`` of the per-item indexes does not, beyond about 1e10 mm). Each
+decision is the same comparison as in the per-item path, so the batched counts equal the per-item counts (the batching
+is count-neutral).
+
+Switch. Three constants decide the path, each read at call time. ``_BRUTE_FORCE_MAX_EDGES`` is the only brute-force/
+indexed switch of the per-item path: a primitive builds an index only when the edge count of the queried boundary (of
+both contours, for a pair) exceeds it. ``_BATCH_MAX_EDGES`` decides which contours are small: a contour with at most
+that many edges is batched per plane, and -1 turns batching off. ``_BATCH_MIN_SMALL`` is the least number of small
+contours a plane needs to batch (the batched path has a fixed setup cost per plane); a plane with fewer takes the
+per-item path. The batched path (``_plane_batched``) takes the self-intersection and overlap tests of the small
+contours, and of every pair with at least one small contour, per plane; a pair of two large contours and the
+proper-crossing and winding tests of a large contour still use the per-item primitives. Any index or cap failure
+(``_NoBatch``: no grid, a key that would not fit, no row height, more than ``_MAX_BATCH_PAIRS`` pairs or
+``_MAX_BATCH_HITS`` split hits) sends the whole plane to the per-item path, with the same counts. The caller bounds the
 extent of what it passes (the entry point skips planes wider than ``_MAX_EXTENT_MM``); a grid is not built for a span
 beyond ``_MAX_GRID_SPAN_MM`` and the brute-force pairs are used instead.
-
-Batching. ``_BATCH_MAX_EDGES`` (-1: off) decides which contours are small; a plane with at least ``_BATCH_MIN_SMALL`` of them
-has its small contours' self-intersection and overlap tests batched per plane (``_plane_batched``), and any index or cap
-failure (``_NoBatch``) sends the whole plane to the per-item path with the same counts.
 
 Every primitive runs under ``np.errstate(all="ignore")``: it never raises or warns on floating-point trouble. No module
 state is mutated after import.

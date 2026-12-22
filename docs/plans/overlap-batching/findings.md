@@ -547,3 +547,33 @@ the group-3 reviewer already checked the prototype builders against criteria 8 a
 r 1 circles with phase `2 pi k / n`, lattice centres `gap x (i mod side, i div side)`, outline lattice offset (19, 19),
 tangent ring at 59, jitter `default_rng(0)` uniform +-0.01 per vertex, plane_tol_mm 0.05. Timed region is one
 `check_planes` call; bounds 2.0 / 1.5 s unchanged; criterion-14 tests untouched. PASS.
+
+## task-07
+
+Docs and release v0.10.0. Files: `src/rt_dvh/_contour_checks.py` (module docstring only, no code), `src/rt_dvh/__init__.py`
+(`__version__ = "0.10.0"`), `README.md` (install line, two Cost sentences), `CHANGELOG.md` ([0.10.0] entry; the file has no
+link references). No test touched; `tests/fixtures` diff empty.
+
+### Docstring
+
+The Exactness paragraph now covers the keyed grids (key = cell x m + owner rank, so owners and near-duplicate groups are
+key ranges; the unpadded grid for crossings, the padded one for contact, split hits and "within ctol") and the scaled pad
+`ctol + max(_SLACK_MM, 1e-12 * M)`, and says the batched counts equal the per-item counts. The Switch paragraph names
+`_BRUTE_FORCE_MAX_EDGES`, `_BATCH_MAX_EDGES` (-1: off) and `_BATCH_MIN_SMALL` and what each decides, plus the `_NoBatch`
+fallback; task-03's "Batching" paragraph is folded into it (nothing said twice). The only name with "BRUTE" is
+`_BRUTE_FORCE_MAX_EDGES` (the docstring has no other).
+
+### README costs (scratch script, one `check_planes` call each, `plane_tol_mm` 0.05, this machine, numpy 2.5.5)
+
+| Workload (one plane) | Runs (s) | v0.10.0 text | batching off (1 run) |
+|---|---|---|---|
+| 1,000 separate 1 mm squares (2 mm pitch) | 0.43 (cold), 0.30, 0.30 | about 0.3 s | 0.65 s |
+| 1,000 edge-sharing 1 mm squares (1 mm pitch) | 0.43, 0.43, 0.42 | about 0.43 s | 4.66 s |
+
+Counts (0, 0, 0) in both. The README keeps the per-item costs for the large-contour and fewer-than-4 cases (4.6 s for the
+edge-sharing lattice per item; 0.5 to 2 ms per contour), and the clustered-edges and sawtooth limits.
+
+### Deviation note
+
+A pair with one small and one large contour is batched (spec decision 3), so the README says only a pair of two large
+contours (or any pair on a plane with fewer than 4 small contours) is checked one by one.
