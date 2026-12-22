@@ -20,8 +20,8 @@ Count-neutral batching of the self-intersection and overlap checks per plane (cl
   grid by `ctol + max(1e-6, 1e-12 * M)` mm (M the largest |coordinate|) and drops early stops, which cannot change an
   existence query. Larger contours, a pair of two large contours and planes with fewer than 4 small contours keep the
   per-item path, and so does a plane that exceeds a cap (more than 1M batched candidate pairs or 1M split hits, a grid
-  that cannot be built or keyed): it falls back whole, silently, with the same counts. `check_plane` keeps its guard
-  and near-duplicate groups.
+  that cannot be built or keyed, a row index with no row height): it falls back whole, silently, with the same
+  counts. `check_plane` keeps its guard and near-duplicate groups.
 - Measured on one plane, one `check_planes` call at `plane_tol_mm` 0.05, v0.9.0 -> v0.10.0: 1,000 edge-sharing 1 mm
   squares 5.0 s -> 0.44 s; 1,000 touching 40-vertex circles 8.8 s -> 0.92 s; an outline of 2,000 edges with 400
   contours inside and 100 tangent 10.8 s -> 0.51 s; 1,000 separate 1 mm squares 0.7 s -> 0.3 s. Exact and jittered
@@ -43,7 +43,8 @@ Count-neutral batching of the self-intersection and overlap checks per plane (cl
 ### Numeric changes
 - None for coordinates within about 1e9 mm of the origin. Beyond that, the self-intersection and overlap checks of
   contours with 65-256 edges now take the batched path, which agrees with the brute-force reference where v0.9.0's
-  index could miss a contact (#48).
+  index could miss a contact (#48). The same holds for a pair of a contour of more than 256 edges and a small one;
+  both apply only on planes with at least 4 contours of at most 256 edges.
 - Every other item changes no dose, volume, metric, skip or warning. The golden corpus is unchanged. The README
   Conventions changes are cost statements.
 

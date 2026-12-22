@@ -225,7 +225,9 @@ Per contour, self-intersection costs 0.5-2 ms; per touching pair, overlap costs 
     path, which agrees with the brute-force reference where v0.9.0's index could miss a contact (#48)". The far-plane
     proof (criterion 2) uses contours of at most 64 edges, so every per-item part of it (near-duplicate grouping)
     is brute force and the reference is a valid oracle. #48 gets a comment on the per-item indexes' fixed slack
-    (user: note it there, not fixed here).
+    (user: note it there, not fixed here). Amended at the PR #51 review: the CHANGELOG keeps that text and adds that the
+    same holds for a pair of a contour of more than 256 edges and a small one, and that both apply only on planes with
+    at least 4 small contours (decision 3: such pairs are batched; v0.9.0 ran them through the large contour's index).
 
 ## Shared terms
 

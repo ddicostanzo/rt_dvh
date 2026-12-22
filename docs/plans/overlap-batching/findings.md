@@ -577,3 +577,15 @@ edge-sharing lattice per item; 0.5 to 2 ms per contour), and the clustered-edges
 
 A pair with one small and one large contour is batched (spec decision 3), so the README says only a pair of two large
 contours (or any pair on a plane with fewer than 4 small contours) is checked one by one.
+
+## review-loop-pass-1
+
+One review round on PR #51: `/code-review` (high): no important findings. Spec-axis and integration review (fresh
+Opus): PASS, no BLOCKING; 400 more adversarial planes x 5 configurations: 0 differences; CI green on fdc073d.
+- WARNING 1 (fixed, outward): #48 had no comment on the per-item indexes' fixed slack; posted.
+- WARNING 2 (fixed, trivial): the Numeric changes text (decision 11, kept verbatim) did not cover a pair of a contour
+  of more than 256 edges and a small one, which is now batched on planes with at least 4 small contours; one sentence
+  added after the verbatim text, and spec decision 11 notes the amendment.
+- NOTE 4 (fixed, trivial): the CHANGELOG fallback list now names a row index with no row height.
+- Deferred findings of all wave reviews and this round: issue #52 (`hardening`).
+No BLOCKING fix was made, so no verification pass is needed.
