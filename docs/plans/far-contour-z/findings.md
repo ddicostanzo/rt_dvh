@@ -123,3 +123,26 @@ shift; slack/checks/core/batching/isolation 1036 passed.
   at 1.33 (0.37 -> 0.50 s); worst remaining headroom 60-63 % of the criterion-8 bounds. Acceptable; a running per-row
   maximum would remove it.
 - N2: version, README and CHANGELOG are task-03's scope.
+
+## task-03
+
+Files changed: README.md (Contour extent row: z rule, finite z never raises the finite-z error, known frame-spacing limit;
+Cost sentences of the Self-intersecting and Overlapping rows; install line v0.11.0), CHANGELOG.md ([0.11.0] with Fixed /
+Changed / Tests / Numeric changes / Follow-ups; [0.9.0] and [0.10.0] untouched), src/rt_dvh/__init__.py (`__version__`
+0.11.0). No test or other src file touched.
+
+Verification (Python 3.13.4, numpy 2.5.5, venv D:/DevCache/venvs/rt_dvh-far-z-task-03, `uv sync --locked --extra dev -p 3.13`;
+rt_dvh.__file__ in the worktree): `DVH_GOLDEN_EXACT=1` golden 18 passed; `git diff --stat feat/far-contour-z -- tests/fixtures`
+empty; ruff clean; test_isolation + test_packaging 70 passed; `uv lock --check` ok; full suite 2433 passed, 2 skipped in 433 s,
+no timed test failed.
+
+Decisions
+- The README says "nothing changes below 1e6 mm" (the brief said 1e8): between 1e6 and 1e8 mm the batched pad shrinks to
+  the fixed slack (spec decision 7), so 1e8 holds only for the per-item pads.
+- The README Cost sentence avoids a literal `|` in the table row (a Markdown cell split): "largest absolute x or y coordinate".
+- Measured costs quoted (0.6 s / 4.6 s at 1e15, 0.08 s / 0.18 s at 0) are task-02's figures; no fixed-slack miss was found,
+  so the CHANGELOG calls decision 7 defensive.
+
+Gotchas
+- The README/CHANGELOG were edited after the full run (wording only: pipes, history phrasing); test_isolation, test_packaging
+  and ruff were re-run after, the only tests that read those files.
