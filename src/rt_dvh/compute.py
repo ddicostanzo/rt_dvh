@@ -52,8 +52,12 @@ overlap without nesting). They only report, so no number changes. The geometry w
 ``PARTIAL_GRID_COVERAGE`` and ``METRICS_WITHOUT_VALUE``, in ``DVHResult.warnings``, ``DVHSkip.warnings`` (every skip
 after the planes are grouped) and ``MetricParseError.warnings``; each is present only when its count is above 0.
 
-Two input guards run before the planes are grouped: a contour array that is not 2-D with at least 3 columns raises
-``TypeError``, and a non-finite z (or a contour whose mean z is not finite) raises ``ValueError``.
+Three input guards run before the planes are grouped: a contour array that is not 2-D with at least 3 columns raises
+``TypeError``, a non-finite z raises ``ValueError`` (``"contour coordinates must be finite"``), and contours whose z
+span (every vertex z and every per-contour mean z of the contours of 3 or more rows) exceeds 3000 mm raise
+``ValueError`` (``"contours span more than 3000 mm in z"``). The work grows with the z span, so the last guard bounds
+it; it never skips. The means are overflow-safe (``_safe_mean``), so a finite z always gives a finite contour and plane
+z, however large.
 """
 from __future__ import annotations
 
@@ -72,6 +76,7 @@ from rt_dvh._contour_checks import check_planes as _check_planes
 from rt_dvh.accumulator import DoseAccumulator
 from rt_dvh.constants import (
     _MAX_EXTENT_MM,
+    _MAX_Z_EXTENT_MM,
     _MIN_SAMPLE_MM,
     _ON_PLANE_TOL_MM,
     DEFAULT_BIN_WIDTH_CGY,
@@ -437,6 +442,21 @@ class _ColumnSampler:
         return out
 
 
+def _safe_mean(x: np.ndarray) -> float:
+    """Mean of a 1-D array of finite floats, finite however large the values.
+
+    The plain ``np.mean`` when it is finite (so every input that worked before keeps its bytes). Otherwise (the sum
+    overflowed) the sum of the scaled terms ``x / n``, clipped to ``[x.min(), x.max()]``: the scaled sum can itself
+    round to inf (``[MAX] * 3``) or drift outside the range, and the mean lies inside it mathematically. Quiet: no
+    ``RuntimeWarning``. The result is always finite for finite ``x``.
+    """
+    with np.errstate(over="ignore", invalid="ignore"):
+        mean = np.mean(x)
+        if not np.isfinite(mean):
+            mean = np.clip(np.sum(x / x.size), x.min(), x.max())
+    return float(mean)
+
+
 def _group_planes(contours: list[np.ndarray], tol_mm: float) -> list[list[np.ndarray]]:
     """Group contours into planes, in ascending z.
 
@@ -444,7 +464,7 @@ def _group_planes(contours: list[np.ndarray], tol_mm: float) -> list[list[np.nda
     first contour of the current plane, so no plane spans more than ``tol_mm`` (a chain of small gaps does not merge
     into one plane). Within a plane the contours keep their input order.
     """
-    zs = [float(c[:, 2].mean()) for c in contours]
+    zs = [_safe_mean(c[:, 2]) for c in contours]
     order = sorted(range(len(contours)), key=zs.__getitem__)
     groups: list[list[int]] = [[order[0]]]
     for i in order[1:]:
@@ -729,8 +749,11 @@ def compute_dvh(
         On an invalid parameter (checked before any contour is read; ``z_sampling`` before ``shape``), contours
         spanning more than ``_MAX_EXTENT_MM`` (1000 mm) in x or y or with non-finite x or y (not raised when the
         slab thickness cannot be decided and the structure is skipped with ``NO_SLAB_THICKNESS``), a non-finite z in
-        any contour of 3 or more points or a contour whose mean z is not finite (``"contour coordinates must be
-        finite"``, raised before the planes are grouped, so it never skips), or a sampled dose above ``max_dose_cgy``.
+        any contour of 3 or more points (``"contour coordinates must be finite"``), contours spanning more than
+        ``_MAX_Z_EXTENT_MM`` (3000 mm) in z, measured over every vertex z and every per-contour mean z
+        (``"contours span more than 3000 mm in z"``; both are raised before the planes are grouped, so they never
+        skip, and the z span is checked after the finite-z guard and before any x or y check), or a sampled dose above
+        ``max_dose_cgy``. A finite z never raises the finite-z error however large: the means are overflow-safe.
     TypeError
         When ``contours`` is neither a ``ContourSet`` nor a non-mapping iterable of arrays, or when a contour of 3 or
         more points is not a 2-D array with at least 3 columns.
@@ -760,16 +783,26 @@ def compute_dvh(
     # every contour is shape-checked before any is read for z, so the verdict does not depend on the order
     if any(c.ndim != 2 or c.shape[1] < 3 for c in contours):
         raise TypeError("contours must be a ContourSet or a sequence of (N, 3) arrays")
-    with np.errstate(over="ignore", invalid="ignore"):  # a huge z overflows its mean to inf: caught, not warned about
-        z_ok = all(np.isfinite(c[:, 2]).all() and np.isfinite(c[:, 2].mean()) for c in contours)
-    if not z_ok:  # a NaN z would break the plane grouping and the slab thickness, so no skip is decided on it
+    if not all(np.isfinite(c[:, 2]).all() for c in contours):  # a NaN z would break the grouping and the slab thickness
         raise ValueError("contour coordinates must be finite")
+    # z span: every vertex z and every per-contour mean (the plain mean of identical values can round away from them).
+    # The work grows with the span, so a span above the cap raises, never skips; max - min overflows to inf (quietly)
+    # for z near +-1.7e308, which counts as above the cap.
+    z_lo = z_hi = None
+    for c in contours:
+        mean = _safe_mean(c[:, 2])
+        lo, hi = min(float(c[:, 2].min()), mean), max(float(c[:, 2].max()), mean)
+        z_lo, z_hi = (lo, hi) if z_lo is None else (min(z_lo, lo), max(z_hi, hi))
+    with np.errstate(over="ignore"):
+        z_span = np.float64(z_hi) - np.float64(z_lo)
+    if not z_span <= _MAX_Z_EXTENT_MM:
+        raise ValueError(f"contours span more than {_MAX_Z_EXTENT_MM:g} mm in z")
 
     planes = _group_planes(contours, plane_tol_mm)
     warnings: list[DVHWarning] = []
     if (duplicates := _count_duplicates(planes)):  # warn only: the fill below is unchanged
         warnings.append(DVHWarning(WarningCode.DUPLICATE_CONTOURS, count=duplicates))
-    zs = np.array([np.mean([c[:, 2].mean() for c in plane]) for plane in planes])
+    zs = np.array([_safe_mean(np.array([_safe_mean(c[:, 2]) for c in plane])) for plane in planes])
     frame_spacing = float(np.median(np.diff(grid.z))) if len(grid.z) > 1 else None
     legacy = z_sampling == "plane" and shape == "extrude"
     thickness = _slab_thickness(zs, frame_spacing, cap_at_median=legacy)
