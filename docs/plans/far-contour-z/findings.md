@@ -47,3 +47,18 @@ Gotchas
 - `UV_PROJECT_ENVIRONMENT` does not persist between Bash tool calls: export it in every call or `uv run` creates a
   `.venv` (Python 3.15) in the worktree; delete it if it appears.
 - The exact-3000 span test (a DVHResult) is green before the change too; only its nextafter raise side is RED.
+
+## review-group-1
+
+Wave review of task-01 (5582552..4b8b9f3), fresh Opus reviewer: PASS, no BLOCKING or WARNING.
+Checked: `_safe_mean` finite on 200k near-MAX fuzz arrays (n 1-39, plus n up to 4097 with mixed signs) and hex-identical
+to the old per-plane mean on 20k seeded cases (k up to 300, magnitudes up to 1e300); golden EXACT passes; span guard
+covers every z mean in src; spies are live; order matches decision 4; `_locate` test not vacuous; only the `huge-mean`
+entry was removed from tests/test_compute_input_guards.py, replaced by two tests; RED on old src 444 failed / 33 passed
+(the 33 are intended regression tests), the hang-prone drift test times out on old code; full suite 2367 passed.
+NOTEs (deferred to task-03 or the review round):
+- N1: README.md:81 and CHANGELOG still state the v0.9.0 raise; task-03 covers the reversal, the outlying-plane raise and
+  the same-z far-out raise.
+- N2: tests/test_far_z.py:142 `assert isinstance(res, (DVHResult, DVHSkip))` cannot fail; pin the expected outcome.
+- N3: the session venv D:/DevCache/venvs/rt_dvh-far-contour-z is Python 3.15.2 (numpy 2.5.5); golden regeneration rules
+  want 3.13, the byte check is numpy-bound. task-03 runs golden EXACT with `-p 3.13`.
