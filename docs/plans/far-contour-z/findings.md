@@ -105,3 +105,21 @@ Gotchas
   worktree; deleted before staging.
 - The four-file run (test_contour_slack, test_contour_checks, test_contour_core, test_contour_batching): 968 passed, about
   3.5 min.
+
+## review-group-2
+
+Wave review of task-02 (34bc6e7..b03a56e), fresh Opus reviewer: PASS, no BLOCKING.
+Checked: pads bit-identical to v0.10.0 for M <= 1e8 (per-item) and M <= 1e6 (batched); `bd._grids` key deterministic;
+`_max_abs` never sees non-finite input on the check_planes path (normalise drops it), and probes at -1e15, +-1.7e308,
+1e300 and +-MAX match the reference with warnings as errors; the plan's four mutants are caught; spies live; floors per
+shift; slack/checks/core/batching/isolation 1036 passed.
+- W1: mutants that drop negative coordinates from M (`_max_abs` without `-a.min()`, or `_proximity_grid` from `prox.ax`
+  only) survive tests/test_contour_slack.py: every far pin is at +m with x and y both far. Code is correct (negative
+  probes pass); the tests are weaker. Fix: pins at -m, a y-only far square for `_proximity_grid`, `_max_abs` unit tests.
+- W2: criterion 4 per-item 1e15 re-measured 4.23-4.64 s vs 12 s (2.6-2.8x), batched 0.65-0.87 s vs 2.0 s; under the
+  spec's 3x guardrail on a noisy machine. Bounds are a user decision (orchestrator may not loosen them); the suite's other
+  timing tests are single-shot too. Flake risk on a loaded Windows CI leg.
+- N1: `_max_abs` adds about 12 us per pre-filter call; end-to-end A/B ratios 0.89-1.12 except 1000 batched unit squares
+  at 1.33 (0.37 -> 0.50 s); worst remaining headroom 60-63 % of the criterion-8 bounds. Acceptable; a running per-row
+  maximum would remove it.
+- N2: version, README and CHANGELOG are task-03's scope.
