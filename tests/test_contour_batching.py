@@ -709,11 +709,20 @@ def _far(xs):
     return max(float(np.abs(c[:, :2]).max()) for c in xs) >= 1e11
 
 
+# The module's settings as shipped, read at import (before any test patches them): the cached baseline is built under
+# these whatever the first caller has patched, so it does not depend on test order.
+_SHIPPED_SETTINGS = {name: getattr(cc, name) for name in (
+    "_BRUTE_FORCE_MAX_EDGES", "_CHUNK_PAIRS", "_CHUNK_POINTS", "_FIRST_CHUNK_POINTS", "_MAX_GRID_SPAN_MM", "_BATCH_MIN_SMALL",
+    "_BATCH_POINTS", "_MAX_BATCH_PAIRS", "_MAX_BATCH_HITS")}
+
+
 @functools.cache
 def _near_cases():
     rng = np.random.default_rng(NEAR_SEED)
     out = []
     with pytest.MonkeyPatch.context() as mp:
+        for name, value in _SHIPPED_SETTINGS.items():
+            mp.setattr(cc, name, value)
         mp.setattr(cc, "_BATCH_MAX_EDGES", -1)
         pair_calls = spy(mp, "overlap_pair")
         for i in range(N_NEAR):

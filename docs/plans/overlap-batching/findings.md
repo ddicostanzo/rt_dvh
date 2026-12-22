@@ -480,3 +480,15 @@ skipped, 314 s (task-04: 1860 passed, 269 s; this run had `test_large_box_stream
   searched for.
 - The reference is only compared on planes whose contours all have at most 60 vertices; the outline kind (100-400 vertex
   outline) is therefore compared against batching off only.
+
+## review-group-5
+
+Wave review (fresh Opus) of task-05: PASS, no BLOCKING or WARNING. Mutants caught: hits cap off, pairs cap off,
+winding probe dropped, slicing off; tests pass in a shuffled order. NOTEs:
+- Fixed (trivial, `fix(review)`): the cached baseline (`_near_cases`) was built under whatever settings its first caller
+  had patched (e.g. the slicing test's chunk 24). It is now built under the module's settings as shipped, captured at
+  import, so it does not depend on test order. The slicing test run cold alone and the whole file pass.
+- Deferred: at `_BATCH_POINTS = 7` every slice holds one pair (multi-pair slices are pinned by task-03's test at points
+  40); the caps test's candidate count comes from the same per-item `_overlap_count` (consistent by construction);
+  run time about 46-50 s against the 60 s bound; circle kinds draw 5-89 vertices (as the prototype); the far test
+  alone does not pin the scaled pad (`_batch_pad`'s unit test does).
