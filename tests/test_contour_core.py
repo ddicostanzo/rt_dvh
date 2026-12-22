@@ -133,7 +133,8 @@ def test_count_duplicates_stays_in_compute():
     assert not hasattr(cc, "_count_duplicates")
 
 
-def test_the_switch_is_one_module_constant_and_the_only_one():
+def test_the_brute_force_switch_is_one_module_constant_and_the_only_one():
+    """``_BRUTE_FORCE_MAX_EDGES`` is the only brute-force switch (the batching constants switch another path)."""
     assert isinstance(cc._BRUTE_FORCE_MAX_EDGES, int) and cc._BRUTE_FORCE_MAX_EDGES >= 32
     names = [n for n in vars(cc) if "BRUTE" in n.upper()]
     assert names == ["_BRUTE_FORCE_MAX_EDGES"]

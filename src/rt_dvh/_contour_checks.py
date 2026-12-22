@@ -12,10 +12,30 @@ in tests/contour_reference.py repeats operation for operation: ``t = clip(((px -
 ``tol * tol``, ``orient`` in the form of the spec. Nothing uses ``hypot`` or a square root for a decision. A spatial
 index only chooses which pairs get that arithmetic (its boxes are padded by the tolerance plus ``_SLACK_MM``, so it
 can only over-include; the proper-crossing grids use unpadded boxes, which the crossing kernel tests itself); the
-arithmetic itself is the same code for small and large inputs.
+arithmetic itself is the same code for small and large inputs, and the batched path calls the same kernels as the
+per-item path.
 
-Switch. ``_BRUTE_FORCE_MAX_EDGES`` is the only brute-force/indexed switch: a primitive builds an index only when the
-edge count of the queried boundary (of both contours, for a pair) exceeds it, read at call time. The caller bounds the
+The batched path keys its grids per plane: an entry's key is ``cell x m + owner rank``, m the number of checked contours
+and the rank the position of the contour in (near-duplicate group, index) order, and the keys are sorted. The entries of
+one cell are then a range, the entries of one owner in a cell are a range, and a near-duplicate group, being a
+contiguous run of ranks, is a range too; so "same owner" and "other groups" are ``searchsorted`` ranges, never a
+per-pair filter. The grid of the proper crossings is unpadded (cells of at least twice ``ctol``). The grid of the
+contact hits, split points and "within ``ctol``" lookups is padded by the batch pad ``ctol + max(_SLACK_MM, 1e-12 * M)``
+(cells of at least twice the pad), M the largest |x| or |y| of the batched edges, so the pad stays above one ulp of the
+coordinates far from the origin (the fixed ``_SLACK_MM`` of the per-item indexes does not, beyond about 1e10 mm). Each
+decision is the same comparison as in the per-item path, so the batched counts equal the per-item counts (the batching
+is count-neutral).
+
+Switch. Three constants decide the path, each read at call time. ``_BRUTE_FORCE_MAX_EDGES`` is the only brute-force/
+indexed switch of the per-item path: a primitive builds an index only when the edge count of the queried boundary (of
+both contours, for a pair) exceeds it. ``_BATCH_MAX_EDGES`` decides which contours are small: a contour with at most
+that many edges is batched per plane, and -1 turns batching off. ``_BATCH_MIN_SMALL`` is the least number of small
+contours a plane needs to batch (the batched path has a fixed setup cost per plane); a plane with fewer takes the
+per-item path. The batched path (``_plane_batched``) takes the self-intersection and overlap tests of the small
+contours, and of every pair with at least one small contour, per plane; a pair of two large contours and the
+proper-crossing and winding tests of a large contour still use the per-item primitives. Any index or cap failure
+(``_NoBatch``: no grid, a key that would not fit, no row height, more than ``_MAX_BATCH_PAIRS`` pairs or
+``_MAX_BATCH_HITS`` split hits) sends the whole plane to the per-item path, with the same counts. The caller bounds the
 extent of what it passes (the entry point skips planes wider than ``_MAX_EXTENT_MM``); a grid is not built for a span
 beyond ``_MAX_GRID_SPAN_MM`` and the brute-force pairs are used instead.
 
@@ -41,6 +61,11 @@ _MAX_ROWS = 4_000_000  # cap on the rows of the ray-casting row index
 _PROBE_CHUNK_EDGES = 8192  # edges per step of the winding fallback; the steps are strided so a loop is met early
 _SLACK_MM = 1e-6  # added to every tolerance that pads a box or sizes a cell: only over-includes candidates
 _CT2 = _CONTACT_TOL_MM * _CONTACT_TOL_MM  # squared contact tolerance, computed once
+_BATCH_MAX_EDGES = 256  # edges; a contour with at most this many is small and takes the batched plane path (-1: off)
+_BATCH_MIN_SMALL = 4  # a plane batches only with at least this many small contours (else the per-item path)
+_BATCH_POINTS = 1 << 20  # contact sample points classified per step of the batched path (a single pair may exceed it)
+_MAX_BATCH_PAIRS = 1 << 20  # more batched candidate pairs than this: the whole plane takes the per-item path
+_MAX_BATCH_HITS = 1 << 20  # more split hits than this: the whole plane takes the per-item path
 
 
 def _quiet(fn):
@@ -330,12 +355,17 @@ def _self_pairs(g: _Grid):
     yield from _expand(g.ids[nz], nz + 1, cnt[nz], g.ids)
 
 
-def _point_lookup(g: _Grid, px, py):
-    """Points inside the grid frame that share a cell with at least one box: ``(point index, first entry, count)``."""
+def _point_cells(g: _Grid, px, py):
+    """Points inside the grid frame: ``(point index, cell key)``."""
     fx = np.floor((px - g.ox) / g.cell)
     fy = np.floor((py - g.oy) / g.cell)
     sel = np.flatnonzero((fx >= 0) & (fx < g.ncx) & (fy >= 0) & (fy < g.ncy))
-    key = fy[sel].astype(np.int64) * g.ncx + fx[sel].astype(np.int64)
+    return sel, fy[sel].astype(np.int64) * g.ncx + fx[sel].astype(np.int64)
+
+
+def _point_lookup(g: _Grid, px, py):
+    """Points inside the grid frame that share a cell with at least one box: ``(point index, first entry, count)``."""
+    sel, key = _point_cells(g, px, py)
     left = np.searchsorted(g.keys, key, side="left")
     cnt = np.searchsorted(g.keys, key, side="right") - left
     has = cnt > 0
@@ -427,13 +457,16 @@ def contact_between(x1, x2) -> bool:
     return within_any(b1.xy, b2, _CONTACT_TOL_MM) or within_any(b2.xy, b1, _CONTACT_TOL_MM)
 
 
-def _crossing_any(e1: _Edges, i, e2: _Edges, j) -> bool:
-    """Some pair (edge i of e1, edge j of e2) crosses properly.
+def _crossing_mask(e1: _Edges, i, e2: _Edges, j) -> np.ndarray:
+    """Per pair (edge ``i[k]`` of e1, edge ``j[k]`` of e2): the two cross properly (one bool per pair).
 
     Proper: the closed, unpadded boxes of the two segments meet (raw float coordinates; every crossing in exact
     arithmetic satisfies it, and it stops ``orient`` noise from crossing far-apart collinear segments), the orient
-    signs are strictly opposite both ways, and the segments are not in contact.
+    signs are strictly opposite both ways, and the segments are not in contact. The pairs are filtered step by step,
+    so the later tests run only on the survivors, and the result is scattered back into a full-length array. ``e1``
+    and ``e2`` may be the same object (self-crossing) or hold the edges of several contours (the batched path).
     """
+    out = np.zeros(len(i), dtype=bool)
     ax, ay, bx, by = e1.ax[i], e1.ay[i], e1.bx[i], e1.by[i]
     cx, cy, dx, dy = e2.ax[j], e2.ay[j], e2.bx[j], e2.by[j]
     keep = (
@@ -441,26 +474,35 @@ def _crossing_any(e1: _Edges, i, e2: _Edges, j) -> bool:
         & (np.minimum(ay, by) <= np.maximum(cy, dy)) & (np.minimum(cy, dy) <= np.maximum(ay, by))
     )
     if not keep.any():
-        return False
+        return out
+    pos = np.flatnonzero(keep)
     i, j = i[keep], j[keep]
     ax, ay, bx, by, cx, cy, dx, dy = (v[keep] for v in (ax, ay, bx, by, cx, cy, dx, dy))
     abx, aby = e1.abx[i], e1.aby[i]
     keep = np.sign(abx * (cy - ay) - aby * (cx - ax)) * np.sign(abx * (dy - ay) - aby * (dx - ax)) < 0
     if not keep.any():
-        return False
+        return out
+    pos = pos[keep]
     i, j = i[keep], j[keep]
     ax, ay, bx, by, cx, cy, dx, dy = (v[keep] for v in (ax, ay, bx, by, cx, cy, dx, dy))
     cdx, cdy = e2.abx[j], e2.aby[j]
     keep = np.sign(cdx * (ay - cy) - cdy * (ax - cx)) * np.sign(cdx * (by - cy) - cdy * (bx - cx)) < 0
     if not keep.any():
-        return False
+        return out
+    pos = pos[keep]
     i, j = i[keep], j[keep]
     ax, ay, bx, by, cx, cy, dx, dy = (v[keep] for v in (ax, ay, bx, by, cx, cy, dx, dy))
     near = np.minimum(
         np.minimum(_d2_gather(ax, ay, e2, j), _d2_gather(bx, by, e2, j)),
         np.minimum(_d2_gather(cx, cy, e1, i), _d2_gather(dx, dy, e1, i)),
     )
-    return bool((~(near <= _CT2)).any())  # not a contact, as the spec words it (NaN is not a contact)
+    out[pos] = ~(near <= _CT2)  # not a contact, as the spec words it (NaN is not a contact)
+    return out
+
+
+def _crossing_any(e1: _Edges, i, e2: _Edges, j) -> bool:
+    """Some pair (edge i of e1, edge j of e2) crosses properly: ``_crossing_mask`` reduced with ``any``."""
+    return bool(_crossing_mask(e1, i, e2, j).any())
 
 
 @_quiet
@@ -561,6 +603,18 @@ def _row_chunks(bd: Boundary, px, py):
     yield from _expand(sel[has], left[has], cnt[has], r.eids)
 
 
+def _ray_sides(x, y, e: _Edges, E):
+    """Per pair (point ``(x[k], y[k])``, edge ``E[k]`` of ``e``): the edge crosses the +x ray going up, going down.
+
+    Two bool arrays ``(up, down)``. Half-open in y (an edge counts when its lower end is at or below y and its upper
+    end above it), and the point must be strictly left of the edge by ``o``; a horizontal edge never counts. ``e`` may
+    hold the edges of several contours, ``E`` then holds ids of the point's own contour.
+    """
+    ay, by = e.ay[E], e.by[E]
+    o = e.abx[E] * (y - ay) - e.aby[E] * (x - e.ax[E])
+    return (ay <= y) & (y < by) & (o > 0), (by <= y) & (y < ay) & (o < 0)
+
+
 def _ray_counts(pts: np.ndarray, bd: Boundary):
     """(winding, crossings) of each point: signed and plain counts of edges crossing the ray to +x (half-open in y)."""
     px, py = np.ascontiguousarray(pts[:, 0]), np.ascontiguousarray(pts[:, 1])
@@ -568,11 +622,8 @@ def _ray_counts(pts: np.ndarray, bd: Boundary):
     wind, cross = np.zeros(m, dtype=np.int64), np.zeros(m, dtype=np.int64)
     e = bd.edges
     for P, E in _row_chunks(bd, px, py):
-        x, y = px[P], py[P]
-        ay, by = e.ay[E], e.by[E]
-        o = e.abx[E] * (y - ay) - e.aby[E] * (x - e.ax[E])
-        up = P[(ay <= y) & (y < by) & (o > 0)]
-        down = P[(by <= y) & (y < ay) & (o < 0)]
+        up, down = _ray_sides(px[P], py[P], e, E)
+        up, down = P[up], P[down]
         lo = int(P[0])
         width = int(P[-1]) - lo + 1
         n_up = np.bincount(up - lo, minlength=width)
@@ -641,6 +692,46 @@ def inside_and_outside(pts, xy) -> tuple[bool, bool]:
 # --- contact sample points -----------------------------------------------------------------------------------------
 
 
+def _piece_midpoints(e: _Edges, hit_e, hit_t, hit_k=None):
+    """Midpoints of the pieces that the split hits cut each edge into: ``(points, k)`` with ``points`` ``(n, 2)``.
+
+    A hit is an edge id ``hit_e[k]`` of ``e`` and a clamped projection parameter ``hit_t[k]``. The parameters of an
+    edge are its hits plus ``0`` and ``1``, sorted and de-duplicated, and each pair of consecutive distinct parameters
+    gives the midpoint ``a + mid * ab`` with ``mid = (t0 + t1) / 2``. Hits are grouped per edge; with ``hit_k`` (an
+    int array, one owner key per hit, e.g. the pair of a batched call) they are grouped per (key, edge) and ``k`` is
+    the key of each point, else ``k`` is ``None``. The points come ordered by (key, edge, parameter). There is at
+    least one hit.
+    """
+    if hit_k is None:
+        used = np.unique(hit_e)
+        all_e = np.concatenate([hit_e, used, used])
+        all_t = np.concatenate([hit_t, np.zeros(len(used)), np.ones(len(used))])
+        order = np.lexsort((all_t, all_e))
+        all_e, all_t = all_e[order], all_t[order]
+        first = np.ones(len(all_e), dtype=bool)
+        first[1:] = (all_e[1:] != all_e[:-1]) | (all_t[1:] != all_t[:-1])
+        all_e, all_t = all_e[first], all_t[first]
+        same = all_e[1:] == all_e[:-1]
+        kk = None
+    else:
+        base = e.n + 1
+        key = np.unique(hit_k * base + hit_e)
+        uk, ue = key // base, key % base
+        all_k = np.concatenate([hit_k, uk, uk])
+        all_e = np.concatenate([hit_e, ue, ue])
+        all_t = np.concatenate([hit_t, np.zeros(len(uk)), np.ones(len(uk))])
+        order = np.lexsort((all_t, all_e, all_k))
+        all_k, all_e, all_t = all_k[order], all_e[order], all_t[order]
+        first = np.ones(len(all_k), dtype=bool)
+        first[1:] = (all_k[1:] != all_k[:-1]) | (all_e[1:] != all_e[:-1]) | (all_t[1:] != all_t[:-1])
+        all_k, all_e, all_t = all_k[first], all_e[first], all_t[first]
+        same = (all_k[1:] == all_k[:-1]) & (all_e[1:] == all_e[:-1])
+        kk = all_k[1:][same]
+    ek = all_e[1:][same]
+    mid = ((all_t[:-1] + all_t[1:]) / 2)[same]
+    return np.column_stack([e.ax[ek] + mid * e.abx[ek], e.ay[ek] + mid * e.aby[ek]]), kk
+
+
 @_quiet
 def split_points(x, other) -> np.ndarray:
     """Contact sample points of ``x`` against ``other``: x's sample points, plus the midpoints of the pieces of each
@@ -665,19 +756,7 @@ def split_points(x, other) -> np.ndarray:
         params.append(_t_gather(vx[P[on]], vy[P[on]], e, E[on]))
     if not edge_ids or sum(len(a) for a in edge_ids) == 0:
         return samples
-    hit_e, hit_t = np.concatenate(edge_ids), np.concatenate(params)
-    used = np.unique(hit_e)
-    all_e = np.concatenate([hit_e, used, used])
-    all_t = np.concatenate([hit_t, np.zeros(len(used)), np.ones(len(used))])
-    order = np.lexsort((all_t, all_e))
-    all_e, all_t = all_e[order], all_t[order]
-    first = np.ones(len(all_e), dtype=bool)
-    first[1:] = (all_e[1:] != all_e[:-1]) | (all_t[1:] != all_t[:-1])
-    all_e, all_t = all_e[first], all_t[first]
-    same = all_e[1:] == all_e[:-1]
-    ek = all_e[1:][same]
-    mid = ((all_t[:-1] + all_t[1:]) / 2)[same]
-    extra = np.column_stack([e.ax[ek] + mid * e.abx[ek], e.ay[ek] + mid * e.aby[ek]])
+    extra, _ = _piece_midpoints(e, np.concatenate(edge_ids), np.concatenate(params))
     return np.vstack([samples, extra])
 
 
@@ -888,6 +967,19 @@ def _as_boundary(x) -> Boundary:
     return x.bd if isinstance(x, Checked) else _boundary(x)
 
 
+def _edge_probes(e: _Edges, idx) -> np.ndarray:
+    """The winding-fallback probes of edges ``idx`` of ``e`` (all of non-zero length): an ``(2k, 2)`` array.
+
+    Rows ``0..k-1`` sit at each edge midpoint plus ``2 * ctol`` along the unit normal ``(-aby, abx) / sqrt(l2)``,
+    rows ``k..2k-1`` minus it, in the order of ``idx`` (so a caller that knows the owner of each edge repeats its
+    owner ids twice). ``e`` may hold the edges of several contours.
+    """
+    root = np.sqrt(e.l2[idx])
+    normal = np.column_stack([-e.aby[idx], e.abx[idx]]) / root[:, None]
+    mid = np.column_stack([(e.ax[idx] + e.bx[idx]) / 2, (e.ay[idx] + e.by[idx]) / 2])
+    return np.vstack([mid + 2 * _CONTACT_TOL_MM * normal, mid - 2 * _CONTACT_TOL_MM * normal])
+
+
 @_quiet
 def winding_fallback(x) -> bool:
     """Winding-number test: the non-zero windings at the edge probes are not all one s in {+1, -1}.
@@ -903,11 +995,7 @@ def winding_fallback(x) -> bool:
     steps = max(1, -(-len(ok) // _PROBE_CHUNK_EDGES))
     seen: set[int] = set()
     for c in range(steps):
-        idx = ok[c::steps]
-        root = np.sqrt(e.l2[idx])
-        normal = np.column_stack([-e.aby[idx], e.abx[idx]]) / root[:, None]
-        mid = np.column_stack([(e.ax[idx] + e.bx[idx]) / 2, (e.ay[idx] + e.by[idx]) / 2])
-        probes = np.vstack([mid + 2 * _CONTACT_TOL_MM * normal, mid - 2 * _CONTACT_TOL_MM * normal])
+        probes = _edge_probes(e, ok[c::steps])
         probes = probes[~within_mask(probes, bd, _CONTACT_TOL_MM)]
         w = winding_numbers(probes, bd)
         seen |= set(np.unique(w[w != 0]).tolist())
@@ -979,6 +1067,420 @@ def _overlap_count(items: list[Checked], labels: list[int]) -> int:
     return total
 
 
+# --- the batched plane path (#47) ---------------------------------------------------------------------------------------
+#
+# Small contours (at most ``_BATCH_MAX_EDGES`` edges) of a plane with at least ``_BATCH_MIN_SMALL`` of them get their
+# proper-crossing, winding and pair tests batched per plane. The edges of the plane sit in one ``_Edges``; two grids over
+# their boxes (unpadded, and padded by ``_batch_pad``) and a row index are keyed by owner, so a lookup asks for one
+# contour's edges or for every edge of the other near-duplicate groups. Every candidate stream goes through ``_expand``
+# and every decision through the shared kernels (``_crossing_mask``, ``_d2_gather``, ``_t_gather``, ``_ray_sides``,
+# ``_edge_probes``, ``_piece_midpoints``). A grid or cap that cannot serve the plane raises ``_NoBatch`` before any
+# per-item work, and ``_plane_counts`` then runs the per-item path for the whole plane (same counts).
+
+
+class _NoBatch(Exception):
+    """The batched path cannot (or may not) run on this plane: the caller takes the per-item path."""
+
+
+def _batch_pad(m: float) -> float:
+    """Padding of the batched boxes: ``ctol`` plus the larger of ``_SLACK_MM`` and ``1e-12 * m`` (m: largest |coordinate|)."""
+    return _CONTACT_TOL_MM + max(_SLACK_MM, 1e-12 * m)
+
+
+def _any_by(group, mask, m: int) -> np.ndarray:
+    """Per owner 0..m-1: some element of ``group`` with ``mask`` set."""
+    out = np.zeros(m, dtype=bool)
+    out[group[mask]] = True
+    return out
+
+
+def _pair_ids(pkey, m: int, a, b):
+    """``(pair id, found)`` of the contour pairs ``(a[k], b[k])`` in the sorted pair keys ``pkey`` (``i * m + j``, i < j)."""
+    k = np.minimum(a, b) * m + np.maximum(a, b)
+    if len(pkey) == 0:
+        return np.zeros(len(k), dtype=np.int64), np.zeros(len(k), dtype=bool)
+    idx = np.minimum(np.searchsorted(pkey, k), len(pkey) - 1)
+    return idx, pkey[idx] == k
+
+
+class _KeyedGrid:
+    """A uniform grid over the boxes ``lo``/``hi`` of edges ``eids``, keyed by ``cell * m + owner rank`` and sorted."""
+
+    __slots__ = ("g", "m", "key", "eids")
+
+    def __init__(self, lo, hi, eids, own, rank, m: int, cell_min: float):
+        grids = _build_grid([(lo, hi)], cell_min)
+        if not grids:
+            raise _NoBatch("no grid")
+        g = grids[0]
+        if g.ncx * g.ncy * m >= 2**62:
+            raise _NoBatch("key overflow")
+        e = eids[g.ids]
+        key = g.keys * m + rank[own[e]]
+        order = np.argsort(key, kind="stable")
+        self.g, self.m = g, m
+        self.key, self.eids = key[order], e[order]
+
+    def ranges(self, sel, lo_key, hi_key):
+        """Chunks ``(point, edge)`` for the entries with key in ``[lo_key[k], hi_key[k])`` of point ``sel[k]``."""
+        left = np.searchsorted(self.key, lo_key, side="left")
+        cnt = np.searchsorted(self.key, hi_key, side="left") - left
+        has = cnt > 0
+        yield from _expand(sel[has], left[has], cnt[has], self.eids)
+
+    def owner(self, px, py, r):
+        """Chunks ``(point, edge)``: the edges of owner rank ``r[k]`` in point k's cell."""
+        sel, c = _point_cells(self.g, px, py)
+        base = c * self.m + r[sel]
+        yield from self.ranges(sel, base, base + 1)
+
+    def other_groups(self, px, py, gs, ge):
+        """Chunks ``(point, edge)``: the edges in point k's cell whose owner rank is outside ``[gs[k], ge[k])``."""
+        sel, c = _point_cells(self.g, px, py)
+        base = c * self.m
+        yield from self.ranges(sel, base, base + gs[sel])
+        yield from self.ranges(sel, base + ge[sel], base + self.m)
+
+    def same_owner_pairs(self, keep):
+        """``(a, b)``: two entries of one owner in one cell, each unordered pair once per shared cell. Only the entries
+        with ``keep`` are used, and they are filtered before the pairs are expanded."""
+        key, eids = self.key[keep], self.eids[keep]
+        cnt = np.searchsorted(key, key, side="right") - np.arange(len(key)) - 1
+        nz = np.flatnonzero(cnt > 0)
+        yield from _expand(eids[nz], nz + 1, cnt[nz], eids)
+
+    def cross_group_pairs(self, ge_of_entry):
+        """``(a, b)``: entries of one cell whose owners are in different groups, each unordered pair once per cell
+        (``ge_of_entry``: per entry, the end rank of its owner's group run)."""
+        cell = self.key // self.m
+        left = np.searchsorted(self.key, cell * self.m + ge_of_entry, side="left")
+        cnt = np.searchsorted(self.key, (cell + 1) * self.m, side="left") - left
+        nz = np.flatnonzero(cnt > 0)
+        yield from _expand(self.eids[nz], left[nz], cnt[nz], self.eids)
+
+
+class _OwnerRows:
+    """The non-horizontal edges ``eids`` by (owner, row) over their y range: a point of owner q finds q's edges in its
+    row. The row height is chosen as ``_build_row_index`` does (y span over the edge count, doubled until it fits)."""
+
+    __slots__ = ("empty", "y0", "h", "nr", "key", "eids")
+
+    def __init__(self, e: _Edges, own, eids, m: int):
+        ylo, yhi = np.minimum(e.ay[eids], e.by[eids]), np.maximum(e.ay[eids], e.by[eids])
+        keep = yhi > ylo
+        ids, ylo, yhi = eids[keep], ylo[keep], yhi[keep]
+        self.empty = len(ids) == 0
+        if self.empty:
+            return
+        self.y0 = float(ylo.min())
+        h = (float(yhi.max()) - self.y0) / max(1, min(len(ids), _MAX_ROWS))
+        limit = max(_MAX_GRID_ENTRIES, 4 * len(ids))
+        while True:
+            if not (h > 0 and np.isfinite(h)):
+                raise _NoBatch("no row height")
+            r0 = np.floor((ylo - self.y0) / h)
+            r1 = np.floor((yhi - self.y0) / h)
+            if not (np.isfinite(r1).all() and (float(r1.max()) + 1) * m < 2.0**62):
+                raise _NoBatch("row key overflow")
+            r0, r1 = r0.astype(np.int64), r1.astype(np.int64)
+            cnt = r1 - r0 + 1
+            if int(cnt.sum()) <= limit:
+                break
+            h *= 2.0
+        self.h, self.nr = h, int(r1.max()) + 1
+        rep = np.repeat(ids, cnt)
+        rows = np.repeat(r0, cnt) + (np.arange(len(rep)) - np.repeat(np.cumsum(cnt) - cnt, cnt))
+        key = own[rep] * self.nr + rows
+        order = np.argsort(key, kind="stable")
+        self.key, self.eids = key[order], rep[order]
+
+    def pairs(self, q, py):
+        """Chunks ``(point, edge)``: every edge of owner ``q[k]`` whose rows hold the row of ``py[k]``."""
+        if self.empty:
+            return
+        row = np.floor((py - self.y0) / self.h)
+        sel = np.flatnonzero((row >= 0) & (row < self.nr))
+        key = q[sel] * self.nr + row[sel].astype(np.int64)
+        left = np.searchsorted(self.key, key, side="left")
+        cnt = np.searchsorted(self.key, key, side="right") - left
+        has = cnt > 0
+        yield from _expand(sel[has], left[has], cnt[has], self.eids)
+
+
+def _plane_edges(items: list[Checked]) -> _Edges:
+    """The edges of every checked contour of the plane in one ``_Edges`` (contour c owns the rows of its own edges)."""
+    es = [x.bd.edges for x in items]
+    cols = {k: np.concatenate([getattr(e, k) for e in es]) for k in ("ax", "ay", "bx", "by")}
+    return _Edges(np.column_stack([cols["ax"], cols["ay"]]), np.column_stack([cols["bx"], cols["by"]]))
+
+
+def _batch_pairs(items: list[Checked], labels, small):
+    """``(pa, pb, big)``: the batched candidate pairs ``pa[k] < pb[k]`` (different groups, touching boxes, at least one small
+    contour) and the list of large-large pairs. Raises ``_NoBatch`` as soon as more than ``_MAX_BATCH_PAIRS`` are formed."""
+    m = len(items)
+    lo, hi = np.array([x.lo for x in items]), np.array([x.hi for x in items])
+    group = np.asarray(labels)
+    first, second = [np.zeros(0, dtype=np.int64)], [np.zeros(0, dtype=np.int64)]
+    big, count = [], 0
+    for i in range(m - 1):
+        cand = np.flatnonzero((group[i + 1:] != group[i]) & _boxes_touch(lo[i], hi[i], lo[i + 1:], hi[i + 1:])) + i + 1
+        if not small[i]:
+            big.extend((i, j) for j in cand[~small[cand]].tolist())
+            cand = cand[small[cand]]
+        count += len(cand)
+        if count > _MAX_BATCH_PAIRS:
+            raise _NoBatch("too many pairs")
+        first.append(np.full(len(cand), i, dtype=np.int64))
+        second.append(cand.astype(np.int64))
+    return np.concatenate(first), np.concatenate(second), big
+
+
+def _batch_crossings(e: _Edges, gu: _KeyedGrid, own, off, n, gend, pkey, m: int, self_cand, self_hit) -> np.ndarray:
+    """The batched proper crossings, from the unpadded grid: the per-pair mask ``cross`` (a crossing between the two
+    contours of batched pair k) is returned, and ``self_hit`` (per contour, updated in place) gains the self candidates
+    with two non-adjacent edges that cross."""
+    cross = np.zeros(len(pkey), dtype=bool)
+    if self_cand.any():
+        for a, b in gu.same_owner_pairs(self_cand[own[gu.eids]]):
+            oa = own[a]
+            s = np.flatnonzero(~self_hit[oa])
+            if len(s):
+                a_, b_, o_ = a[s], b[s], oa[s]
+                ia, ib = a_ - off[o_], b_ - off[o_]
+                i_, j_ = np.minimum(ia, ib), np.maximum(ia, ib)
+                far = ~((j_ == i_ + 1) | ((i_ == 0) & (j_ == n[o_] - 1)))
+                self_hit |= _any_by(o_[far], _crossing_mask(e, a_[far], e, b_[far]), m)
+    if len(pkey):
+        for a, b in gu.cross_group_pairs(gend[own[gu.eids]]):
+            pid, ok = _pair_ids(pkey, m, own[a], own[b])
+            ok &= ~cross[pid]
+            d = np.flatnonzero(ok)
+            if len(d):
+                cross |= _any_by(pid[d], _crossing_mask(e, a[d], e, b[d]), len(pkey))
+    return cross
+
+
+def _batch_hits(e: _Edges, gp: _KeyedGrid, own, in_pair, E_all, gstart, gend, cross, pkey, m: int, pb):
+    """``(contact, hp, hd, he, ht)``: contact per batched pair, and the split hits sorted by pair (``hp`` pair id, ``hd``
+    direction: 1 when the hit edge belongs to ``pb``, ``he`` edge id, ``ht`` clamped projection). Every vertex (edge start)
+    of a contour in a batched pair is looked up against the other groups' padded edges of its cell. A pair that already
+    crosses has no hits. Raises ``_NoBatch`` past ``_MAX_BATCH_HITS`` split hits."""
+    contact = np.zeros(len(pkey), dtype=bool)
+    hp, hd, he, ht = [], [], [], []
+    nhits = 0
+    if len(pkey):
+        V0 = E_all[in_pair[own[E_all]]]
+        for Vi, E in gp.other_groups(e.ax[V0], e.ay[V0], gstart[own[V0]], gend[own[V0]]):
+            V = V0[Vi]
+            pid, ok = _pair_ids(pkey, m, own[V], own[E])
+            ok &= ~cross[pid]
+            V, E, pid = V[ok], E[ok], pid[ok]
+            hit = _d2_gather(e.ax[V], e.ay[V], e, E) <= _CT2
+            contact[pid[hit]] = True
+            on = hit & (e.l2[E] > 0)
+            nhits += int(on.sum())
+            if nhits > _MAX_BATCH_HITS:
+                raise _NoBatch("too many split hits")
+            V, E, pid = V[on], E[on], pid[on]
+            hp.append(pid)
+            hd.append((own[E] == pb[pid]).astype(np.int64))
+            he.append(E)
+            ht.append(_t_gather(e.ax[V], e.ay[V], e, E))
+
+    def cat(parts, dtype):
+        return np.concatenate(parts).astype(dtype) if parts else np.zeros(0, dtype=dtype)
+
+    hp, hd, he, ht = cat(hp, np.int64), cat(hd, np.int64), cat(he, np.int64), cat(ht, np.float64)
+    order = np.argsort(hp, kind="stable")
+    return contact, hp[order], hd[order], he[order], ht[order]
+
+
+def _split_extras(e: _Edges, hp, he, ht):
+    """``(pair_ids, x, y)``: the extra contact sample points of the hits ``(hp, he, ht)``, the midpoints of the pieces each
+    hit edge is cut into (``hp`` global batched pair ids, which come back with each point). Empty arrays for no hits."""
+    if len(hp) == 0:
+        return np.zeros(0, dtype=np.int64), np.zeros(0), np.zeros(0)
+    pts, ids = _piece_midpoints(e, he, ht, hp)
+    return ids, np.ascontiguousarray(pts[:, 0]), np.ascontiguousarray(pts[:, 1])
+
+
+def _point_classes(e: _Edges, gp: _KeyedGrid, rows: _OwnerRows, rank, q, px, py):
+    """Per point: within ctol of an edge of contour ``q[k]`` (``near``), and the +x ray's crossing count and winding
+    against ``q[k]``'s edges (horizontal edges never count)."""
+    near = np.zeros(len(px), dtype=bool)
+    cross = np.zeros(len(px), dtype=np.int64)
+    wind = np.zeros(len(px), dtype=np.int64)
+    for P, E in gp.owner(px, py, rank[q]):
+        near[P[_d2_gather(px[P], py[P], e, E) <= _CT2]] = True
+    for P, E in rows.pairs(q, py):
+        up, down = _ray_sides(px[P], py[P], e, E)
+        lo = int(P[0])
+        width = int(P[-1]) - lo + 1
+        n_up = np.bincount(P[up] - lo, minlength=width)
+        n_down = np.bincount(P[down] - lo, minlength=width)
+        cross[lo:lo + width] += n_up + n_down
+        wind[lo:lo + width] += n_up - n_down
+    return near, cross, wind
+
+
+def _classify_batch(pair_ids, px, py, direction: int, e: _Edges, gp: _KeyedGrid, rows: _OwnerRows, rank, pa, pb) -> np.ndarray:
+    """+1 strictly inside, -1 strictly outside, 0 within ctol of an edge, per point ``(px[k], py[k])`` against the
+    contour on the query side of batched pair ``pair_ids[k]`` (a global index into ``pa`` / ``pb``): ``pb`` for direction 0,
+    ``pa`` for direction 1."""
+    q = (pb if direction == 0 else pa)[pair_ids]
+    near, cross, _ = _point_classes(e, gp, rows, rank, q, px, py)
+    odd = (cross % 2) == 1
+    out = np.zeros(len(px), dtype=np.int8)
+    out[~near & odd] = 1
+    out[~near & ~odd] = -1
+    return out
+
+
+def _probe_windings(e: _Edges, own, rest, gp: _KeyedGrid, rows: _OwnerRows, rank, m: int) -> np.ndarray:
+    """Per contour: the winding fallback of the contours ``rest`` (small self candidates) says self-intersecting, from
+    the probes at their non-zero-length edges (a probe within ctol of an edge of its contour is dropped)."""
+    eid = np.flatnonzero(np.isin(own, rest) & (e.l2 > 0))
+    probes = _edge_probes(e, eid)
+    pk = np.concatenate([own[eid], own[eid]])
+    near, _, wind = _point_classes(e, gp, rows, rank, pk, np.ascontiguousarray(probes[:, 0]),
+                                   np.ascontiguousarray(probes[:, 1]))
+    use = ~near & (wind != 0)
+    pos = _any_by(pk, use & (wind == 1), m)
+    neg = _any_by(pk, use & (wind == -1), m)
+    other = _any_by(pk, use & (wind != 1) & (wind != -1), m)
+    return other | (pos & neg)
+
+
+def _batch_overlaps(items, e, gp, rows, rank, pa, pb, contact, cross, hp, hd, he, ht) -> int:
+    """Overlapping batched pairs: a crossing, or a contact with a strictly inside and a strictly outside contact sample
+    point in one direction. Contact pairs are classified in slices whose estimated point count (samples plus twice the
+    split hits) is at most ``_BATCH_POINTS``; a single pair-direction over the budget is a slice of its own."""
+    npairs = len(pa)
+    over = cross.copy()
+    if not (contact & ~over).any():
+        return int(over.sum())
+    smp = [x.samples() for x in items]
+    sn = np.array([len(s) for s in smp], dtype=np.int64)
+    soff = np.concatenate([[0], np.cumsum(sn)[:-1]]).astype(np.int64)
+    sx, sy = np.concatenate([s[:, 0] for s in smp]), np.concatenate([s[:, 1] for s in smp])
+    for direction, (P, _) in enumerate(((pa, pb), (pb, pa))):
+        sub_all = np.flatnonzero(contact & ~over)
+        if len(sub_all) == 0:
+            break
+        f = hd == direction
+        hpd, hed, htd = hp[f], he[f], ht[f]
+        hits_per = np.bincount(hpd, minlength=npairs)[sub_all]
+        csum = np.cumsum(sn[P[sub_all]] + 2 * hits_per + 1)
+        start = 0
+        while start < len(sub_all):
+            base = int(csum[start - 1]) if start else 0
+            stop = max(int(np.searchsorted(csum, base + _BATCH_POINTS, side="right")), start + 1)
+            sub = sub_all[start:stop]
+            start = stop
+            h0 = int(np.searchsorted(hpd, sub[0], side="left"))
+            h1 = int(np.searchsorted(hpd, sub[-1], side="right"))
+            hs = hpd[h0:h1]
+            at = np.searchsorted(sub, hs)
+            mine = sub[np.minimum(at, len(sub) - 1)] == hs
+            ids, ex, ey = _split_extras(e, hs[mine], hed[h0:h1][mine], htd[h0:h1][mine])
+            p = P[sub]
+            sk = np.repeat(sub, sn[p])
+            sidx = np.repeat(soff[p], sn[p]) + (np.arange(len(sk)) - np.repeat(np.cumsum(sn[p]) - sn[p], sn[p]))
+            pair_ids = np.concatenate([sk, ids]).astype(np.int64)
+            cls = _classify_batch(pair_ids, np.concatenate([sx[sidx], ex]), np.concatenate([sy[sidx], ey]), direction,
+                                  e, gp, rows, rank, pa, pb)
+            slot = np.searchsorted(sub, pair_ids)
+            both = _any_by(slot, cls == 1, len(sub)) & _any_by(slot, cls == -1, len(sub))
+            over[sub[both]] = True
+    return int(over.sum())
+
+
+@_quiet
+def _plane_batched(items: list[Checked], labels) -> tuple[int, int]:
+    """(self-intersecting, overlapping) of one plane's checked contours by the batched path, in the order of the spec:
+    the list tests, the pairs, the grids, the crossings, the hits (any ``_NoBatch`` is raised here, before any per-item
+    work), the per-item work of the large contours, then the winding fallback and the classification."""
+    m = len(items)
+    e = _plane_edges(items)
+    n = np.array([x.bd.edges.n for x in items], dtype=np.int64)
+    off = np.concatenate([[0], np.cumsum(n)[:-1]]).astype(np.int64)
+    own = np.repeat(np.arange(m), n)
+    small = n <= _BATCH_MAX_EDGES
+    group = np.asarray(labels, dtype=np.int64)
+    order = np.lexsort((np.arange(m), group))
+    rank = np.empty(m, dtype=np.int64)
+    rank[order] = np.arange(m)
+    gsorted = group[order]
+    gstart = np.searchsorted(gsorted, gsorted, side="left")[rank]  # per contour: its group's run of ranks
+    gend = np.searchsorted(gsorted, gsorted, side="right")[rank]
+
+    # 1. the list tests per contour
+    self_hit = np.zeros(m, dtype=bool)
+    self_cand = np.zeros(m, dtype=bool)
+    big_self = []
+    for c, x in enumerate(items):
+        ranks, counts = ranks_and_counts(x.xy)
+        if len(counts) < 3 or x.bd.n < 4:
+            continue
+        if smallest_period(ranks) < x.bd.n or is_back_trace(ranks, counts):
+            self_hit[c] = True
+        elif small[c]:
+            self_cand[c] = True
+        else:
+            big_self.append(c)
+
+    # 2. the pairs (capped)
+    pa, pb, big_pairs = _batch_pairs(items, labels, small)
+    pkey = pa * m + pb
+    in_pair = np.zeros(m, dtype=bool)
+    in_pair[pa] = True
+    in_pair[pb] = True
+    E_all = np.flatnonzero((small & (self_cand | in_pair))[own] | (~small & in_pair)[own])
+
+    # 3. the grids and the row index, 4. the crossings, 5. the hits (capped)
+    contact = np.zeros(len(pkey), dtype=bool)
+    cross = np.zeros(len(pkey), dtype=bool)
+    hp = hd = he = np.zeros(0, dtype=np.int64)
+    ht = np.zeros(0)
+    gp = rows = None
+    if len(E_all):
+        lo, hi = _edge_boxes(e, 0.0)
+        lo, hi = lo[E_all], hi[E_all]
+        pad = _batch_pad(max(float(np.abs(e.ax[E_all]).max()), float(np.abs(e.ay[E_all]).max())))
+        gu = _KeyedGrid(lo, hi, E_all, own, rank, m, 2 * _CONTACT_TOL_MM)
+        gp = _KeyedGrid(lo - pad, hi + pad, E_all, own, rank, m, 2 * pad)
+        rows = _OwnerRows(e, own, E_all, m)
+        cross = _batch_crossings(e, gu, own, off, n, gend, pkey, m, self_cand, self_hit)
+        contact, hp, hd, he, ht = _batch_hits(e, gp, own, in_pair, E_all, gstart, gend, cross, pkey, m, pb)
+
+    # 6. the per-item work of the large contours
+    for c in big_self:
+        self_hit[c] = bool(self_proper_crossing(items[c].bd) or winding_fallback(items[c].bd))
+    nover = sum(bool(overlap_pair(items[i], items[j])) for i, j in big_pairs)
+
+    # 7. the winding fallback of the small self candidates left, and the classification of the contact pairs
+    rest = np.flatnonzero(self_cand & ~self_hit)
+    if len(rest):
+        self_hit |= _probe_windings(e, own, rest, gp, rows, rank, m)
+    if len(pkey):
+        nover += _batch_overlaps(items, e, gp, rows, rank, pa, pb, contact, cross, hp, hd, he, ht)
+    return int(self_hit.sum()), int(nover)
+
+
+@_quiet
+def _plane_counts(items: list[Checked], labels) -> tuple[int, int]:
+    """(self-intersecting, overlapping) of one plane's checked contours: the batched path when ``_BATCH_MAX_EDGES`` is on
+    and the plane has at least ``_BATCH_MIN_SMALL`` small contours, else (or when the batched path raises ``_NoBatch``)
+    the per-item path: ``self_intersects`` per contour and ``_overlap_count`` for two or more contours."""
+    if _BATCH_MAX_EDGES >= 0 and sum(x.bd.edges.n <= _BATCH_MAX_EDGES for x in items) >= _BATCH_MIN_SMALL:
+        try:
+            return _plane_batched(items, labels)
+        except _NoBatch:
+            pass
+    nself = sum(bool(self_intersects(x)) for x in items)
+    return nself, int(_overlap_count(items, labels)) if len(items) > 1 else 0
+
+
 @_quiet
 def check_plane(plane, plane_tol_mm: float) -> tuple[int, int, int]:
     """(near-duplicates, self-intersecting, overlapping) of one plane: a list of ``(N, 3)`` contours.
@@ -993,11 +1495,11 @@ def check_plane(plane, plane_tol_mm: float) -> tuple[int, int, int]:
     span = np.max([x.hi for x in items], axis=0) - np.min([x.lo for x in items], axis=0)
     if bool(span.max() > _MAX_EXTENT_MM):  # also true when max - min overflows to inf
         return 0, 0, 0
-    nself = sum(bool(self_intersects(x)) for x in items)
     if len(items) < 2:
-        return 0, nself, 0
+        return 0, int(_plane_counts(items, [0])[0]), 0
     labels, nnear = near_duplicate_groups(items, near_tolerance(plane_tol_mm))
-    return int(nnear), int(nself), int(_overlap_count(items, labels))
+    nself, nover = _plane_counts(items, labels)
+    return int(nnear), int(nself), int(nover)
 
 
 @_quiet

@@ -6,6 +6,48 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.10.0] - 2026-12-21
+
+Count-neutral batching of the self-intersection and overlap checks per plane (closes #47).
+
+### Changed
+- `rt_dvh._contour_checks` (private, not part of the API): the self-intersection and overlap checks of a plane batch
+  their pairwise work. Contours of at most 256 edges (`_BATCH_MAX_EDGES`; -1 turns batching off) are small, and a plane
+  with at least 4 small contours (`_BATCH_MIN_SMALL`) takes the batched path (`_plane_batched`): the proper-crossing,
+  contact, split-point, classification and winding-fallback work of all its small contours, and of every pair with at
+  least one small contour, runs over one edge table, two keyed grids (cell x contour rank) and one row index instead of
+  one contour or pair at a time. The batched path calls the same pinned kernels as the per-item path, pads its contact
+  grid by `ctol + max(1e-6, 1e-12 * M)` mm (M the largest |coordinate|) and drops early stops, which cannot change an
+  existence query. Larger contours, a pair of two large contours and planes with fewer than 4 small contours keep the
+  per-item path, and so does a plane that exceeds a cap (more than 1M batched candidate pairs or 1M split hits, a grid
+  that cannot be built or keyed, a row index with no row height): it falls back whole, silently, with the same
+  counts. `check_plane` keeps its guard and near-duplicate groups.
+- Measured on one plane, one `check_planes` call at `plane_tol_mm` 0.05, v0.9.0 -> v0.10.0: 1,000 edge-sharing 1 mm
+  squares 5.0 s -> 0.44 s; 1,000 touching 40-vertex circles 8.8 s -> 0.92 s; an outline of 2,000 edges with 400
+  contours inside and 100 tangent 10.8 s -> 0.51 s; 1,000 separate 1 mm squares 0.7 s -> 0.3 s. Exact and jittered
+  copies of one contour (300 each, the near-duplicate groups) are as before (0.62 s -> 0.52 s and 0.90 s -> 0.75 s).
+  README Conventions (Self-intersecting and Overlapping contours): the Cost sentences give these costs and the
+  256-edge and 4-contour rules. The install line says v0.10.0.
+
+### Tests
+- New tests/test_contour_batching.py: the batched plane mode (the seams `_plane_batched`, `_classify_batch`,
+  `_probe_windings`, `_split_extras`, the keyed grids and row index, the caps and the per-item fallback), a differential
+  proof that the batched counts equal the per-item counts and tests/contour_reference.py on seeded many-contour planes
+  (including far planes at 1e12 and 1e15 mm), and timing bounds: three many-contour workloads under 2.0 s and two
+  copy-heavy ones under 1.5 s, each one `check_planes` call (v0.9.0 takes 5.0 to 10.8 s on the first three), plus three
+  counts-only workloads.
+- `Mode` in tests/contour_gen.py gains a batching dimension: `shipped` and `indexed` turn batching off so they keep
+  their v0.9.0 meaning, and a `batched` mode (minimum 0, small chunk and point budgets) runs the `check_planes`-level
+  tests, including the literal rows, through the batched path. The per-item spy tests are pinned or have a batched twin.
+
+### Numeric changes
+- None for coordinates within about 1e9 mm of the origin. Beyond that, the self-intersection and overlap checks of
+  contours with 65-256 edges now take the batched path, which agrees with the brute-force reference where v0.9.0's
+  index could miss a contact (#48). The same holds for a pair of a contour of more than 256 edges and a small one;
+  both apply only on planes with at least 4 contours of at most 256 edges.
+- Every other item changes no dose, volume, metric, skip or warning. The golden corpus is unchanged. The README
+  Conventions changes are cost statements.
+
 ## [0.9.0] - 2026-12-20
 
 Hardening after the contour overlap warnings (#46, items 1-11). Items 1-11 only; item 12 follows separately.
