@@ -492,3 +492,58 @@ winding probe dropped, slicing off; tests pass in a shuffled order. NOTEs:
   40); the caps test's candidate count comes from the same per-item `_overlap_count` (consistent by construction);
   run time about 46-50 s against the 60 s bound; circle kinds draw 5-89 vertices (as the prototype); the far test
   alone does not pin the scaled pad (`_batch_pad`'s unit test does).
+
+## task-06
+
+Timing bounds and counts-only workloads. Files: `tests/test_contour_batching.py` (last section), this file. No change to
+`src/` (no bound failed; no defect exposed). No criterion-14 test or bound touched.
+
+### What was added
+
+- `test_criterion_8_workload_gives_its_count_inside_its_bound` (5 parametrized cases): the five workloads of spec criterion 8,
+  built as `prototype/bench_bounds.py` builds them (`_grid_of` = its `lattice`; the mixed plane's inner lattice is
+  `circle(40) - (19, 19)` shifted by `2 x (i mod 20, i div 20)`; jitter `np.random.default_rng(0)`), bounds 2.0, 2.0, 2.0,
+  1.5, 1.5 s, counts (0, 0, 0) x4 and (299, 0, 0). The plane is built first; the timed region is the single
+  `cc.check_planes([plane], 0.05)` call (`_timed`, as in test_contour_checks.py), printed as `criterion 8 <name>: t s (p % of B s)`.
+- `test_criterion_9_workload_gives_its_count` (3 cases, counts only, time printed): (0, 0, 565), (0, 0, 0), (0, 0, 100), built as
+  `prototype/bench_inputs.py` (`grid_of` side 18 for 300 contours).
+- Same as criterion 14: no xdist, no marker, no env switch; the module's heavy cached lists (`_near_cases`, `_far_cases`) are
+  built lazily by other tests only, so nothing heavy runs beside a timed call.
+
+### Measured (best / worst of 3, each in a fresh pytest process; `pytest -s -k "criterion_8 or criterion_9"`)
+
+Same machine and venv type as task-01 (CPython 3.13.4, numpy 2.5.5, repo on the share, venv `D:/DevCache/venvs/rt_dvh-task-06`),
+unrelated background load present (the printed times are rounded to 0.01 s).
+
+| Workload | Counts | Runs (s) | Best | Worst | Bound | Worst / bound | v0.9.0 best / worst (task-01) |
+|---|---|---|---|---|---|---|---|
+| 1000 unit squares | (0, 0, 0) | 0.49, 0.44, 0.44 | 0.44 | 0.49 | 2.0 | 0.25 | 5.01 / 6.32 |
+| 1000 touching 40-vertex circles | (0, 0, 0) | 0.93, 0.92, 0.96 | 0.92 | 0.96 | 2.0 | 0.48 | 8.80 / 9.89 |
+| outline 2000 + 400 inside + 100 tangent | (0, 0, 0) | 0.51, 0.51, 0.53 | 0.51 | 0.53 | 2.0 | 0.27 | 10.77 / 12.08 |
+| 300 exact copies of a 100-vertex circle | (0, 0, 0) | 0.61, 0.52, 0.62 | 0.52 | 0.62 | 1.5 | 0.41 | 0.617 / 0.694 |
+| 300 jittered copies | (299, 0, 0) | 0.81, 0.76, 0.75 | 0.75 | 0.81 | 1.5 | 0.54 | 0.900 / 0.959 |
+
+Counts-only (criterion 9), 3 runs each: 300 overlapping 40-vertex circles (0, 0, 565) 0.18, 0.18, 0.18 s (v0.9.0 1.22 s);
+300 100-vertex circles (0, 0, 0) 0.27, 0.28, 0.28 s (v0.9.0 0.56 s); 100 copies + one shifted (0, 0, 100) 0.12, 0.10, 0.11 s
+(v0.9.0 0.20 s).
+
+Every worst time is at most 54 % of its bound. The two 1.5 s workloads gain little over v0.9.0 (0.52-0.75 s against
+0.62-0.90 s), as in the prototype; the three lattice workloads are 6 to 21 times faster.
+
+### Criterion 14 (unchanged)
+
+All existing criterion-14 tests pass with their bounds unchanged (one run, `-s`): circle_100k 0.88 s, circle_100k_curl 0.36 s,
+limacon_100k 0.82 s, square_25k_per_side 0.71 s, two_circles_100k 1.96 s, squares_sharing_an_edge 1.66 s,
+squares_one_into_the_first 0.79 s, circles_20k_near 0.38 s (each against 5 s), 100 planes 1.14 s (against 3 s).
+
+### Checks
+
+ruff clean. Full suite: 1879 passed, 2 skipped in 336 s (task-05: 1871 passed, 314 s; +8 tests). Venv `rt_dvh-task-06` deleted.
+
+## review-group-6
+
+Orchestrator review of task-06 (72-line test-only diff; no fresh reviewer: the workloads are those the spec lists and
+the group-3 reviewer already checked the prototype builders against criteria 8 and 9). The builders match the spec:
+r 1 circles with phase `2 pi k / n`, lattice centres `gap x (i mod side, i div side)`, outline lattice offset (19, 19),
+tangent ring at 59, jitter `default_rng(0)` uniform +-0.01 per vertex, plane_tol_mm 0.05. Timed region is one
+`check_planes` call; bounds 2.0 / 1.5 s unchanged; criterion-14 tests untouched. PASS.

@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import inspect
+import time
 import warnings
 from typing import NamedTuple
 
@@ -858,3 +859,74 @@ def test_a_plane_over_a_cap_takes_the_per_item_path_with_the_same_counts(monkeyp
         assert cc.check_planes([c.plane], c.tol) == c.off
         assert not classify
         assert len(self_calls) == c.items and len(pair_calls) == c.cand
+
+
+# --- cost and counts of the many-contour workloads (spec criteria 8 and 9) ---------------------------------------------------
+#
+# Each timed test builds its plane first and times one ``cc.check_planes`` call alone, as the criterion-14 tests of
+# test_contour_checks.py do. The workloads are those of docs/plans/overlap-batching/prototype/bench_bounds.py and
+# bench_inputs.py, at plane_tol_mm 0.05. A bound is never loosened; the local times are recorded in findings.md.
+
+
+def _timed(planes, tol=PLAN_TOL):
+    t0 = time.perf_counter()
+    got = cc.check_planes(planes, tol)
+    dt = time.perf_counter() - t0
+    return got, dt
+
+
+def _grid_of(shape, n, side, gap):
+    """``n`` copies of ``shape`` on a lattice of ``side`` columns, copy i at ``gap`` x (i mod side, i div side)."""
+    return [contour(shape + (gap * (i % side), gap * (i // side))) for i in range(n)]
+
+
+_SQUARE = np.array([(0, 0), (1, 0), (1, 1), (0, 1)], float)
+
+
+def _outline_with_400_inside_and_100_tangent():
+    """A 2000-vertex circle r 60 at the origin, a 20 x 20 lattice of r 1 circles inside it, 100 r 1 circles tangent inside."""
+    out = [contour(circle(2000, 60.0))]
+    out += _grid_of(circle(40) - (19.0, 19.0), 400, 20, 2.0)
+    angle = 2 * np.pi * np.arange(100) / 100
+    out += [contour(circle(40, 1.0, (59.0 * np.cos(a), 59.0 * np.sin(a)))) for a in angle]
+    return out
+
+
+def _jittered_copies():
+    base, rng = circle(100, 5.0), np.random.default_rng(0)
+    return [contour(base + rng.uniform(-0.01, 0.01, base.shape)) for _ in range(300)]
+
+
+_TIMED = {  # name: (builder of the plane, counts, bound in seconds)
+    "1000 unit squares": (lambda: _grid_of(_SQUARE, 1000, 32, 1.0), (0, 0, 0), 2.0),
+    "1000 touching 40-vertex circles": (lambda: _grid_of(circle(40), 1000, 32, 2.0), (0, 0, 0), 2.0),
+    "outline 2000 + 400 inside + 100 tangent": (_outline_with_400_inside_and_100_tangent, (0, 0, 0), 2.0),
+    "300 exact copies of a 100-vertex circle": (lambda: [contour(circle(100, 5.0)) for _ in range(300)], (0, 0, 0), 1.5),
+    "300 jittered copies of a 100-vertex circle": (_jittered_copies, (299, 0, 0), 1.5),
+}
+
+
+@pytest.mark.parametrize("name", list(_TIMED))
+def test_criterion_8_workload_gives_its_count_inside_its_bound(name):
+    build, expected, bound = _TIMED[name]
+    plane = build()
+    got, dt = _timed([plane])
+    print(f"criterion 8 {name}: {dt:.2f} s ({100 * dt / bound:.0f} % of {bound:g} s)")
+    assert got == expected, (name, got, expected)
+    assert dt < bound, (name, dt, bound)
+
+
+_COUNTS_ONLY = {  # name: (builder of the plane, counts)
+    "300 overlapping 40-vertex circles": (lambda: _grid_of(circle(40), 300, 18, 1.5), (0, 0, 565)),
+    "300 separate 100-vertex circles": (lambda: _grid_of(circle(100), 300, 18, 3.0), (0, 0, 0)),
+    "100 exact copies of a 40-vertex circle and one shifted into them": (
+        lambda: [contour(circle(40, 5.0)) for _ in range(100)] + [contour(circle(40, 5.0, (3.0, 0.0)))], (0, 0, 100)),
+}
+
+
+@pytest.mark.parametrize("name", list(_COUNTS_ONLY))
+def test_criterion_9_workload_gives_its_count(name):
+    build, expected = _COUNTS_ONLY[name]
+    got, dt = _timed([build()])
+    print(f"criterion 9 {name}: {dt:.2f} s")
+    assert got == expected, (name, got, expected)
