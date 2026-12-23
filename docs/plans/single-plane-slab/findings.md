@@ -64,3 +64,38 @@ Fresh Opus wave review of 7eee7b8 (task-01): no BLOCKING; every task-01 criterio
 - N4 `_SLAB_ERROR` hardcodes "20 mm" (pinned by tests; acceptable fixed text).
 - N5 multi-plane input on a malformed duck z now fails later (`float(grid.z[0])`), per decision 4.
 - N6 masked arrays lose their mask in np.asarray (never in real grids).
+
+## task-02
+
+Files: tests/test_single_plane_slab_scope.py (new, 134 tests; test-only, `git diff -- src` empty). Imports the task-01 helpers
+(`_Duck`, `_const_grid`, `_forbid`, `_rejects`, `every_mode`, the two texts, `RanAway`) from tests/test_single_plane_slab.py.
+
+Coverage (all four z_sampling x shape modes wherever compute results are involved; RuntimeWarning is an error for the whole file via `pytestmark = filterwarnings("error::RuntimeWarning")`; nothing warned):
+- RTDOSE phantoms: `field_dose(lambda X, Y, Z: 1 + Z / 100, AX, AX, [0, s, 2s], descending=...)` + `build_rtdose` into tmp_path
+  (default SYNTHETIC_ patient id, names `SYNTHETIC_RD_*`), read with `read_dose_grid`; z comes back ascending with each frame's own
+  dose for both file orders. s = 20: ascending and descending are exactly equal (`==`, no tolerance; read vs direct/duck use rel 1e-6), mean 120 cGy (rel 1e-6), 0.32 cc, fraction 1. s = 21: thickness
+  error in every mode and both orders.
+- Direct `DoseGrid` and a duck grid (z a Python list) match the read grid at 20 mm and raise at 21 mm.
+- Two planes on [0, 10000] give 0.064 cc with `_single_plane_spacing` replaced by a raising spy; on a malformed axis they are not
+  rejected (spy shows no call); `plane_tol_mm=2` (gap exactly 2, grouping is `> tol`) makes one plane and raises, with the spy
+  called once; `nextafter(2, 0)` keeps two planes.
+- Lone plane outside a coarse grid (above and below) raises; same plane outside a fine grid still skips OUT_OF_GRID; one-frame grid
+  keeps NO_SLAB_THICKNESS with DUPLICATE_CONTOURS then SELF_INTERSECTING_CONTOURS; empty / sub-3-point input returns NO_CONTOURS
+  even on a bad grid (all spies armed).
+- Precedence, each against a coarse grid `[0, 1e6]` (thickness) and `[nan]` (spacing), with a positive control that the grid alone
+  raises the new error: parameter validation, contour type, non-finite z, the z-span error (vertex z (6, 6, 6, 3006.0000001) and
+  `[_sq(20, 6), _sq(20, 1e6)]` with plane_tol_mm=2e6), and a 2000 mm wide single plane (control on a fine grid gives the x/y
+  extent error; both new errors win over it, on `[0, 1e6]`, `[nan, 0]` and `[nan]`).
+
+Gotcha (test-side only): two identical squares on one plane cancel under the even-odd fill (NO_SAMPLES), so the "grouped into one
+plane computes on a fine grid" test uses disjoint squares (0.64 cc). The error cases do not care.
+
+Verification (venv D:/DevCache/venvs/rt_dvh-single-plane-slab-task-02): test_single_plane_slab_scope + test_single_plane_slab +
+test_dose_grid + test_isolation: 535 passed; `ruff check src tests` clean; test_isolation's DICM scan passes (no file committed).
+
+Mutation check: `_single_plane_spacing(grid) if len(zs) == 1 else None` replaced by the v0.11.1 expression
+`float(np.median(np.diff(grid.z))) if len(grid.z) > 1 else None` on a scratch run: 42 of 134 tests failed (RanAway from the armed
+spies, no run-away): the 21 mm cases for the read / direct / duck grids in every mode, the plane_tol_mm=2 regrouping, lone planes
+outside a coarse grid, both precedence positive controls, and the x/y-extent-vs-new-errors tests on both grids. The precedence tests
+for the older errors correctly pass under the mutation (they do not depend on the guard). File restored with
+`git checkout -- src/rt_dvh/compute.py`; `git diff -- src` empty.
