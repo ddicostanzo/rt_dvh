@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "task-01",
+      "title": "Single-plane spacing guard: constant, _single_plane_spacing helper, compute_dvh wiring, boundary/irregular/failure-isolation tests",
+      "depends_on": [],
+      "files": ["src/rt_dvh/constants.py", "src/rt_dvh/compute.py", "tests/test_single_plane_slab.py"],
+      "file_ops": {"src/rt_dvh/constants.py": "modify", "src/rt_dvh/compute.py": "modify", "tests/test_single_plane_slab.py": "create"},
+      "test_approach": "TDD per spec docs/specs/2026-12-23-single-plane-slab.md (decisions 1-7, AC1, AC2, AC4). In-memory DoseGrid / duck-typed grids built with numpy (constant 1 cGy dose), all four z_sampling x shape modes, warnings.simplefilter('error', RuntimeWarning). Work counted via monkeypatched DoseAccumulator.add and module-global spies in rt_dvh.compute (_count_duplicates, _add_geometry_warnings, _slab_thickness, _slab_halves, _fill_mask, _accumulate_interpolated). Tests that would run away before the fix install a spy on _slab_thickness that raises, so RED fails fast; no timing assertions. Run focused: uv run --no-sync pytest -q tests/test_single_plane_slab.py tests/test_compute.py tests/test_far_z.py tests/test_zsampling.py tests/test_compute_input_guards.py.",
+      "criteria": [
+        "rt_dvh.constants defines _MAX_SINGLE_PLANE_SLAB_MM = 20.0 (private, not exported; PUBLIC_API unchanged)",
+        "compute.py has a private _single_plane_spacing(grid) -> float | None implementing spec decision 5 steps 1-6 in order (step 1 is a = np.asarray(grid.z), then a.dtype.kind == 'c' -> spacing error, then z = a.astype(np.float64); TypeError/ValueError/OverflowError from either call is re-raised as the spacing error from None and no ComplexWarning is emitted; ndim != 1 or size 0; non-finite; size 1 -> None; non-finite or <= 0 gap; not median <= 20), with steps 5-6 under np.errstate(over='ignore', invalid='ignore')",
+        "compute_dvh calls _single_plane_spacing through the module global (no alias) only when the final _plane_positions result has exactly one plane, immediately after _plane_positions and before _count_duplicates; with two or more planes frame_spacing is None and the helper is never called",
+        "ValueError texts are exactly 'dose grid frame spacing must be finite and positive' and 'single-plane slab thickness exceeds 20 mm' and contain no input value",
+        "AC1: in all four modes [0, nextafter(20, 0)] and [0, 20] pass and [0, nextafter(20, inf)], [0, 1e4], [0, 1e6] raise the thickness error; at 20 mm a 4 x 4 mm square at z = 10 on constant 1 cGy gives 0.32 cc and mean 1 cGy within floating-point tolerance, in-grid fraction 1, and 40 / 400 DoseAccumulator.add calls at sample_mm 0.5 / 0.05 (legacy plane/extrude: 1 call, same volume); for float64 axes [0,3,6,9], [0,2,4,10004] and [-3,0,3,...,33], _single_plane_spacing(g) == float(np.median(np.diff(g.z))) bit for bit, and a 4 x 4 mm square at z = 4.5 on the 3 mm grid gives total volume 0.048 cc in all four modes",
+        "AC2: [0,2,4,10004] uses 2 mm, [0,2,40] uses exactly 20 mm, [0,2,41] and [0,2,10002] raise the thickness error, independent of where the contour lies",
+        "AC4: with RuntimeWarning as error (direct DoseGrid or duck grids, never via read_dose_grid), NaN, inf, repeated, descending, empty, [nan], 2-D (incl. shape (1, n)), 0-d / None, ragged, complex as a Python list [1+2j, 0] and as complex128 ndarrays np.array([1+2j, 0]) and np.array([0j, 20+0j]), [10**400, 0], uint8 [250, 4] and int64 [2**63-1, -2**63] (each wraps to a positive native gap), a descending list-typed z, a bad gap hidden by a positive median and [-MAX, MAX] raise the spacing error; [-MAX, 0, MAX] raises the thickness error; int np.array([0, 20]) and list [0, 20] pass with spacing exactly 20.0; for every rejected input the spies show no duplicate count, geometry check, slab helper, mask fill, interpolated accumulation or DoseAccumulator.add ran",
+        "One plane on a one-frame grid still returns DVHSkip(NO_SLAB_THICKNESS, warnings) with its warnings; no golden fixture changes; ruff clean",
+        "Mutation check (vault [[guard-after-equivalent-schema-check-is-unreachable]]): with the _single_plane_spacing call replaced by the v0.11.1 expression (float(np.median(np.diff(grid.z))) if len(grid.z) > 1 else None), at least one AC1 test (thickness text) and one AC4 test (spacing text) fail; the result is recorded under ## task-01 in findings.md and the file is restored"
+      ]
+    },
+    {
+      "id": "task-02",
+      "title": "Scope tests: RTDOSE phantoms ascending/descending, two-plane path never evaluates spacing, plane_tol grouping, precedence",
+      "depends_on": ["task-01"],
+      "files": ["tests/test_single_plane_slab_scope.py"],
+      "file_ops": {"tests/test_single_plane_slab_scope.py": "create"},
+      "test_approach": "Test-only (spec AC3). Synthetic RTDOSE through rt_dvh.testing.phantoms (build_rtdose / field_dose, frame_offsets, descending=True) read with read_dose_grid into tmp_path; direct DoseGrid and a duck-typed grid object with z as a list. Spy on rt_dvh.compute._single_plane_spacing for the two-plane case. Synthetic identifiers only; no DICOM file committed.",
+      "criteria": [
+        "Synthetic RTDOSE via field_dose(lambda X, Y, Z: 1 + Z / 100, ax, ax, [0, s, 2s], descending=...) and build_rtdose reads through read_dose_grid without error for s = 20 and s = 21 in ascending and descending file order; a 4 x 4 mm square at z = s: at s = 20 the ascending and descending files give equal DVHResults with mean 120 cGy (rel 1e-6) and 0.32 cc; at s = 21 both raise the thickness error",
+        "A duck-typed grid (z as a Python list) and a direct DoseGrid behave the same as the read grid for the 20 / 21 mm single-plane cases",
+        "On a [0, 10000] grid, two 4 mm squares at z = 1 and z = 3 give 0.064 cc (floating-point tolerance) and _single_plane_spacing is never called; the same contours with plane_tol_mm=2 form one plane and raise the thickness error",
+        "A lone single plane outside a coarse (> 20 mm) grid raises the thickness error; a lone plane on a one-frame grid keeps NO_SLAB_THICKNESS with its geometry/duplicate warnings; empty contour input returns NO_CONTOURS",
+        "Existing higher-priority errors (contour type, non-finite z, the 3000 mm z-span error, parameter validation) win over both new errors on an input that would also trigger them; z-span: one contour with vertex z (6, 6, 6, 3006.0000001) and [_sq(20, 6), _sq(20, 1e6)] with plane_tol_mm=2e6, each on grid [0, 1e6] and on [nan], raise the z-span text; x/y: a single plane 2000 mm wide in x raises the thickness error on [0, 1e6] and the spacing error on [nan, 0], not the extent error"
+      ]
+    },
+    {
+      "id": "task-03",
+      "title": "Docs and release v0.12.0: README Conventions, docstrings, CHANGELOG Numeric changes, version and install line",
+      "depends_on": ["task-01"],
+      "files": ["README.md", "CHANGELOG.md", "src/rt_dvh/__init__.py", "src/rt_dvh/compute.py"],
+      "file_ops": {"README.md": "modify", "CHANGELOG.md": "modify", "src/rt_dvh/__init__.py": "modify", "src/rt_dvh/compute.py": "modify"},
+      "test_approach": "Docs-only in compute.py (docstrings, no code change). tests/test_packaging.py checks the version; run it plus tests/test_isolation.py and ruff.",
+      "criteria": [
+        "__version__ is 0.12.0 and the README install line says v0.12.0",
+        "CHANGELOG has a [0.12.0] entry whose Numeric changes section lists both fixed error texts, the single-plane-only rule, the 20 mm boundary (exactly 20 accepted), the work bound (40 / 400 sub-slabs), the float32 one-ulp note, the cases that used to skip or compute and now raise (including a lone plane outside a coarse grid, for batch callers such as py_o3), and that the golden corpus is unchanged",
+        "README Conventions: the Slab thickness row states the single-plane rule (median frame spacing, at most 20 mm, both errors) and the Contour extent row replaces the #53 known-limit sentence with the bound and its precedence; the Contour extent sentences on lone far planes (1.7e308, 1e300) say OUT_OF_GRID applies only when the median frame spacing is at most 20 mm, and otherwise the thickness error",
+        "compute_dvh's Raises docstring lists both errors and their order; _slab_thickness / _slab_halves docstrings note that compute_dvh bounds the single-plane frame spacing",
+        "No README/CHANGELOG text or error string contains patient-like values; test_packaging and test_isolation pass; ruff clean"
+      ]
+    }
+  ],
+  "groups": [["task-01"], ["task-02", "task-03"]],
+  "metadata": {
+    "created": "2026-12-23",
+    "spec": "docs/specs/2026-12-23-single-plane-slab.md",
+    "profile": "project-profile.yml",
+    "issue": 53,
+    "release": "v0.12.0",
+    "guardrails": [
+      "AGENTS.md release checklist; never move a pushed tag; golden corpus untouched; synthetic data only",
+      "vault [[guard-after-equivalent-schema-check-is-unreachable]]: the guard sits before every check that could reject the same input, and its mutation (remove the guard) must fail AC1/AC4 tests",
+      "vault [[rtdose-grid-frame-offset-vector-runs-along-row-cross-column]]: never sort grid.z in the guard; the reader pairs frames with their dose",
+      "UNC share: UV_PROJECT_ENVIRONMENT=D:/DevCache/venvs/<name> per worktree; check rt_dvh.__file__; never pipe a heredoc into python",
+      "Full suite in three foreground chunks (background runs are reaped for low memory)"
+    ]
+  }
+}
