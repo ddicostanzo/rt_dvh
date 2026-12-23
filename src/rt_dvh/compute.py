@@ -60,7 +60,8 @@ overflow-safe (``_safe_mean``), so a finite z always gives a finite contour and 
 positions are then checked before any warning or slab work (``_plane_positions``): finite, within ``_ON_PLANE_TOL_MM``
 of their own inputs, strictly ascending and, with the vertices, within 3000 mm. Far out, where the plain mean of
 identical values can drift by ulps worth thousands of mm, they are recomputed (``_repaired_mean``) and the contours
-regrouped; ordinary coordinates keep the plain means bit for bit.
+regrouped; ordinary structures keep the plain means bit for bit (at ordinary z only a vertex span within a few ulps
+of 3000 mm can need the repair).
 """
 from __future__ import annotations
 

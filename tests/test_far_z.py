@@ -568,7 +568,7 @@ class TestFarPlanePositions:
             shuffled = [contours[i] for i in rng.permutation(len(contours))]
             planes, zs = dvh_compute._plane_positions(shuffled, 0.05, lo, hi)
             assert zs.tolist() == [lo, hi] and np.all(np.diff(zs) > 0)
-            assert [len(p) for p in planes] == ([1, n] if sign > 0 else [1, n])
+            assert [len(p) for p in planes] == [1, n]  # a (one square) is below b = nextafter(a, +inf) either sign
             for plane in planes:  # input order within a plane
                 pos = [next(i for i, c in enumerate(shuffled) if c is p) for p in plane]
                 assert pos == sorted(pos)

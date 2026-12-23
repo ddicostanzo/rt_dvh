@@ -188,3 +188,14 @@ Review round on PR #54 (head 6426eea): `/code-review high` + spec-axis reviewer.
   fixed; recorded in README / CHANGELOG, no wall-clock gate.
 - Trivial wave/spec findings fixed in the same commit: CHANGELOG "Decision N" labels, finite-z-guard mean wording, the
   5e307 "fail downstream" wording, ragged wrap, #53 cited in README and CHANGELOG. The rest go to the hardening issue.
+
+## review-loop-pass-1-verify
+
+Fix-only verification (opus, fresh context) of 7a40475: no BLOCKING; every contract item and revised AC MET (AC13-14
+partial only because the suite was run separately). Agrees the post-repair raise is unreachable from `compute_dvh`
+(fuzz: ~7,000 forced-retry cases, 0 raises). WARNING fixed: the repair also fires at ordinary z for a vertex span at
+the exact cap (seven rows at 2999.9 vs -0.1: plain mean an ulp high), so "only far out" was wrong; CHANGELOG Numeric
+changes, README and the module docstring now say so. NOTEs fixed: "256 structures" -> 64 x 4 modes, OUT_OF_GRID only
+on a multi-frame grid, circle timing given as a range, a redundant conditional in a test. Full suite on 7a40475's
+src/tests (py3.13.4, numpy 2.5.5): 2543 passed, 2 skipped (crosscheck not installed); golden EXACT 18/18 incl.
+eclipse_parser and the frozen legacy file (the decision's Linux 1-2 ULP eclipse_parser failure does not occur here).

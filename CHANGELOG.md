@@ -23,7 +23,8 @@ seen to hit any of this.
 - Plane positions are checked after the grouping and before any warning or slab work (`compute._plane_positions`):
   every contour mean z and plane z must be finite, within 1e-6 mm (`_ON_PLANE_TOL_MM`) of the range of its own inputs (a
   contour's vertex z; a plane's contour means), strictly ascending, and, with the vertices, span at most 3000 mm. The
-  plain means are tried first and kept when they pass, which they do for ordinary coordinates. Otherwise every contour
+  plain means are tried first and kept when they pass, which they do for ordinary structures (see Numeric changes for
+  the exceptions). Otherwise every contour
   mean is recomputed (`compute._repaired_mean`: the common value of a constant array, else
   `clip(lo + mean(z - lo), lo, hi)` with the array's own extremes), the contours are regrouped from those means, and
   every plane z is recomputed the same way; the duplicate and geometry warnings count the final planes. Far out the
@@ -60,8 +61,8 @@ seen to hit any of this.
   with batching off in one `check_planes` call (0.08 s and 0.18 s at offset 0; 1e-12 instead of 1e-14 would take about
   3 s and 16 s). Counts are the same. README Conventions (Self-intersecting and Overlapping contours, Cost) states
   this; the Contour extent row states the z rule, the plane-position check and the known limit below. One dense
-  contour far out is slower too: a 4000-edge circle of radius 100 mm at (1e15, 1e15) takes about 0.55 s in
-  `check_planes`, against 0.02 s with the fixed slack (counts 0, 0, 0 with both). The install line says v0.11.0.
+  contour far out is slower too: a 4000-edge circle of radius 100 mm at (1e15, 1e15) takes about 0.35-0.55 s in
+  `check_planes`, against 0.01-0.02 s with the fixed slack (counts 0, 0, 0 with both). The install line says v0.11.0.
 
 ### Tests
 - New tests/test_far_z.py: the z-span raise (all four `z_sampling` x `shape` combinations, multi- and single-frame
@@ -99,11 +100,15 @@ seen to hit any of this.
   an in-grid plane; they now skip alone without a warning and raise the z text with an in-grid plane.
 - Plane positions. Where the plain means fail the check (a mean more than 1e-6 mm outside its inputs, planes not
   strictly ascending, or positions spanning more than 3000 mm), the repaired means can change the grouping, the
-  duplicate and geometry warnings, a skip and the slab weights. This happens only far out: contours at one z, whatever
-  their row counts, are one plane at that z (six and three rows at 3.779163162526425e280 did not finish on v0.10.0 and
-  now skip with `OUT_OF_GRID`), and two planes one float apart at 1.77e19 and 1.749e19 get exact positions and 2048 mm
-  slabs (gaps of 12288 mm and -2048 mm on v0.10.0). 256 seeded ordinary structures in four modes (z between -6 and
-  16 mm, 3 to 129 vertices, with and without 0.003 mm z jitter) are byte-identical to v0.10.0.
+  duplicate and geometry warnings, a skip and the slab weights. Far out: contours at one z, whatever their row counts,
+  are one plane at that z (six and three rows at 3.779163162526425e280 did not finish on v0.10.0 and now skip with
+  `OUT_OF_GRID` on a multi-frame grid), and two planes one float apart at 1.77e19 and 1.749e19 get exact positions and
+  2048 mm slabs (gaps of 12288 mm and -2048 mm on v0.10.0). At ordinary z, only a structure whose vertex span is
+  exactly 3000 mm, or within a few ulps of it, can be affected: its plain means can put the positions an ulp over the
+  cap (seven vertices at 2999.9 against one contour at -0.1 have a plain mean of 2999.9000000000005), so the plane z
+  are the repaired values (2999.9) and the slab positions move by about an ulp. 64 seeded ordinary structures in four
+  modes (256 DVHs; z between -6 and 16 mm, 3 to 129 vertices, with and without 0.003 mm z jitter) are byte-identical
+  to v0.10.0.
 - Slack. The per-item pads (`_proximity_grid`, `_boxes_close`, `_boxes_touch`) are unchanged up to M = 1e8 mm and
   larger beyond it; the batched pad is unchanged up to M = 1e6 mm and smaller beyond (its slack term keeps the fixed
   1e-6 mm until 1e8 mm and is 100 times smaller than v0.10.0's above that, never below the per-item v0.10.0 pad). A
