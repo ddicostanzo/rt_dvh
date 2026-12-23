@@ -6,6 +6,41 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.11.1] - 2026-12-23
+
+Hardening from the PR #54 review (#55): documentation and tests only.
+
+### Changed
+- README Conventions (Self-intersecting and Overlapping contours, Cost) and the `_contour_checks` module docstring:
+  far out the pad is about 10 mm on each box, so the pair pre-filter (`_boxes_touch`, which also serves the batched
+  pairs) passes contours whose boxes are up to about 20 mm apart, not 10 mm; point lookups in the proximity index reach
+  about 10 mm. The v0.11.0 entry below is corrected the same way. Wording only.
+- README Cost timings of the 1,000-squares workloads (one `check_planes` call, batched): 1,000 separate 1 mm squares
+  about 0.4 s (was 0.3 s), 1,000 edge-sharing ones about 0.5 s (was 0.43 s). Measured interleaved on one machine
+  (numpy 2.5.5, py3.13, one BLAS thread, median of 15): separate 0.32-0.36 s on v0.10.0 against 0.40-0.42 s on v0.11.0;
+  edge-sharing 0.46-0.49 s against 0.51-0.52 s (#55 attributes it to the per-call `_max_abs` of the scaled slack). The
+  per-contour figure (one by one) and the batching-off figures are left as they are: v0.10.0 and v0.11.0 measure the
+  same within noise there (interleaved, three contours of 4, 40 and 256 edges: about 0.7, 1.1 and 2.5 ms per contour on
+  both; back-to-back single runs, 1,000 separate squares with batching off: about 0.7 s on both).
+- The install line says v0.11.1.
+
+### Tests
+- tests/test_contour_slack.py: the pad pins of `_boxes_close`, `_boxes_touch` and `_proximity_grid` also run mirrored
+  through the origin (coordinates near -M), so an M taken from the signed maximum instead of the absolute value fails
+  them; `_plane_batched`'s own M (it does not use `_max_abs`) is pinned on a plane at -1e15 and at 1e15. The far-plane
+  differential with batching off spies `_proximity_grid` (the padded index) instead of `_build_grid` (which also counts
+  unpadded crossing grids), and counts only calls that built a grid. Each seeded far plane also gets the contours of a
+  seeded "variants" plane at the same shift, and a new test requires every component (near-duplicate,
+  self-intersecting, overlapping) to be nonzero on some plane of every shift (seed 48 gives at least two); before,
+  near-duplicate and self-intersecting counts were zero on every far plane. A new test counts the pairs that pass
+  `_boxes_touch` for the 300 squares, batched and not: none at offset 0 and more than 300 at 1e15, so a pad change
+  near the origin is detected without a wall-clock bound (the timing rows and their bounds are unchanged).
+- tests/test_far_z.py: the exact-3000 vertex-span case pins its outcome (`DVHSkip(NO_SLAB_THICKNESS)`, no warnings)
+  instead of an `isinstance` that any return satisfies.
+
+### Numeric changes
+None. No computed number, skip or warning changes for any input; the README Conventions edits are wording and timings.
+
 ## [0.11.0] - 2026-12-22
 
 Bounded z span, overflow-safe mean z and scaled per-item slack (closes #48). Defensive: no real structure has been
@@ -56,8 +91,8 @@ seen to hit any of this.
   `_proximity_grid`, so its grid cache key stays deterministic). Up to M = 1e8 mm the per-item pads equal v0.10.0's bit
   for bit; the batched pad equals v0.10.0's up to 1e6 mm. A larger pad only adds index candidates, and every decision
   is the same arithmetic.
-- Cost far out: at M = 1e15 mm the pad is about 10 mm, so contours within about 10 mm of each other become candidate
-  pairs. 300 separate 1 mm squares 3 mm apart on one plane at an offset of 1e15 mm take about 0.6 s batched and 4.6 s
+- Cost far out: at M = 1e15 mm the pad is about 10 mm, so contours whose boxes are up to about 20 mm apart become
+  candidate pairs (both boxes are padded; wording corrected in 0.11.1). 300 separate 1 mm squares 3 mm apart on one plane at an offset of 1e15 mm take about 0.6 s batched and 4.6 s
   with batching off in one `check_planes` call (0.08 s and 0.18 s at offset 0; 1e-12 instead of 1e-14 would take about
   3 s and 16 s). Counts are the same. README Conventions (Self-intersecting and Overlapping contours, Cost) states
   this; the Contour extent row states the z rule, the plane-position check and the known limit below. One dense

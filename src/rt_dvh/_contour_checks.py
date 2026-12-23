@@ -30,8 +30,9 @@ grid (#48): the fixed ``_SLACK_MM`` up to M = 1e8 mm, and 1e-14 * M beyond, whic
 of the decision arithmetic (an ulp of M is about 2e-16 * M) at any magnitude. M is one scalar per call: the boundary's
 largest |coordinate| for ``_proximity_grid`` (computed once per ``Boundary``), both box arrays, whole, for
 ``_boxes_close`` and ``_boxes_touch`` (so a one-against-many call has one pad), the batched edges for ``_batch_pad``.
-Far out the pad is a cost, not a risk: at M = 1e15 mm it is about 10 mm, so contours within about 10 mm of each other
-become candidate pairs (more pairs, never a different count). Below M = 1e8 mm every per-item pad is the v0.10.0 pad,
+Far out the pad is a cost, not a risk: at M = 1e15 mm it is about 10 mm, so points within about 10 mm of an edge become
+index candidates and, as ``_boxes_touch`` pads both boxes, contours whose boxes are up to about 20 mm apart become
+candidate pairs (more candidates, never a different count). Below M = 1e8 mm every per-item pad is the v0.10.0 pad,
 bit for bit.
 
 Switch. Three constants decide the path, each read at call time. ``_BRUTE_FORCE_MAX_EDGES`` is the only brute-force/

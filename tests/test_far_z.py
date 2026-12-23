@@ -160,7 +160,8 @@ class TestBoundary:
         tilted = _sq(20, 6.0)
         tilted[2, 2] = 6.0 + 3000.0
         res = compute_dvh([tilted], _grid([6.0]), sample_mm=2.0)
-        assert isinstance(res, (DVHResult, DVHSkip))  # exactly 3000 is accepted
+        # exactly 3000 is accepted: the guard passes and the one plane on a one-frame grid has no slab thickness
+        assert res == DVHSkip(reason=SkipReason.NO_SLAB_THICKNESS, warnings=())
         tilted[2, 2] = float(np.nextafter(tilted[2, 2], np.inf))
         with pytest.raises(ValueError, match=Z_TEXT):
             compute_dvh([tilted], _grid([6.0]), sample_mm=2.0)
