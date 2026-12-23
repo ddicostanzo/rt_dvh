@@ -6,6 +6,127 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.11.0] - 2026-12-22
+
+Bounded z span, overflow-safe mean z and scaled per-item slack (closes #48). Defensive: no real structure has been
+seen to hit any of this.
+
+### Fixed
+- `compute_dvh` raises `ValueError("contours span more than 3000 mm in z")` when the z span of the contours exceeds
+  3000 mm (`_MAX_Z_EXTENT_MM`, private; a span of exactly 3000 mm passes). The span is the largest minus the smallest
+  vertex z of the contours of 3 or more rows, taken right after the finite-z guard and before the planes are grouped, so
+  it never skips and no `RuntimeWarning` is emitted (a span that overflows counts as above the cap). The work of a
+  structure is proportional to its z span and had no bound; on v0.10.0 (this machine, numpy 2.5.5) two planes at z = 0
+  and z = 1e5 took 26 s (interpolate) to 46 s (extrude), ten planes near z = 1e300 with gaps of about 1e285 did not
+  finish (killed after 120 s), and the legacy mode returned 2e5 cc for two 0.5 cm^2 triangles at z = 0 and z = 1e6 mm
+  (7.5e306 cc, with a `RuntimeWarning`, at z = 0 and 5e307). They now raise in milliseconds.
+- Plane positions are checked after the grouping and before any warning or slab work (`compute._plane_positions`):
+  every contour mean z and plane z must be finite, within 1e-6 mm (`_ON_PLANE_TOL_MM`) of the range of its own inputs (a
+  contour's vertex z; a plane's contour means), strictly ascending, and, with the vertices, span at most 3000 mm. The
+  plain means are tried first and kept when they pass, which they do for ordinary structures (see Numeric changes for
+  the exceptions). Otherwise every contour
+  mean is recomputed (`compute._repaired_mean`: the common value of a constant array, else
+  `clip(lo + mean(z - lo), lo, hi)` with the array's own extremes), the contours are regrouped from those means, and
+  every plane z is recomputed the same way; the duplicate and geometry warnings count the final planes. Far out the
+  plain mean of identical values drifts by ulps worth thousands of mm. On v0.10.0, six rows and three rows at
+  z = 3.779163162526425e280 had means 8.06e264 apart (two planes, a run that did not finish); one 2 mm square at
+  z = 1.77e19 and 77 squares one float (2048 mm) above it gave planes 12288 mm apart, and at z = 1.749e19 with 78
+  squares the planes came out in descending order (-2048 mm, "weight must be >= 0" on some grids). Each is now one plane
+  at exactly the common z, or two planes exactly 2048 mm apart with 2048 mm slabs. The repair is not the default: its
+  rounding differs from `np.mean` by about an ulp, which can move a contour across `plane_tol_mm` (a radius-2 triangle
+  at z = 0.05 next to a square at z = 0 stays its own plane only with the plain mean).
+- The mean of a contour's z (in the plane grouping) and the mean of the contour means of a plane are overflow-safe
+  (`compute._safe_mean`): the plain `np.mean` whenever it is finite, so every input that worked
+  before keeps its bytes, else the sum of the scaled terms `x / n` clipped to `[x.min(), x.max()]`, computed without a
+  `RuntimeWarning`. Several contours near z = 5e307 on one plane used to overflow the plane mean to inf (with
+  `RuntimeWarning`s) and, next to an in-grid plane, fail downstream (`OverflowError` in `math.ceil`, or "dose and weight
+  must be finite"); a finite z now always gives a finite contour and plane z.
+- `DoseGrid._locate` runs its `(p - axis[i]) / spacing` divide under `np.errstate(over="ignore")`: a z near 1e308 on
+  frames under about 1 mm apart overflowed there with a `RuntimeWarning` ("overflow in divide"). The fraction is clipped
+  to [0, 1], so the result is unchanged and bit-identical.
+- Docstrings of `compute.py`, `_contour_checks.py` and tests/test_compute_input_guards.py that described the
+  mean-overflow raise or the fixed slack now describe the new behaviour.
+
+### Changed
+- `rt_dvh._contour_checks` (private, not part of the API): one slack, `_slack(M) = max(_SLACK_MM, 1e-14 * M)` with
+  M the largest |x| or |y| of the coordinates a call compares, pads the three per-item sites that used the fixed
+  `_SLACK_MM` (`_proximity_grid`, `_boxes_close`, `_boxes_touch`) and the batched pad (`_batch_pad(m)` is `ctol +
+  _slack(m)`; it was `ctol + max(1e-6, 1e-12 * m)`). `_boxes_touch` also serves the batched pair pre-filter. M is one
+  scalar per call (both box arrays, whole, for the two pre-filters; computed once per `Boundary` for
+  `_proximity_grid`, so its grid cache key stays deterministic). Up to M = 1e8 mm the per-item pads equal v0.10.0's bit
+  for bit; the batched pad equals v0.10.0's up to 1e6 mm. A larger pad only adds index candidates, and every decision
+  is the same arithmetic.
+- Cost far out: at M = 1e15 mm the pad is about 10 mm, so contours within about 10 mm of each other become candidate
+  pairs. 300 separate 1 mm squares 3 mm apart on one plane at an offset of 1e15 mm take about 0.6 s batched and 4.6 s
+  with batching off in one `check_planes` call (0.08 s and 0.18 s at offset 0; 1e-12 instead of 1e-14 would take about
+  3 s and 16 s). Counts are the same. README Conventions (Self-intersecting and Overlapping contours, Cost) states
+  this; the Contour extent row states the z rule, the plane-position check and the known limit below. One dense
+  contour far out is slower too: a 4000-edge circle of radius 100 mm at (1e15, 1e15) takes about 0.35-0.55 s in
+  `check_planes`, against 0.01-0.02 s with the fixed slack (counts 0, 0, 0 with both). The install line says v0.11.0.
+
+### Tests
+- New tests/test_far_z.py: the z-span raise (all four `z_sampling` x `shape` combinations, multi- and single-frame
+  grids, warnings as errors, spies on the grouping and checks), the exact-3000 boundary and its `nextafter` (also seven
+  vertices at 2999.9 against -0.1, whose plain mean is an ulp high), the order against the other guards, the former
+  hangs, `_safe_mean` against `np.mean` bit for bit and on the adversarial arrays, the 1.7e308 / 5e307 cases and the
+  quiet `_locate`. Contours at one far z (six and three rows at 3.779163162526425e280, rows 3 to 9 at 3e307, centred and
+  separated, and a lone seven-row contour at +-1e300) are one plane at exactly that z and skip with `OUT_OF_GRID` or
+  `NO_SLAB_THICKNESS` under 0.5 s, in all four modes. Two planes one float apart at 1.77e19 and 1.749e19 get exact
+  positions, 2048 mm slabs, positive weights and full coverage. The regrouping is tested on shuffled input of both
+  signs, on duplicates with different closing-vertex counts (counted once), on a forced plane-level reversal under 1e-6
+  mm, on a mean one ulp off far out and on a span 5e-7 mm over the cap; `_repaired_mean` on constant and random arrays;
+  and a triangle at z = 0.05 next to a square at 0 stays two planes. The hang-prone tests are named `test_hang_prone_*`.
+- New tests/test_contour_slack.py: the helper and each site's pad (`_proximity_grid`, `_boxes_close`, `_boxes_touch`,
+  `_batch_pad`) at M <= 1e8 and at 1e10 and 1e15, `check_planes` counts on seeded far planes (offsets 1e10, 1e12, 1e15;
+  contours above 64 edges) equal to tests/contour_reference.py with batching off and on, and the 300-squares timing
+  bounds at offset 1e15 (batched under 2.0 s, per item under 12 s) and at 0; the 4000-edge circle at (1e15, 1e15) has
+  the same counts with the scaled and the fixed slack (timings printed, not gated).
+- tests/test_compute_input_guards.py: the `huge-mean` cases move to the new expectations (a skip alone, the z error
+  mixed with in-grid contours). tests/test_contour_batching.py: the `_batch_pad` coefficient test now pins 1e-14.
+
+### Numeric changes
+- z span. Contours whose vertex z span exceeds 3000 mm now raise `ValueError("contours span more than 3000 mm in
+  z")`, whatever they did before (a result, a skip, another error, or a run that did not finish), in all four
+  `z_sampling` x `shape` combinations. It is never skipped, and it comes before any x or y check. For example, a
+  structure with an outlying plane (six planes 2 mm apart plus one at z = 1e6) computed a `DVHResult` with
+  `PARTIAL_GRID_COVERAGE` and now raises; py_o3's ingest turns the `ValueError` into a per-slot skip (the other slots
+  still compute). Two planes at z = 0 and z = 1e5 took 26 to 46 s and now raise. A span up to and
+  including 3000 mm changes nothing.
+- Reversal of v0.9.0. v0.9.0 made a contour whose mean z overflows (1.7e308 in every row) raise
+  `ValueError("contour coordinates must be finite")`. A finite z never raises that now (the means are overflow-safe):
+  such a structure alone skips quietly (`OUT_OF_GRID`, or `NO_SLAB_THICKNESS` on a single-frame grid), and mixed with
+  in-grid contours it raises the z text above. A non-finite z raises the finite-z error as before. Four triangles at
+  5e307 on one plane used to skip alone with `OUT_OF_GRID` and five `RuntimeWarning`s, and to raise `OverflowError` with
+  an in-grid plane; they now skip alone without a warning and raise the z text with an in-grid plane.
+- Plane positions. Where the plain means fail the check (a mean more than 1e-6 mm outside its inputs, planes not
+  strictly ascending, or positions spanning more than 3000 mm), the repaired means can change the grouping, the
+  duplicate and geometry warnings, a skip and the slab weights. Far out: contours at one z, whatever their row counts,
+  are one plane at that z (six and three rows at 3.779163162526425e280 did not finish on v0.10.0 and now skip with
+  `OUT_OF_GRID` on a multi-frame grid), and two planes one float apart at 1.77e19 and 1.749e19 get exact positions and
+  2048 mm slabs (gaps of 12288 mm and -2048 mm on v0.10.0). At ordinary z, only a structure whose vertex span is
+  exactly 3000 mm, or within a few ulps of it, can be affected: its plain means can put the positions an ulp over the
+  cap (seven vertices at 2999.9 against one contour at -0.1 have a plain mean of 2999.9000000000005), so the plane z
+  are the repaired values (2999.9) and the slab positions move by about an ulp. 64 seeded ordinary structures in four
+  modes (256 DVHs; z between -6 and 16 mm, 3 to 129 vertices, with and without 0.003 mm z jitter) are byte-identical
+  to v0.10.0.
+- Slack. The per-item pads (`_proximity_grid`, `_boxes_close`, `_boxes_touch`) are unchanged up to M = 1e8 mm and
+  larger beyond it; the batched pad is unchanged up to M = 1e6 mm and smaller beyond (its slack term keeps the fixed
+  1e-6 mm until 1e8 mm and is 100 times smaller than v0.10.0's above that, never below the per-item v0.10.0 pad). A
+  count can change only where a pad missed or now misses a pair the brute-force reference sees. No fixed-slack miss was
+  found: the far-plane tests (36 planes at 1e10, 1e12 and 1e15 mm, batching off and on) and the 4000-edge circle at
+  (1e15, 1e15) equal tests/contour_reference.py or the fixed slack on v0.10.0 as well, so the change is defensive and no
+  count is known to change.
+- `DoseGrid._locate` results are bit-identical; only the `RuntimeWarning` is gone.
+- The golden corpus is unchanged (`DVH_GOLDEN_EXACT=1` passes, no fixture changed). Every other item changes no dose,
+  volume, metric, skip or warning. README Conventions changes state the z rule, the plane-position check, the far-out
+  cost and the known limit.
+
+### Follow-ups
+Not in this release.
+- A `DoseGrid` frame-spacing check: a single-plane structure takes the dose grid's frame spacing as its slab thickness,
+  which has no bound (frames 1e4 mm apart take 2.1 s), and the z-span rule does not see it. README Conventions (Contour
+  extent) states it as a known limit; #53 will decide the check.
+
 ## [0.10.0] - 2026-12-21
 
 Count-neutral batching of the self-intersection and overlap checks per plane (closes #47).

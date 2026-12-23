@@ -124,7 +124,8 @@ class DoseGrid:
         if len(axis) == 1:
             return np.zeros(p.shape, dtype=int), np.zeros(p.shape), ok
         i = np.clip(np.searchsorted(axis, p, side="right") - 1, 0, len(axis) - 2)
-        t = np.clip((p - axis[i]) / (axis[i + 1] - axis[i]), 0.0, 1.0)
+        with np.errstate(over="ignore"):  # a z near 1e308 on closely spaced frames overflows here: t is clipped to [0, 1]
+            t = np.clip((p - axis[i]) / (axis[i + 1] - axis[i]), 0.0, 1.0)
         return i, t, ok
 
     def contains(self, points, *, z_tol_mm: float = _EPS) -> np.ndarray:

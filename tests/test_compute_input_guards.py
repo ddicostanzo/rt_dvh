@@ -1,8 +1,10 @@
 """Input guards of ``compute_dvh`` that run before plane grouping, and the order of the geometry checks (#46).
 
-The contour shape check (``TypeError``) and the z finiteness check (``ValueError``) come first, then the grouping; the
-geometry checks run after the x/y extent raise on the non-skip path. Inputs are in-memory numpy contours and a
-``DoseGrid`` built directly. A contour z is never far beyond the dose grid: a z of 1e6 mm does not finish (deferred).
+The contour shape check (``TypeError``), the z finiteness check (``ValueError``) and the z span check (``ValueError``,
+more than 3000 mm, tests/test_far_z.py) come first, then the grouping; the geometry checks run after the x/y extent
+raise on the non-skip path. Inputs are in-memory numpy contours and a ``DoseGrid`` built directly. A finite z never
+raises the finite-z error, however large: its mean is overflow-safe, so a structure at z = 1.7e308 alone skips and one
+mixed with in-grid contours raises the z span error (#48).
 """
 
 from __future__ import annotations
@@ -40,9 +42,9 @@ def _spies(monkeypatch):
     log = {"group": [], "check": []}
     real_group, real_check = dvh_compute._group_planes, dvh_compute._check_planes
 
-    def group(contours, tol):
+    def group(contours, tol, *rest):
         log["group"].append(1)
-        return real_group(contours, tol)
+        return real_group(contours, tol, *rest)
 
     def check(planes, tol):
         log["check"].append(1)
@@ -60,14 +62,13 @@ def _with_z(contour, rows, value):
 
 
 def _bad_z_contours():
-    """Contours with a non-finite z, or a z whose mean overflows, as (id, contour)."""
+    """Contours with a non-finite z (NaN, +inf or -inf in some row), as (id, contour)."""
     base = _sq(20, 6.0)
     return [
         ("nan", _with_z(base, 1, np.nan)),
         ("all-nan", _with_z(base, slice(None), np.nan)),
         ("+inf", _with_z(base, 2, np.inf)),
         ("-inf", _with_z(base, 0, -np.inf)),
-        ("huge-mean", _with_z(base, slice(None), 1.7e308)),
     ]
 
 
@@ -118,6 +119,32 @@ class TestNonFiniteZ:
         for name in NUMERIC:
             assert getattr(res, name) == getattr(alone, name), name
         assert res.metrics == alone.metrics and res.warnings == alone.warnings
+
+    @pytest.mark.parametrize("rows", [3, 4], ids=["3-row", "4-row"])
+    @BOTH_MODES
+    @GRIDS
+    def test_a_huge_z_whose_mean_overflowed_no_longer_raises_the_finite_error(self, monkeypatch, frames, kw, rows):
+        # v0.9.0 raised FINITE_TEXT here; the overflow-safe mean (#48) makes a finite z always finite
+        huge = _with_z(_sq(20, 6.0)[:rows], slice(None), 1.7e308)
+        log = _spies(monkeypatch)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            res = compute_dvh([huge], _make_grid(frames), **kw)
+        reason = SkipReason.OUT_OF_GRID if frames is None else SkipReason.NO_SLAB_THICKNESS
+        assert isinstance(res, DVHSkip) and res.reason is reason
+        assert log["group"] == [1]
+
+    @BOTH_MODES
+    @GRIDS
+    def test_a_huge_z_mixed_with_good_contours_raises_the_z_span_error_before_grouping(self, monkeypatch, frames, kw):
+        huge = _with_z(_sq(20, 6.0), slice(None), 1.7e308)
+        log = _spies(monkeypatch)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pytest.raises(ValueError) as info:
+                compute_dvh([*_good(), huge], _make_grid(frames), **kw)
+        assert str(info.value) == "contours span more than 3000 mm in z"
+        assert log == {"group": [], "check": []}
 
     def test_only_short_contours_with_a_bad_z_give_no_contours(self):
         short = _with_z(_sq(20, 6.0), 1, np.nan)[:2]

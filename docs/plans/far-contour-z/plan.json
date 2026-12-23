@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "task-01",
+      "title": "Bounded z span and overflow-safe mean z in compute_dvh; quiet DoseGrid._locate",
+      "depends_on": [],
+      "files": [
+        "src/rt_dvh/constants.py",
+        "src/rt_dvh/compute.py",
+        "src/rt_dvh/dose_grid.py",
+        "tests/test_far_z.py",
+        "tests/test_compute_input_guards.py"
+      ],
+      "file_ops": {
+        "src/rt_dvh/constants.py": "modify",
+        "src/rt_dvh/compute.py": "modify",
+        "src/rt_dvh/dose_grid.py": "modify",
+        "tests/test_far_z.py": "create",
+        "tests/test_compute_input_guards.py": "modify"
+      },
+      "test_approach": "Spec docs/specs/2026-12-22-far-contour-z.md decisions 1-6 and 11, criteria 1-9. RED first: write tests/test_far_z.py (in-memory numpy contours and a DoseGrid built directly, as tests/test_compute_input_guards.py does; warnings as errors via warnings.simplefilter('error') or the filterwarnings('error') mark; spies on dvh_compute._group_planes, dvh_compute._count_duplicates and dvh_compute._check_planes as in test_compute_input_guards.py), run it, confirm the failures, then implement: a private overflow-safe mean helper in compute.py (plain np.mean when finite, else np.clip(np.sum(x / n), x.min(), x.max()) under np.errstate), used for the per-contour mean in the finite-z guard and in _group_planes and for the per-plane mean of the contour means; private _MAX_Z_EXTENT_MM = 3000.0 in constants.py; the z-span raise right after the finite-z guard over every vertex z and every per-contour mean of the kept contours, computed quietly (inf counts as above the cap); np.errstate(over='ignore') around the divide in DoseGrid._locate. Move the `huge-mean` cases of tests/test_compute_input_guards.py to the new expectations (decision 6) and update its module and _bad_z_contours docstrings; do not delete other assertions. Update the compute.py module docstring, compute_dvh's Raises section and the guard's errstate comment. Timing asserts use time.perf_counter around one call. Use UV_PROJECT_ENVIRONMENT=D:/DevCache/venvs/rt_dvh-far-z-task-01 (uv sync --locked --extra dev -p 3.13, then uv run --no-sync; check rt_dvh.__file__ points into this worktree) and delete the venv when done. Never pipe a heredoc into python in Git Bash; write a script file. Mark the hang-prone tests (0 / 1e5 mm, 10 planes near 1e300, the 3.78e280 mean drift) with a module-level name such as HANG_PRONE so they can be deselected: on v0.10.0 the 1e300 and 3.78e280 cases never finish and 0 / 1e5 takes 26-46 s per mode, growing memory. For RED, run the rest normally (with -k 'not hang_prone' or equivalent) for a real failure list, then run each marked test alone under timeout 30; a timeout counts as RED. Pre-green runs of the marked tests use the same timeout. Afterwards kill any python process this task started (by its PID), never others. A failure of a timed test is re-run once alone before it counts.",
+      "criteria": [
+        "Contours whose z span exceeds 3000 mm raise ValueError with the exact text \"contours span more than 3000 mm in z\" in all four z_sampling x shape combinations, on a multi-frame and a single-frame grid, with no RuntimeWarning (warnings as errors), and without calling dvh_compute._group_planes, dvh_compute._count_duplicates or dvh_compute._check_planes (spies); this includes 6 in-grid planes 2 mm apart plus one plane at z = 1e6",
+        "A span of exactly 3000 mm (two planes at 0 and 3000) does not raise and returns a DVHResult; np.nextafter(3000.0, inf) raises",
+        "Order: a non-2-D contour raises the TypeError; a NaN or inf z raises \"contour coordinates must be finite\" even when the span is also too large; a z-span violation raises the z text even when x or y also span more than 1000 mm or are non-finite; an input that would skip with NO_SLAB_THICKNESS (one plane via a large plane_tol_mm, single-frame grid) raises the z text when its span is above the cap; a contour of fewer than 3 rows is dropped before the check and never raises",
+        "Contours at z = -1.7e308 and +1.7e308 raise the z text with no RuntimeWarning",
+        "Two planes at z = 0 and z = 1e5, and 10 planes near 1e300 with gaps of about 1e285, each raise the z text in under 0.5 s",
+        "A 6-row and a 3-row contour with every z = 3.779163162526425e280 raise the z text in under 0.5 s in all four modes (vault [[summed-identical-floats-not-bit-exact-to-the-single-value]])",
+        "The mean helper equals np.mean bit for bit on every array whose plain mean is finite (seeded random arrays across magnitudes, and every per-contour z array of the golden inputs in tests/golden_core.py), and returns a finite value within [x.min(), x.max()] with no RuntimeWarning for [v] * n with v in (MAX, nextafter(MAX, 0), 1.7e308, 1e308, 9e307) and n in 1..64, [MAX, MAX, -MAX, -MAX] (gives 0.0), [MAX, -MAX], [5e307] * 7, and for n in (8, 9, 128, 129, 1000, 1001): n/2 MAX then -MAX, alternating MAX/-MAX, [MAX] * n and [-MAX] * n (vault [[guard-the-value-you-emit-not-the-intermediate]])",
+        "Contours with 1.7e308 in every row (3-row and 4-row), alone, give OUT_OF_GRID on a multi-frame grid and NO_SLAB_THICKNESS on a single-frame grid in all four modes with no RuntimeWarning; a 3-row contour with every z = MAX, alone, gives OUT_OF_GRID; four 3-row and four 4-row contours at z = 5e307 on one plane, alone, give OUT_OF_GRID with no RuntimeWarning, and the same plus an in-grid plane raises the z text (no OverflowError); 10 planes at z = 1e17 + 16k give OUT_OF_GRID with no RuntimeWarning; contours with every z = 3e307 and row counts 3 to 9 raise the z text; a lone triangle at z = 5.9e307 and, as a separate input, a lone triangle at z = 1.7e308, each on a grid with 0.25 mm frames, give OUT_OF_GRID with no RuntimeWarning in all four modes",
+        "tests/test_dose_grid.py passes unchanged (DoseGrid._locate, sample and contains are bit-identical for in-range points)",
+        "The compute.py module docstring, compute_dvh's Raises section and the finite-z guard's errstate comment state the z rule and no longer say a contour whose mean z is not finite raises; tests/test_compute_input_guards.py's module docstring and _bad_z_contours docstring match the new behaviour",
+        "DVH_GOLDEN_EXACT=1 uv run --no-sync pytest tests/test_golden_core.py passes with no fixture diff, and tests/test_compute_input_guards.py, tests/test_compute.py, tests/test_shape_interp.py (including its pinned compute.py and compute_dvh docstring phrases), tests/test_zsampling.py, tests/test_dose_grid.py and tests/test_contour_warnings.py pass"
+      ]
+    },
+    {
+      "id": "task-02",
+      "title": "Scaled slack max(1e-6, 1e-14 * M) at the three per-item pad sites and _batch_pad",
+      "depends_on": [
+        "task-01"
+      ],
+      "files": [
+        "src/rt_dvh/_contour_checks.py",
+        "tests/test_contour_slack.py",
+        "tests/test_contour_batching.py"
+      ],
+      "file_ops": {
+        "src/rt_dvh/_contour_checks.py": "modify",
+        "tests/test_contour_slack.py": "create",
+        "tests/test_contour_batching.py": "modify"
+      },
+      "test_approach": "Spec docs/specs/2026-12-22-far-contour-z.md decisions 7-8, criteria 10-12. RED first: write tests/test_contour_slack.py (in-memory numpy contours; reuse tests/contour_gen.py and tests/contour_reference.py as tests/test_contour_batching.py does), run it, confirm the failures, then implement one private slack helper max(_SLACK_MM, 1e-14 * m) used by _proximity_grid (M from the boundary's edges, so the bd._grids cache key stays deterministic), _boxes_close and _boxes_touch (M one scalar per call: the largest |x| or |y| of both box arrays, whole, including the one-against-many calls near lines 902, 1064 and 1226) and _batch_pad (ctol + slack(m)). Update the v0.10.0 _batch_pad unit test in tests/test_contour_batching.py to the new coefficient (do not delete it). Try to construct a plane where the v0.10.0 fixed slack misses a pair the reference sees; record the result (found or not) in findings.md under task-02. Mutation check: revert each site in turn to the fixed _SLACK_MM (and _batch_pad to 1e-12) and confirm its test fails; back up the file and restore from the backup, never git checkout it. Update the _contour_checks.py module docstring (lines ~13 and ~23-25) and the docstrings of _proximity_grid, _boxes_close, near_pair and _boxes_touch. Timing tests: one check_planes call timed with time.perf_counter. Use UV_PROJECT_ENVIRONMENT=D:/DevCache/venvs/rt_dvh-far-z-task-02 (uv sync --locked --extra dev -p 3.13, then uv run --no-sync; check rt_dvh.__file__ points into this worktree) and delete it when done. Never pipe a heredoc into python in Git Bash. Compute the boundary's M once per Boundary (stored on it) so a cached _proximity_grid lookup stays O(1). Only the pad pins must be RED; running criterion 3's planes on unmodified code is the time-boxed search for a fixed-slack miss. If a far-plane mismatch traces to a crossing grid or the row index, stop and record it in findings.md as a spec conflict; do not change other sites. A failure of a timed test is re-run once alone before it counts.",
+      "criteria": [
+        "A private helper gives the slack max(_SLACK_MM, 1e-14 * m) and is a separate function (not inlined into the batched seams); the helper and _batch_pad are tested directly (tol + 1e-6 for M <= 1e8, tol + 1e-14 * M for M = 1e10 and 1e15); for _boxes_close and _boxes_touch (which pads both boxes, so its gap threshold is 2 x pad) a test shows a pair whose gap is just above the fixed threshold (by a few ulp at its magnitude) is rejected at M <= 1e8, and a pair whose gap lies between the fixed and the scaled threshold (for example ntol + 5e-5 at 1e10 and 0.125 mm at 1e15 for _boxes_close; the same with 2 x pad for _boxes_touch) is accepted at M = 1e10 and 1e15; _proximity_grid's pad is shown through its bd._grids key; reverting any site to the fixed _SLACK_MM (or _batch_pad to 1e-12) fails its test, checked by backing up the file and restoring the backup, never git checkout (vault [[mutation-revert-by-git-checkout-destroys-the-uncommitted-fix]])",
+        "The v0.10.0 _batch_pad unit test in tests/test_contour_batching.py is updated to the 1e-14 coefficient, not deleted",
+        "Far planes are built in tests/test_contour_slack.py with tests.contour_gen.random_plane(rng, shift=s, kind=k), s in (1e10, 1e12, 1e15), and tests/contour_gen.py is unchanged; on them check_planes counts equal tests/contour_reference.py with batching off (_BATCH_MAX_EDGES = -1) and with batching on; only planes holding a contour of more than 64 edges are used; at each shift separately, a _build_grid spy shows per-item grids were built on at least 3 planes with batching off, _plane_batched returned without falling back on at least 3 planes with batching on, and at least 3 planes have nonzero reference counts (pattern of tests/test_contour_batching.py:786-799), the planes are few enough that the brute-force reference stays fast, and PR #51's far-plane differential tests still pass",
+        "300 separate 1 mm squares on one plane at offset 1e15, square origins 3 mm apart, take under 2.0 s batched and under 12 s with batching off in one check_planes call, with counts (0, 0, 0); the same squares at offset 0 give (0, 0, 0), and every per-item pad equals v0.10.0's bit for bit for M <= 1e8 and the batched pad for M <= 1e6 (criterion 1), so offset-0 work is unchanged",
+        "The _contour_checks.py module docstring, the _SLACK_MM comment, and the docstrings of _proximity_grid, _boxes_close, near_pair (keeping its pinned phrases 'test-facing' and 'not called by check_planes'), _boxes_touch and _batch_pad state the scaled slack; findings.md records whether a fixed-slack miss was constructed",
+        "tests/test_contour_checks.py (including its criterion-14 timing bounds, never loosened), tests/test_contour_core.py and tests/test_contour_batching.py (including the no-np.clip/np.sqrt source check of the batched seams) pass unchanged except the _batch_pad coefficient test"
+      ]
+    },
+    {
+      "id": "task-03",
+      "title": "Release v0.11.0: README Conventions, CHANGELOG, version; full verification",
+      "depends_on": [
+        "task-01",
+        "task-02"
+      ],
+      "files": [
+        "README.md",
+        "CHANGELOG.md",
+        "src/rt_dvh/__init__.py"
+      ],
+      "file_ops": {
+        "README.md": "modify",
+        "CHANGELOG.md": "modify",
+        "src/rt_dvh/__init__.py": "modify"
+      },
+      "test_approach": "Spec docs/specs/2026-12-22-far-contour-z.md criteria 13-14 and the AGENTS.md release checklist. Edit the docs, then run the full suite in the background (about 5-6 min), ruff, and DVH_GOLDEN_EXACT=1 uv run --no-sync pytest tests/test_golden_core.py on Python 3.13 with the locked numpy. test_packaging compares the wheel version against __version__. Use UV_PROJECT_ENVIRONMENT=D:/DevCache/venvs/rt_dvh-far-z-task-03 and delete it when done. Never pipe a heredoc into python in Git Bash.",
+      "criteria": [
+        "The full suite passes with its existing assertions (except the huge-mean cases moved by decision 6 and the _batch_pad coefficient), DVH_GOLDEN_EXACT=1 pytest tests/test_golden_core.py passes with no fixture changed (git diff --stat tests/fixtures is empty), ruff check src tests is clean, and tests/test_isolation.py passes with __all__, PUBLIC_API and PHANTOMS_API unchanged",
+        "README Conventions Contour extent row states the z rule (vertex z and contour means, 3000 mm, raised after the finite-z guard and before the planes are grouped, never skipped) and no longer says a z whose per-contour mean overflows raises; it states the known limit that a single-plane structure takes the dose grid's frame spacing as its slab thickness, unbounded",
+        "README Conventions Self-intersecting and Overlapping contours rows' Cost sentences state the far-out cost of the scaled slack (pad about 10 mm at 1e15 mm)",
+        "CHANGELOG has a [0.11.0] - 2026-12-22 entry with Fixed / Changed / Tests sections and a Numeric changes section listing decision 1 (including a structure with an outlying plane that computed with PARTIAL_GRID_COVERAGE and now raises, and py_o3's per-slot skip), decision 6 (the reversal of v0.9.0's raise and its far-out consequence above about 1.8e19 mm), decision 7 (per-item pads grow and the batched pad shrinks above 1e6 mm; whether a fixed-slack miss was found) and the golden corpus unchanged; the [0.9.0] and [0.10.0] entries are unchanged",
+        "__version__ in src/rt_dvh/__init__.py and the README install line say 0.11.0"
+      ]
+    }
+  ],
+  "groups": [
+    [
+      "task-01"
+    ],
+    [
+      "task-02"
+    ],
+    [
+      "task-03"
+    ]
+  ],
+  "metadata": {
+    "created": "2026-12-22",
+    "spec": "docs/specs/2026-12-22-far-contour-z.md",
+    "profile": "project-profile.yml",
+    "issue": 48,
+    "release": "v0.11.0",
+    "guardrails": [
+      "vault [[guard-the-value-you-emit-not-the-intermediate]]: the mean fallback is the only new intermediate; adversarial arrays test it (task-01); the plain path is kept so golden bytes do not move",
+      "vault [[summed-identical-floats-not-bit-exact-to-the-single-value]]: means of identical z need not equal that z; the span included the per-contour means (task-01); SUPERSEDED 2026-12-23: admission is vertex-only and drifting means are repaired after grouping (review-loop fix)",
+      "vault [[mutation-revert-by-git-checkout-destroys-the-uncommitted-fix]]: mutation checks back up and restore the file, never git checkout (task-02)",
+      "memory unc-venv-dll-load: the U: share venv cannot load numpy's DLLs; every task uses its own UV_PROJECT_ENVIRONMENT under D:/DevCache/venvs, checks rt_dvh.__file__, and deletes the venv when done",
+      "Never pipe a heredoc into python in Git Bash (it hangs); write a script file",
+      "AGENTS.md: synthetic in-memory test data only; error and warning text fixed; golden corpus never edited; public API pinned; library imports stdlib, numpy and pydicom only; no logging or file writes",
+      "Timing bounds carry at least 3x headroom over an idle run; they run inside the full suite",
+      "Phase 2 orchestrator files the follow-up issue for a DoseGrid frame-spacing check (spec decision 9, user-approved) and lists it in the PR body",
+      "SUPERSEDED 2026-12-23 (PR #54 decision): no merge, tag or py_o3 pin bump without the user; /dev stops before merging",
+      "Release commit subject: fix: bounded z span, overflow-safe mean z and scaled slack (#N); v0.11.0"
+    ],
+    "schedule_note": "task-02 depends on task-01 only to keep the two tasks' timed tests from running at the same time (plan review); it uses none of task-01's output.",
+    "prefreeze_checks": "2026-12-22, numpy 2.5.5: task-02 criterion 3 probed before freeze with random_plane (seed 48, kinds 0-6) at shifts 1e10 / 1e12 / 1e15, 12 planes each holding a contour of more than 64 edges (49-55 draws per shift). Patched slack (per-plane _SLACK_MM = max(1e-6, 1e-14 * M), _batch_pad at 1e-14): counts equal tests/contour_reference.py on every plane, batching off and on. Per-shift floors: per-item grids built on 12/12/12 planes, _plane_batched returned on 12/11/9, nonzero reference counts on 12/12/10. Unpatched v0.10.0 fixed slack: no miss on any of the 36 planes, so no fixed-slack miss was found by this search (CHANGELOG: defensive unless task-02 constructs one). Script: session scratchpad prefreeze_slack.py (not committed).",
+    "amendment_2026_12_23": "Review-round fix after the halt on 6426eea (CR1-CR3), per the user's PR #54 decision comment and the spec's Amendment section: vertex-only z-span admission; compute._plane_positions checks finite, strictly ascending, bounded positions with no mean more than _ON_PLANE_TOL_MM outside its inputs, and on failure recomputes both levels with compute._repaired_mean and regroups; 1e-14 slack kept, the far circle's equal counts tested and its timing recorded. Task criteria that named the pooled-mean span or the 3e307 / 3.78e280 raises are replaced by the spec's revised acceptance criteria; the orchestrator implemented this itself (Step 2.9 / Phase 3), not a new task."
+  }
+}

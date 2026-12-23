@@ -96,7 +96,9 @@ def test_the_batched_entry_and_the_plane_entry_run_under_quiet():
 
 
 def test_batch_pad_scales_with_the_largest_coordinate_and_has_the_fixed_floor():
-    assert cc._batch_pad(1e12) >= cc._CONTACT_TOL_MM + 1.0
+    # #48: the coefficient is 1e-14 (v0.10.0: 1e-12), the same slack as the per-item pads (tests/test_contour_slack.py)
+    assert cc._batch_pad(1e14) == cc._CONTACT_TOL_MM + 1e-14 * 1e14 >= cc._CONTACT_TOL_MM + 1.0
+    assert cc._batch_pad(1e15) < cc._CONTACT_TOL_MM + 11.0
     assert cc._batch_pad(0.0) == cc._CONTACT_TOL_MM + cc._SLACK_MM
     assert cc._batch_pad(1.0) == cc._CONTACT_TOL_MM + cc._SLACK_MM
 
