@@ -99,3 +99,20 @@ spies, no run-away): the 21 mm cases for the read / direct / duck grids in every
 outside a coarse grid, both precedence positive controls, and the x/y-extent-vs-new-errors tests on both grids. The precedence tests
 for the older errors correctly pass under the mutation (they do not depend on the guard). File restored with
 `git checkout -- src/rt_dvh/compute.py`; `git diff -- src` empty.
+
+## task-03
+
+Files: README.md (Slab thickness and Contour extent rows, install line), CHANGELOG.md ([0.12.0]), src/rt_dvh/__init__.py
+(`__version__` 0.12.0), src/rt_dvh/compute.py (docstrings only: `_slab_thickness`, `_slab_halves`, `compute_dvh` Raises).
+
+Decisions:
+- Slab thickness row: the sentence "A single plane uses the dose frame spacing." is replaced in place (one table line)
+  by the single-plane rule, both errors with their order, the float32 note, and "two or more planes never read the grid
+  spacing". The "#53 will decide" known limit in the Contour extent row became a "Single-plane bound" sentence with the
+  precedence; both lone far plane sentences (1.7e308, 1e300) now say OUT_OF_GRID only when the median frame spacing is at
+  most 20 mm, NO_SLAB_THICKNESS on a single-frame grid, otherwise the thickness error.
+- CHANGELOG [0.12.0] has no PR number (not known yet); the commit subject carries it later.
+- The Tests section of [0.12.0] names only tests/test_single_plane_slab.py (task-02's scope file lands separately; add it
+  to the entry if it is merged in the same PR).
+- Verified: test_packaging, test_isolation, test_single_plane_slab 318 passed; ruff and compileall clean; no code line
+  of compute.py changed.

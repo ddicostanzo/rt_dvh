@@ -305,7 +305,9 @@ def _slab_thickness(zs: np.ndarray, frame_spacing: float | None, *, cap_at_media
     median plane spacing and the neighbouring gaps, plus 0.05 mm) gives its real half-gap, a disconnected one (separate
     pieces, a skipped slice) ``min(gap, median)`` / 2 (``_half_gaps``). With ``cap_at_median`` (the legacy mode) every
     half-gap is instead capped at half the median spacing, as in v0.1.9. An end plane takes its single neighbour's
-    half-gap on both sides. A single plane uses ``frame_spacing`` (None when that is unknown). Limit: a few-plane
+    half-gap on both sides. A single plane uses ``frame_spacing`` (None when that is unknown); ``compute_dvh`` bounds
+    it first (``_single_plane_spacing``: at most 20 mm, else it raises), so this function never sees a larger one and
+    does not check it itself. Limit: a few-plane
     structure can inflate the median (planes 0, 2, 6: the last plane gets 3 mm).
     """
     if len(zs) == 1:
@@ -331,7 +333,8 @@ def _slab_halves(
     Same rule as ``_slab_thickness``: a connected gap (``_connected_gaps``: the median and neighbour tests, plus
     0.05 mm) gives its real half-gap, a disconnected one ``min(gap, median)`` / 2 (``cap_at_median``: every half-gap
     capped at half the median, the legacy mode), an end plane takes its single neighbour's half-gap on both sides, and
-    a single plane uses half the ``frame_spacing`` on each side (None when that is unknown).
+    a single plane uses half the ``frame_spacing`` on each side (None when that is unknown). ``compute_dvh`` bounds
+    that spacing first (``_single_plane_spacing``: at most 20 mm, else it raises); this function does not check it.
     """
     if len(zs) == 1:
         return None if frame_spacing is None else (np.array([frame_spacing / 2]), np.array([frame_spacing / 2]))
@@ -848,6 +851,13 @@ def compute_dvh(
         raises the finite-z error however large: the means are overflow-safe. Far out, plane positions whose plain
         means drift are recomputed and the contours regrouped (``_plane_positions``), so contours at one z are one
         plane at that z; the same z-span error is kept as a last guard there and is not expected to be reached.
+        When the final grouping (after those checks) is exactly one plane, whatever the grid and even a plane outside
+        it, two more errors, in this order and before the duplicate count, the x/y extent check and every geometry
+        check, so they come before the x/y error and never skip: ``"dose grid frame spacing must be finite and
+        positive"`` (``grid.z`` empty, malformed, non-finite or not strictly ascending, or a gap that is not finite and
+        positive; one valid frame is not an error and skips with ``NO_SLAB_THICKNESS``), then ``"single-plane slab
+        thickness exceeds 20 mm"`` (median frame spacing above ``_MAX_SINGLE_PLANE_SLAB_MM``, exactly 20 mm passes).
+        Neither text holds an input value. With two or more planes the grid spacing is not read and neither is raised.
     TypeError
         When ``contours`` is neither a ``ContourSet`` nor a non-mapping iterable of arrays, or when a contour of 3 or
         more points is not a 2-D array with at least 3 columns.
