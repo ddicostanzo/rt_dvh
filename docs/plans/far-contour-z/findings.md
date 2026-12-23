@@ -167,3 +167,24 @@ Review round on PR #54 (head 6426eea): `/code-review high` + spec-axis reviewer.
   cannot detect a change (:265-273); N: README / CHANGELOG should cite #53; N: PR title used the issue number (fixed:
   now "(#54)").
 - CI on #54: all 7 legs green (ubuntu/windows x 3.13/3.14, lowest-deps, crosscheck, build).
+
+## review-loop-pass-1-fix
+
+`/dev continue` (2026-12-23) per the user's PR #54 comment "Decision for implementation" (spec: Amendment 2026-12-23).
+- CR1 + CR2 fixed in `compute.py`: vertex-only span before grouping; `_plane_positions` checks finite, strictly
+  ascending positions, combined span <= 3000 mm and no mean more than `_ON_PLANE_TOL_MM` outside its inputs; on a failure
+  both levels are recomputed with `_repaired_mean` and regrouped; duplicates counted once on the final planes. A failure
+  after the repair raises the z-span error (judgment call; unreachable by the order/range argument: repaired means lie
+  in their inputs' range, and grouping from the first member makes group k+1's first mean > every mean of group k).
+- Numbers here (numpy 2.5.5, py3.13): the decision's CR2 cases reproduce on the plain path (gaps 12288 and -2048 mm) and
+  give [a, b], 2048 mm after the fix; lone 7-row contour at +-1e300 (plain mean 1.49e284 off) -> OUT_OF_GRID /
+  NO_SLAB_THICKNESS; AC7 example 0.0010500000000000002 cc; seven rows at 2999.9 have a plain mean one ulp high, so the
+  exact-cap pair goes through the repair.
+- Seeded check (rng 54, 64 structures x 4 modes, `_grid()`, OBJECTIVES): 0 of 256 records differ from 6426eea and from
+  v0.10.0 (8b19cff); always-repair differs in 187 (the decision's figure), so the harness is sensitive.
+- Mutations (file backed up and restored, never git checkout): no retry 69 fail; always repair 2; no order check 1; no
+  combined-span check 5; no escape check 2 (the last two needed forced-mean unit tests).
+- CR3: kept 1e-14; 4000-edge radius-100 circle at (1e15, 1e15): (0, 0, 0) with both slacks, 0.55 s scaled vs 0.02 s
+  fixed; recorded in README / CHANGELOG, no wall-clock gate.
+- Trivial wave/spec findings fixed in the same commit: CHANGELOG "Decision N" labels, finite-z-guard mean wording, the
+  5e307 "fail downstream" wording, ragged wrap, #53 cited in README and CHANGELOG. The rest go to the hardening issue.

@@ -3,7 +3,58 @@
 - Date: 2026-12-22
 - Branch: `feat/far-contour-z`
 - Release: v0.11.0 (Numeric changes: a new z-span raise, a reversed v0.9.0 raise, far-out slack; see Decisions)
-- Status: REVIEWED (model review rounds 1 and 2 and the advisor review applied; user approved 2026-12-22)
+- Status: REVIEWED (model review rounds 1 and 2 and the advisor review applied; user approved 2026-12-22); AMENDED
+  2026-12-23 by the user's PR #54 decision (see Amendment below; it supersedes the parts of decisions 3, 5 and 6 named
+  there)
+
+## Amendment 2026-12-23 (PR #54 decision, after the halted review round)
+
+The review round on 6426eea found CR1 (decision 3 pools a contour's own mean with its vertices, so one flat seven-row
+contour at z = 1e300 raised the z-span error; v0.10.0: `OUT_OF_GRID`), CR2 (plane z, the plain mean of the contour
+means, drifted past the cap or out of order: gaps of 12288 mm and -2048 mm at 1.77e19 / 1.749e19) and CR3 (the scaled
+slack slows one dense far contour). The user's decision comment on PR #54 replaces:
+
+- **Decision 3 (input of the span).** Admission uses only the kept contours' vertex z: max - min, binary64, quiet
+  overflow to inf counts as above the cap, exactly 3000 mm passes; no epsilon, no absolute-coordinate limit.
+- **Decision 4 (placement), extended.** The vertex-span raise keeps its place (after the finite-z guard, before
+  `_group_planes`, `_count_duplicates`, the slab work, any skip and the x/y checks). New: after the grouping and before
+  any warning or slab work, `_plane_positions` requires finite contour and plane representatives, strictly increasing
+  plane z, a combined span of vertices, contour means and plane z of at most 3000 mm, and no contour or plane mean more
+  than `_ON_PLANE_TOL_MM` (1e-6 mm, a compatibility threshold for choosing the arithmetic only; it never changes the
+  cap or `plane_tol_mm`) outside its own inputs' range.
+- **Decision 5 (means), conditional repair.** `_safe_mean` is unchanged and tried first (contour means, grouping from
+  each group's first contour, plane z the mean of its contour means; input order kept in a plane). Only when a check
+  above fails, every contour mean is recomputed with `_repaired_mean` (the common value of a constant array, else
+  `clip(lo + mean(x - lo), lo, hi)` with local extremes; safe because the vertex span is at most 3000 mm), the contours
+  are regrouped from those, and every plane z is recomputed the same way. Duplicate and geometry warnings use the final
+  groups only. No independent sort of positions, no absolute gaps, no dropped contours, no silent thickness clip. The
+  repaired values lie in their own inputs' range, so they pass; if they did not, the z-span error is raised as a last
+  guard (judgment call in the implementation; not expected to be reachable).
+- **Decision 6 (far-out consequence).** The equal-z row-count exception is gone: contours at one z, any row counts,
+  are one plane at exactly that z (alone: `OUT_OF_GRID`, or `NO_SLAB_THICKNESS` on a single-frame grid).
+- **Decision 7 (slack), kept.** 1e-14 stays. CR3 is documented: a 4000-edge radius-100 circle at (1e15, 1e15) has the
+  same counts (0, 0, 0) with the scaled and the fixed slack; the timings are recorded, not gated.
+- **Decision 10 (merge), changed.** The decision does not authorize the merge, the tag or a py_o3 pin change: `/dev`
+  stops before merging.
+- Decision 9 and #53 are unchanged (no frame-spacing policy, no slab cap in this PR).
+
+Revised acceptance criteria (they replace the matching parts of the list below; everything else stands):
+- AC1-5 use the vertex span; add the exact-cap pair -0.1 / 2999.9 (seven vertices at the upper end) and its next float,
+  which raises before grouping.
+- AC6 and the 3e307 clause of AC8 become positive: six and three rows at 3.779163162526425e280, rows 3 to 9 at 3e307
+  and a lone seven-row polygon at +-1e300, centred and separated, all four modes, give one plane exactly at the common
+  z and `OUT_OF_GRID` (multi-frame) or `NO_SLAB_THICKNESS` (single frame), warnings as errors, under 0.5 s, with a spy
+  that stops before any sub-slab work.
+- AC7 applies to `_safe_mean` as before; a 4 mm square at 0 and a radius-2 triangle at 0.05 on one frame at 0 stay two
+  planes and give 0.0010500000000000002 cc.
+- CR2: one 2 mm square at a and n disjoint 2 mm squares at nextafter(a) ((1.77e19, 77) and (1.749e19, 78)), frames at
+  a - 16384 and b + 16384: positions [a, b], gap and both thicknesses 2048 mm, positive finite weights, full coverage
+  and unit mean in all four modes; extrude at 1 mm about 638.976 and 647.168 cc.
+- Regrouping: shuffled input, both signs, duplicates with different closing-vertex counts (counted once), a forced
+  plane-level reversal under 1e-6 mm caught by the order check.
+- AC9-12 / CR3: as before, plus the far circle's equal counts against the fixed slack; no new wall-clock gate.
+- AC13-14: README Conventions, docstrings and the CHANGELOG describe the vertex rule and the conditional repair; full
+  suite, ruff, golden EXACT (legacy included) on py3.13; no fixture regenerated.
 
 ## Background
 
@@ -89,7 +140,7 @@ Root causes:
 2. **Cap value (user).** New private `rt_dvh.constants._MAX_Z_EXTENT_MM = 3000.0`, separate from `_MAX_EXTENT_MM`
    (1000 mm in x/y). A whole-body structure on stitched CT spans about 1.8-2 m; 3000 mm leaves room and bounds the work
    to about 12,000 sub-slabs per structure at 0.5 mm.
-3. **What it measures (user; refined in review).** Every vertex z and every per-contour mean z (decision 5's helper) of
+3. **What it measures (user; refined in review; SUPERSEDED 2026-12-23, see Amendment).** Every vertex z and every per-contour mean z (decision 5's helper) of
    the kept contours, like x/y uses every vertex. The means are needed because `np.mean` of identical values can round
    away from them (six rows at z = 3.779163162526425e280 average 8.06e264 away from three rows at the same z: vertex
    span 0, two planes, the hang again; vault [[summed-identical-floats-not-bit-exact-to-the-single-value]]). With the means in the span, two distinct contour means where one ulp exceeds
@@ -100,7 +151,7 @@ Root causes:
    and the finite-z `ValueError`, before `_group_planes`, `_count_duplicates`, the slab thickness, the x/y checks and
    the geometry checks. It never skips: an input that would have skipped (`NO_SLAB_THICKNESS`) raises instead. The span
    is computed quietly (no `RuntimeWarning`); a span that overflows to inf counts as above the cap.
-5. **Overflow-safe means (user, vault [[guard-the-value-you-emit-not-the-intermediate]]).** One private helper gives
+5. **Overflow-safe means (unconditional use of the helper outputs SUPERSEDED 2026-12-23, see Amendment; user, vault [[guard-the-value-you-emit-not-the-intermediate]]).** One private helper gives
    the mean of a 1-D float array: the plain `np.mean` when it is finite (so every input that worked before keeps its
    bytes), else the sum of scaled terms Σ(x / n) clipped to `[x.min(), x.max()]`, computed quietly. The clip is needed:
    Σ(x / n) alone overflows (`[MAX] * 3` gives inf; review probe) and can drift outside [min, max]
@@ -108,7 +159,7 @@ Root causes:
    terms never give NaN, so the clipped value is always finite. Only the fallback is clipped; the plain path is
    untouched. It replaces the per-contour mean in the finite-z guard and in `_group_planes`, and the per-plane mean of
    the contour means. Finite z then always gives a finite contour and plane z.
-6. **Reversal of v0.9.0 (user, re-confirmed in review).** v0.9.0 made "a z whose per-contour mean overflows (for
+6. **Reversal of v0.9.0 (user, re-confirmed in review; far-out consequence SUPERSEDED 2026-12-23, see Amendment).** v0.9.0 made "a z whose per-contour mean overflows (for
    example 1.7e308 in every row)" raise `"contour coordinates must be finite"`. With decision 5 that raise is
    unreachable for finite z: such a contour alone now skips (`OUT_OF_GRID`, or `NO_SLAB_THICKNESS` on a single-frame
    grid), quietly; mixed with in-grid contours it raises the z-span error of decision 1. The finite-z guard keeps its
@@ -141,7 +192,7 @@ Root causes:
 9. **Frame-spacing limit (user).** Not guarded. README Conventions states it as a known limit (a single-plane structure
    takes the frame spacing as its slab thickness, unbounded), and a follow-up issue is filed to decide a `DoseGrid`
    frame-spacing check.
-10. **Merge (user).** `/dev` may auto-merge after a clean review round. The annotated tag v0.11.0 and the py_o3 pin
+10. **Merge (user; SUPERSEDED 2026-12-23: no merge without the user, see Amendment).** `/dev` may auto-merge after a clean review round. The annotated tag v0.11.0 and the py_o3 pin
     bump wait for the user's confirmation.
 11. **Quiet `_locate` (user, from review).** With z near 1e308 and frames under about 1 mm apart, `DoseGrid._locate`'s
     `(p - axis[i]) / spacing` overflows with a `RuntimeWarning` (a lone triangle at z = 5.9e307 on 0.25 mm frames, all

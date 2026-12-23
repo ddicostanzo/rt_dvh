@@ -271,3 +271,23 @@ def test_300_separate_squares_cost_little_time_at_every_offset(monkeypatch, offs
     got, dt = _timed_counts(plane, batched, monkeypatch)
     assert got == (0, 0, 0), got
     assert dt < bound, (offset, batched, dt)
+
+
+def _far_circle(n_edges=4000, r=100.0, shift=1e15):
+    """One dense circle of radius ``r`` and ``n_edges`` edges, translated by (``shift``, ``shift``)."""
+    t = 2.0 * np.pi * np.arange(n_edges) / n_edges
+    return np.column_stack([shift + r * np.cos(t), shift + r * np.sin(t), np.zeros(n_edges)])
+
+
+def test_a_dense_far_circle_gives_the_same_counts_with_the_scaled_and_the_fixed_slack(monkeypatch):
+    """CR3 (PR #54): the scaled slack costs time on one dense contour far out, never a count. Timings are printed, not
+    gated (decision on PR #54: no new wall-clock bound)."""
+    plane = [_far_circle()]
+    t0 = time.perf_counter()
+    scaled = cc.check_planes([plane], TOL)
+    t1 = time.perf_counter()
+    monkeypatch.setattr(cc, "_slack", lambda m: FIXED)
+    fixed = cc.check_planes([plane], TOL)
+    t2 = time.perf_counter()
+    print(f"4000-edge circle at 1e15: scaled slack {t1 - t0:.2f} s, fixed slack {t2 - t1:.2f} s")
+    assert scaled == fixed == (0, 0, 0)

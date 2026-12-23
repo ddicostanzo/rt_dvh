@@ -42,9 +42,9 @@ def _spies(monkeypatch):
     log = {"group": [], "check": []}
     real_group, real_check = dvh_compute._group_planes, dvh_compute._check_planes
 
-    def group(contours, tol):
+    def group(contours, tol, *rest):
         log["group"].append(1)
-        return real_group(contours, tol)
+        return real_group(contours, tol, *rest)
 
     def check(planes, tol):
         log["check"].append(1)

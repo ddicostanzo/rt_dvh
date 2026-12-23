@@ -1,8 +1,10 @@
 """Bounded z span, overflow-safe mean z and a quiet ``DoseGrid._locate`` (#48).
 
 ``compute_dvh`` raises ``ValueError("contours span more than 3000 mm in z")`` right after the finite-z guard, over every
-vertex z and every per-contour mean z of the kept contours. The per-contour and per-plane means use an overflow-safe
-helper (``compute._safe_mean``): the plain ``np.mean`` when it is finite, else the clipped sum of scaled terms.
+vertex z of the kept contours. The per-contour and per-plane means use an overflow-safe helper (``compute._safe_mean``):
+the plain ``np.mean`` when it is finite, else the clipped sum of scaled terms. The plane positions are then checked
+(``compute._plane_positions``) and, far out, recomputed with ``compute._repaired_mean`` and regrouped (decision on
+PR #54: vertex-only admission, conditional two-level repair).
 
 Inputs are in-memory numpy contours and a ``DoseGrid`` built directly (synthetic only). Tests whose input never finished
 or took tens of seconds on v0.10.0 have ``hang_prone`` in their name, so ``-k "not hang_prone"`` deselects them and each
@@ -43,9 +45,9 @@ def _spies(monkeypatch):
     log = {"group": [], "dup": [], "check": []}
     real_group, real_dup, real_check = dvh_compute._group_planes, dvh_compute._count_duplicates, dvh_compute._check_planes
 
-    def group(contours, tol):
+    def group(contours, tol, *rest):
         log["group"].append(1)
-        return real_group(contours, tol)
+        return real_group(contours, tol, *rest)
 
     def dup(planes):
         log["dup"].append(1)
@@ -134,6 +136,25 @@ class TestBoundary:
         with pytest.raises(ValueError) as info:
             compute_dvh([_sq(600, 0.0), _sq(600, top)], self._grid(), sample_mm=100.0, **kw)
         assert str(info.value) == Z_TEXT
+
+    @MODES
+    def test_the_exact_cap_pair_passes_and_one_upper_vertex_a_float_higher_raises_before_grouping(self, monkeypatch, kw):
+        top = 2999.9
+        assert top - (-0.1) == 3000.0  # the premise: the binary64 span is exactly the cap
+        upper = _poly(_circle(300.0, 7), top)
+        seen, real = [], dvh_compute._slab_thickness
+        monkeypatch.setattr(dvh_compute, "_slab_thickness", lambda zs, fs, **k: seen.append(np.array(zs)) or real(zs, fs, **k))
+        res = compute_dvh([_sq(600, -0.1), upper], self._grid(), ["DMean[cGy]"], sample_mm=100.0, **kw)
+        assert isinstance(res, DVHResult)
+        # the plain mean of seven 2999.9 is an ulp above it: the plane positions must still span at most the cap
+        assert len(seen) == 1 and seen[0][-1] - seen[0][0] <= 3000.0
+        monkeypatch.undo()
+        upper[3, 2] = float(np.nextafter(top, np.inf))
+        log = _spies(monkeypatch)
+        with pytest.raises(ValueError) as info:
+            compute_dvh([_sq(600, -0.1), upper], self._grid(), sample_mm=100.0, **kw)
+        assert str(info.value) == Z_TEXT
+        assert log == NOTHING_CALLED
 
     def test_the_span_is_measured_over_vertices_of_one_contour_too(self):
         tilted = _sq(20, 6.0)
@@ -239,13 +260,58 @@ class TestFormerHangs:
         print(f"1e300: {elapsed:.3f} s")
         assert elapsed < 0.5
 
+
+# --- revised criteria 6 and 8 (PR #54 decision): one z, any row counts, is one plane exactly at that z ----------------
+
+def _area(c):
+    x, y = c[:, 0], c[:, 1]
+    return 0.5 * abs(float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
+
+
+def _one_plane_cases():
+    """(id, z, contours): contours at one z whose plain means can drift apart by ulps of thousands of mm."""
+    z_drift, z_rows = 3.779163162526425e280, 3e307
+    return [
+        ("drift-6-3-centred", z_drift, _drift_contours(z_drift)),
+        ("drift-6-3-separated", z_drift, [_poly(_circle(5.0, 6), z_drift), _poly(_circle(5.0, 3, cx=20.0), z_drift)]),
+        ("rows-3-9-centred", z_rows, [_poly(_circle(5.0, n), z_rows) for n in range(3, 10)]),
+        ("rows-3-9-separated", z_rows, [_poly(_circle(5.0, n, cx=15.0 * n), z_rows) for n in range(3, 10)]),
+        ("lone-7-row-+1e300", 1e300, [_poly(_circle(5.0, 7), 1e300)]),
+        ("lone-7-row--1e300", -1e300, [_poly(_circle(5.0, 7), -1e300)]),
+    ]
+
+
+def _one_plane_spy(monkeypatch, z):
+    """Fail inside ``_slab_thickness`` (before any sub-slab work, so a broken guard cannot hang) unless the plane
+    positions are exactly ``[z]``."""
+    seen = []
+    real = dvh_compute._slab_thickness
+
+    def spy(zs, frame_spacing, **kw):
+        seen.append(np.array(zs))
+        if len(zs) != 1 or float(zs[0]) != z:
+            raise AssertionError(f"expected one plane at the common z, got {len(zs)}")
+        return real(zs, frame_spacing, **kw)
+
+    monkeypatch.setattr(dvh_compute, "_slab_thickness", spy)
+    return seen
+
+
+class TestOneZIsOnePlane:
+    @pytest.mark.parametrize(("z", "contours"), [pytest.param(z, c, id=i) for i, z, c in _one_plane_cases()])
     @MODES
-    def test_hang_prone_mean_drift_of_identical_z(self, kw):
-        hexagon, triangle = _drift_contours()
-        assert abs(float(np.mean(hexagon[:, 2])) - float(np.mean(triangle[:, 2]))) > 3000.0  # the premise: means drift
-        assert hexagon[:, 2].max() - hexagon[:, 2].min() == 0.0 == triangle[:, 2].max() - triangle[:, 2].min()
-        elapsed = _timed_raise([hexagon, triangle], **kw)
-        print(f"mean drift: {elapsed:.3f} s")
+    @GRIDS
+    def test_hang_prone_contours_at_one_far_z_make_one_plane_and_skip(self, monkeypatch, frames, kw, z, contours):
+        assert all(_area(c) > 1.0 for c in contours) and all((c[:, 2] == z).all() for c in contours)
+        seen = _one_plane_spy(monkeypatch, z)
+        t0 = time.perf_counter()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            res = compute_dvh(contours, _make_grid(frames), **kw)
+        elapsed = time.perf_counter() - t0
+        reason = SkipReason.OUT_OF_GRID if frames is None else SkipReason.NO_SLAB_THICKNESS
+        assert isinstance(res, DVHSkip) and res.reason is reason
+        assert len(seen) == 1
         assert elapsed < 0.5
 
 
@@ -395,14 +461,6 @@ class TestHugeZ:
             res = compute_dvh(contours, _grid(), **kw)
         assert isinstance(res, DVHSkip) and res.reason is SkipReason.OUT_OF_GRID
 
-    def test_row_counts_3_to_9_at_3e307_raise_the_z_text(self):
-        contours = [_poly(_circle(5.0, n), 3e307) for n in range(3, 10)]
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            with pytest.raises(ValueError) as info:
-                compute_dvh(contours, _grid())
-        assert str(info.value) == Z_TEXT
-
     @pytest.mark.parametrize("z", [5.9e307, 1.7e308])
     @MODES
     def test_a_lone_triangle_on_a_quarter_millimetre_grid_is_out_of_grid_quietly(self, kw, z):
@@ -448,3 +506,161 @@ class TestLocateIsQuiet:
 
     def test_a_dose_grid_type_is_unchanged(self):
         assert DoseGrid.__dataclass_fields__.keys() == {"dose_cgy", "x", "y", "z", "pixel_spacing"}
+
+
+# --- PR #54 decision: plane positions are checked, and repaired, before any slab work --------------------------------
+
+def _two_planes_an_ulp_apart(a, n):
+    """One 2 mm square at ``a`` and ``n`` disjoint 2 mm squares (ten columns at 3 mm pitch) one float above ``a``."""
+    b = float(np.nextafter(a, np.inf))
+    squares = [_sq(2.0, b, cx=3.0 * (k % 10), cy=3.0 * (k // 10)) for k in range(n)]
+    return b, [_sq(2.0, a), *squares]
+
+
+FAR_PAIRS = pytest.mark.parametrize(("a", "n", "extrude_cc"), [(1.77e19, 77, 638.976), (1.749e19, 78, 647.168)],
+                                    ids=["1.77e19", "1.749e19"])
+
+
+class TestFarPlanePositions:
+    """CR2: the plain mean of the contour means drifted past the cap (gap 12288 mm) or out of order (gap -2048 mm) on
+    the published head with numpy 2.5.5. The assertions are on the geometry, whatever this numpy build's drift."""
+
+    @FAR_PAIRS
+    @MODES
+    def test_two_planes_one_ulp_apart_get_exact_positions_and_2048_mm_slabs(self, monkeypatch, kw, a, n, extrude_cc):
+        b, contours = _two_planes_an_ulp_apart(a, n)
+        assert b - a == 2048.0
+        grid = _grid_from_fn(lambda x, y, z: 1.0 + 0.0 * (x + y + z), [a - 16384.0, b + 16384.0])
+        seen, weights = [], []
+        real_thickness, real_add = dvh_compute._slab_thickness, dvh_compute.DoseAccumulator.add
+
+        def thickness_spy(zs, frame_spacing, **k):
+            if not np.array_equal(zs, [a, b]):  # stop before any sub-slab work
+                raise AssertionError("plane positions are not [a, b]")
+            out = real_thickness(zs, frame_spacing, **k)
+            seen.append(out)
+            return out
+
+        def add_spy(self, dose_cgy, weight_cc):
+            weights.append(np.array(weight_cc, dtype=float).ravel())
+            return real_add(self, dose_cgy, weight_cc)
+
+        monkeypatch.setattr(dvh_compute, "_slab_thickness", thickness_spy)
+        monkeypatch.setattr(dvh_compute.DoseAccumulator, "add", add_spy)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            res = compute_dvh(contours, grid, ["DMean[cGy]"], sample_mm=1.0, **kw)
+        assert len(seen) == 1 and np.array_equal(seen[0], [2048.0, 2048.0])
+        w = np.concatenate(weights)
+        assert w.size and np.isfinite(w).all() and (w > 0).all()
+        assert isinstance(res, DVHResult)
+        assert res.in_grid_fraction == 1.0 and res.mean_dose_cgy == pytest.approx(1.0, abs=1e-12)
+        if kw.get("shape") == "extrude":
+            assert res.total_volume_cc == pytest.approx(extrude_cc, rel=1e-12)
+
+    @FAR_PAIRS
+    @pytest.mark.parametrize("sign", [1.0, -1.0], ids=["positive", "negative"])
+    def test_shuffled_input_of_either_sign_groups_the_same_and_keeps_input_order(self, sign, a, n, extrude_cc):
+        b, contours = _two_planes_an_ulp_apart(sign * a, n)
+        lo, hi = sorted((sign * a, b))
+        rng = np.random.default_rng(54)
+        for _ in range(3):
+            shuffled = [contours[i] for i in rng.permutation(len(contours))]
+            planes, zs = dvh_compute._plane_positions(shuffled, 0.05, lo, hi)
+            assert zs.tolist() == [lo, hi] and np.all(np.diff(zs) > 0)
+            assert [len(p) for p in planes] == ([1, n] if sign > 0 else [1, n])
+            for plane in planes:  # input order within a plane
+                pos = [next(i for i, c in enumerate(shuffled) if c is p) for p in plane]
+                assert pos == sorted(pos)
+
+    @pytest.mark.parametrize("z", [1e300, -1e300, 3.779163162526425e280])
+    @MODES
+    def test_duplicates_with_differing_closing_vertex_counts_are_one_plane_counted_once(self, monkeypatch, kw, z):
+        square = _sq(20, z)
+        closed = np.vstack([square, square[:1]])
+        repeated = np.vstack([closed, square[:1]])
+        log = _spies(monkeypatch)
+        seen = _one_plane_spy(monkeypatch, z)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            res = compute_dvh([closed, _triangle(z), square, repeated], _grid(), **kw)
+        assert isinstance(res, DVHSkip) and res.reason is SkipReason.OUT_OF_GRID
+        dup = [w for w in res.warnings if w.code.name == "DUPLICATE_CONTOURS"]
+        assert len(dup) == 1 and dup[0].count == 2
+        assert len(log["dup"]) == 1 and len(seen) == 1
+
+    def test_a_small_plane_level_reversal_is_caught_by_the_order_check_and_repaired(self, monkeypatch):
+        z_b = 2e-7
+        forced = z_b - 9e-7  # below plane A's z = 0, but within _ON_PLANE_TOL_MM of its own inputs
+        assert not dvh_compute._escapes(forced, np.array([z_b, z_b]))
+        real, calls = dvh_compute._safe_mean, []
+
+        def drifting_mean(x):
+            if x.size == 2 and (x == z_b).all():  # only plane B's contour means
+                calls.append(1)
+                return forced
+            return real(x)
+
+        monkeypatch.setattr(dvh_compute, "_safe_mean", drifting_mean)
+        contours = [_sq(10, z_b), _sq(20, 0.0), _sq(20, z_b)]
+        planes, zs = dvh_compute._plane_positions(contours, 1e-7, 0.0, z_b)
+        assert calls == [1]
+        assert zs.tolist() == [0.0, z_b]
+        assert [[id(c) for c in p] for p in planes] == [[id(contours[1])], [id(contours[0]), id(contours[2])]]
+
+
+    @staticmethod
+    def _force(monkeypatch, pick, value):
+        """Make ``_safe_mean`` return ``value(x)`` for the arrays ``pick(x)`` selects; return the call log."""
+        real, calls = dvh_compute._safe_mean, []
+
+        def forced(x):
+            if pick(x):
+                calls.append(1)
+                return value(x)
+            return real(x)
+
+        monkeypatch.setattr(dvh_compute, "_safe_mean", forced)
+        return calls
+
+    @pytest.mark.parametrize("level", ["contour", "plane"])
+    def test_a_mean_an_ulp_off_its_inputs_far_out_is_repaired(self, monkeypatch, level):
+        """One plane at 1.77e19: a mean one ulp (2048 mm) off keeps the span under the cap and the order, so only the
+        escape test catches it."""
+        a = 1.77e19
+        size = 4 if level == "contour" else 2
+        calls = self._force(monkeypatch, lambda x: x.size == size, lambda x: float(np.nextafter(x[0], np.inf)))
+        planes, zs = dvh_compute._plane_positions([_sq(20, a), _sq(10, a)], 0.05, a, a)
+        assert calls and zs.tolist() == [a] and len(planes) == 1
+
+    def test_a_combined_span_just_over_the_cap_is_repaired(self, monkeypatch):
+        """A mean 5e-7 mm above a contour at the exact cap is not an escape but puts the positions over 3000 mm."""
+        calls = self._force(monkeypatch, lambda x: x.size == 4 and x[0] == 3000.0, lambda x: 3000.0 + 5e-7)
+        planes, zs = dvh_compute._plane_positions([_sq(20, 0.0), _sq(20, 3000.0)], 0.05, 0.0, 3000.0)
+        assert calls and zs.tolist() == [0.0, 3000.0]
+
+
+class TestRepairedMean:
+    @pytest.mark.parametrize("z", [0.0, -0.1, 0.05, 1e17, 3e307, -1e300, MAX, -MAX])
+    @pytest.mark.parametrize("n", [3, 6, 7, 103])
+    def test_a_constant_array_gives_its_value_exactly(self, z, n):
+        assert dvh_compute._repaired_mean(np.full(n, z)) == z
+
+    def test_it_stays_in_its_range_and_near_the_mean(self):
+        rng = np.random.default_rng(54)
+        for scale in (1.0, 1e10, 1e19, 1e300):
+            for _ in range(50):
+                base = rng.uniform(-1.0, 1.0) * scale
+                x = base + rng.uniform(0.0, 3000.0, rng.integers(3, 40))
+                m = dvh_compute._repaired_mean(x)
+                assert x.min() <= m <= x.max()
+                assert type(m) is float
+
+    def test_ordinary_geometry_keeps_the_plain_mean_and_two_planes(self):
+        """A plain mean an ulp above 0.05 keeps the triangle on its own plane; recentering would merge it."""
+        square, triangle = _sq(4.0, 0.0), _poly(_circle(2.0, 3), 0.05)
+        assert float(np.mean(triangle[:, 2])) == dvh_compute._safe_mean(triangle[:, 2])
+        planes, zs = dvh_compute._plane_positions([square, triangle], 0.05, 0.0, 0.05)
+        assert len(planes) == 2
+        res = compute_dvh([square, triangle], _grid([0.0]))
+        assert isinstance(res, DVHResult) and res.total_volume_cc == 0.0010500000000000002
