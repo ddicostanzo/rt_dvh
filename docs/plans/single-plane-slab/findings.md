@@ -51,3 +51,16 @@ cases (thickness text; `RanAway` from the `_slab_thickness` spy, so no run-away)
 
 Gotchas: a `python - <<EOF` typed by mistake started a hung interpreter (Store-stub style); it was identified by its parent
 bash command line and killed by PID. Do not pipe heredocs into python, as the notes above say.
+
+## review-group-1
+
+Fresh Opus wave review of 7eee7b8 (task-01): no BLOCKING; every task-01 criterion met (247 passed in the new file).
+- W1 compute.py:363: `a.astype(np.float64)` is outside `np.errstate`; on Linux (80-bit longdouble) an axis like
+  `np.array([np.longdouble("1e400"), 0])` emits "overflow encountered in cast" before the finiteness check. Fix: cast
+  under `np.errstate(over="ignore", invalid="ignore")`; test skips where longdouble == float64. (Trivial: review round.)
+- N2 string/bytes/bool/timedelta duck axes now convert (spec decision 5 consequence; duck grids only).
+- N3 tests/test_single_plane_slab.py:113 `test_error_texts_are_the_documented_ones` compares literals with themselves
+  (vacuous; `_rejects` pins exact text everywhere). Fix: assert against `_SPACING_ERROR` / `_SLAB_ERROR`. (Trivial.)
+- N4 `_SLAB_ERROR` hardcodes "20 mm" (pinned by tests; acceptable fixed text).
+- N5 multi-plane input on a malformed duck z now fails later (`float(grid.z[0])`), per decision 4.
+- N6 masked arrays lose their mask in np.asarray (never in real grids).
