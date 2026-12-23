@@ -93,42 +93,59 @@ def _touch_boxes(m, gap):
     return lo_a, lo_a + 8.0, lo_b, lo_b + 8.0
 
 
+def _signed(sign, boxes):
+    """``boxes`` as they are (sign +1), or mirrored through the origin (sign -1): every coordinate negated, lo and hi
+    swapped so lo <= hi still holds. Gaps are unchanged and the largest |coordinate| is the same, but it is now the most
+    negative value, so a slack taken from the signed maximum instead of the absolute one sees M near 0 (#55)."""
+    if sign > 0:
+        return boxes
+    lo_a, hi_a, lo_b, hi_b = boxes
+    return -hi_a, -lo_a, -hi_b, -lo_b
+
+
+SIGNS = (1, -1)
+
+
+@pytest.mark.parametrize("sign", SIGNS)
 @pytest.mark.parametrize("m", M_NEAR)
 @pytest.mark.parametrize("ntol", (2 * CTOL, TOL, 2.0))
-def test_boxes_close_keeps_the_fixed_threshold_up_to_1e8(m, ntol):
+def test_boxes_close_keeps_the_fixed_threshold_up_to_1e8(m, ntol, sign):
     reject, accept = _above(m, ntol + FIXED)
-    assert not bool(cc._boxes_close(*_close_boxes(m, reject), ntol))
-    assert bool(cc._boxes_close(*_close_boxes(m, accept), ntol))
+    assert not bool(cc._boxes_close(*_signed(sign, _close_boxes(m, reject)), ntol))
+    assert bool(cc._boxes_close(*_signed(sign, _close_boxes(m, accept)), ntol))
 
 
+@pytest.mark.parametrize("sign", SIGNS)
 @pytest.mark.parametrize("m", M_FAR)
 @pytest.mark.parametrize("ntol", (2 * CTOL, TOL))
-def test_boxes_close_accepts_a_gap_between_the_fixed_and_the_scaled_threshold_far_out(m, ntol):
+def test_boxes_close_accepts_a_gap_between_the_fixed_and_the_scaled_threshold_far_out(m, ntol, sign):
     fixed, scaled = ntol + FIXED, ntol + 1e-14 * m
     gap = _lattice_gap(m, (fixed + scaled) / 2)
     assert fixed < gap < scaled  # e.g. ntol + 5e-5 at 1e10 and ntol + 5 at 1e15
-    assert bool(cc._boxes_close(*_close_boxes(m, gap), ntol))
+    assert bool(cc._boxes_close(*_signed(sign, _close_boxes(m, gap)), ntol))
     reject, accept = _above(m, scaled)  # and the scaled threshold is a threshold
-    assert not bool(cc._boxes_close(*_close_boxes(m, reject), ntol))
-    assert bool(cc._boxes_close(*_close_boxes(m, accept), ntol))
+    assert not bool(cc._boxes_close(*_signed(sign, _close_boxes(m, reject)), ntol))
+    assert bool(cc._boxes_close(*_signed(sign, _close_boxes(m, accept)), ntol))
 
 
+@pytest.mark.parametrize("sign", SIGNS)
 @pytest.mark.parametrize("m", M_NEAR)
-def test_boxes_touch_keeps_the_fixed_threshold_up_to_1e8(m):
+def test_boxes_touch_keeps_the_fixed_threshold_up_to_1e8(m, sign):
     reject, accept = _above(m, 2 * (CTOL + FIXED))  # both boxes are padded: the gap threshold is twice the pad
-    assert not bool(cc._boxes_touch(*_touch_boxes(m, reject)))
-    assert bool(cc._boxes_touch(*_touch_boxes(m, accept)))
+    assert not bool(cc._boxes_touch(*_signed(sign, _touch_boxes(m, reject))))
+    assert bool(cc._boxes_touch(*_signed(sign, _touch_boxes(m, accept))))
 
 
+@pytest.mark.parametrize("sign", SIGNS)
 @pytest.mark.parametrize("m", M_FAR)
-def test_boxes_touch_accepts_a_gap_between_the_fixed_and_the_scaled_threshold_far_out(m):
+def test_boxes_touch_accepts_a_gap_between_the_fixed_and_the_scaled_threshold_far_out(m, sign):
     fixed, scaled = 2 * (CTOL + FIXED), 2 * (CTOL + 1e-14 * m)
     gap = _lattice_gap(m, (fixed + scaled) / 2)
     assert fixed < gap < scaled
-    assert bool(cc._boxes_touch(*_touch_boxes(m, gap)))
+    assert bool(cc._boxes_touch(*_signed(sign, _touch_boxes(m, gap))))
     reject, accept = _above(m, scaled)
-    assert not bool(cc._boxes_touch(*_touch_boxes(m, reject)))
-    assert bool(cc._boxes_touch(*_touch_boxes(m, accept)))
+    assert not bool(cc._boxes_touch(*_signed(sign, _touch_boxes(m, reject))))
+    assert bool(cc._boxes_touch(*_signed(sign, _touch_boxes(m, accept))))
 
 
 def test_the_pre_filters_take_one_m_per_call_over_both_arrays_whole():
@@ -152,10 +169,11 @@ def _square_at(m, side=8.0):
     return np.array([(m - side, m - side), (m, m - side), (m, m), (m - side, m)])
 
 
+@pytest.mark.parametrize("sign", SIGNS)
 @pytest.mark.parametrize("m", (*M_NEAR, *M_FAR))
 @pytest.mark.parametrize("tol", (CTOL, TOL))
-def test_the_proximity_grid_pad_is_tol_plus_the_slack_of_the_boundarys_largest_coordinate(m, tol):
-    bd = cc.Boundary(_square_at(m))
+def test_the_proximity_grid_pad_is_tol_plus_the_slack_of_the_boundarys_largest_coordinate(m, tol, sign):
+    bd = cc.Boundary(sign * _square_at(m))  # sign -1: every coordinate in [-m, -m + 8], so M is the |minimum|
     grid = cc._proximity_grid(bd, tol)
     pad = tol + _scaled(m)
     assert list(bd._grids) == [pad]  # the cache key is the pad, deterministic for one boundary
@@ -170,15 +188,37 @@ def test_the_proximity_grid_pad_follows_the_boundary_not_the_points_queried():
     assert list(near._grids) == [CTOL + FIXED] and list(far._grids) == [CTOL + 1e-14 * 1e15]
 
 
+@pytest.mark.parametrize("sign", SIGNS)
+def test_the_batched_pad_takes_the_largest_absolute_coordinate_of_the_plane(monkeypatch, sign):
+    """``_plane_batched`` computes its own M (not through ``_max_abs``): on a plane at -1e15 it must be 1e15, not the
+    signed maximum (about -1e15), which would give the fixed slack (#55)."""
+    real, seen = cc._batch_pad, []
+
+    def spy(m):
+        seen.append(m)
+        return real(m)
+
+    monkeypatch.setattr(cc, "_batch_pad", spy)
+    plane = _squares(sign * 1e15, n=8)
+    want = float(np.abs(np.concatenate(plane)[:, :2]).max())
+    assert want >= 1e15
+    assert cc.check_planes([plane], TOL) == (0, 0, 0)
+    assert seen and all(m == want for m in seen), (seen, want)  # the batched path ran and took |coordinate|
+
+
 # --- criterion 11: counts on seeded far planes equal the brute-force reference ---------------------------------------------
 #
 # A plane holds a contour of more than 64 edges, so the per-item indexes (``_proximity_grid``, ``_boxes_close``,
 # ``_boxes_touch``) are used with batching off; with batching on ``_plane_batched`` serves the small contours and
 # ``_batch_pad`` pads its grid. The kinds are drawn at random from tests/contour_gen.py (the generator is unchanged).
+# Only the circle and outline kinds draw a contour of more than 64 edges, and they give overlaps only, so each plane
+# also gets the contours of a "variants" plane (kind 3: near-duplicate variants of a star, a loopy and a lattice polygon)
+# at the same shift: every component of the counts is then nonzero on some planes of every shift (#55).
 
 FAR_SEED = 48
 FAR_SHIFTS_MM = (1e10, 1e12, 1e15)
 PLANES_PER_SHIFT = 12
+VARIANTS_KIND = 3  # index of "variants" in tests.contour_gen.PLANE_KINDS
 
 
 @functools.cache
@@ -191,9 +231,19 @@ def _far_planes():
         while len(cases) < PLANES_PER_SHIFT:
             plane = random_plane(rng, shift=shift, kind=int(rng.integers(0, 7)))
             if any(len(cc.normalise(c)) > 64 for c in plane):  # a contour of more than 64 edges
+                plane = plane + random_plane(rng, shift=shift, kind=VARIANTS_KIND)
                 cases.append((plane, ref.check_planes([plane], TOL)))
         out[shift] = cases
     return out
+
+
+@pytest.mark.parametrize("shift", FAR_SHIFTS_MM)
+def test_every_component_of_the_reference_counts_is_nonzero_on_some_far_planes(shift):
+    """The differential tests below compare (near-duplicates, self-intersecting, overlapping): each component must have
+    counts to match at every shift, not only their sum (#55)."""
+    wants = [want for _, want in _far_planes()[shift]]
+    nonzero = [sum(want[k] > 0 for want in wants) for k in range(3)]
+    assert all(n >= 1 for n in nonzero), (shift, nonzero)  # seed 48 gives >= 2 per component (numpy 2.5.5)
 
 
 def _spy(monkeypatch, name):
@@ -214,15 +264,14 @@ def _spy(monkeypatch, name):
 def test_far_plane_counts_equal_the_reference_with_batching_off_and_the_indexes_ran(monkeypatch, shift):
     cases = _far_planes()[shift]
     assert all(max(float(np.abs(c[:, :2]).max()) for c in plane) > 0.9 * shift for plane, _ in cases)
-    grids = _spy(monkeypatch, "_build_grid")
+    grids = _spy(monkeypatch, "_proximity_grid")  # the padded per-item index only (not the unpadded crossing grids)
     monkeypatch.setattr(cc, "_BATCH_MAX_EDGES", -1)
     built = 0
     for n, (plane, want) in enumerate(cases):
         before = len(grids)
         assert cc.check_planes([plane], TOL) == want, (n, shift)
-        built += len(grids) > before
-    assert built >= 3, built  # per-item grids were built on at least 3 planes
-    assert sum(any(want) for _, want in cases) >= 3  # the reference has counts to match, not only zeros
+        built += any(bool(g) for g in grids[before:])  # False: the boundary had no grid
+    assert built >= 3, built  # a padded proximity grid was used on at least 3 planes
 
 
 @pytest.mark.parametrize("shift", FAR_SHIFTS_MM)
@@ -244,12 +293,13 @@ BATCHED_BOUND_S = 2.0
 PER_ITEM_BOUND_S = 12.0
 
 
-def _squares(offset, pitch=3.0):
-    """300 separate 1 mm squares on one plane, origins ``pitch`` apart on a 20-column grid (a 57 mm x 42 mm block)."""
+def _squares(offset, pitch=3.0, n=N_SQUARES):
+    """``n`` (default 300) separate 1 mm squares on one plane, origins ``pitch`` apart on a 20-column grid (300 make a
+    57 mm x 42 mm block)."""
     def sq(x0, y0):
         return np.array([(x0, y0, 0.0), (x0 + 1, y0, 0.0), (x0 + 1, y0 + 1, 0.0), (x0, y0 + 1, 0.0)])
 
-    return [sq(offset + pitch * (i % 20), offset + pitch * (i // 20)) for i in range(N_SQUARES)]
+    return [sq(offset + pitch * (i % 20), offset + pitch * (i // 20)) for i in range(n)]
 
 
 def _timed_counts(plane, batched, monkeypatch):
@@ -271,6 +321,23 @@ def test_300_separate_squares_cost_little_time_at_every_offset(monkeypatch, offs
     got, dt = _timed_counts(plane, batched, monkeypatch)
     assert got == (0, 0, 0), got
     assert dt < bound, (offset, batched, dt)
+
+
+@pytest.mark.parametrize("batched", (True, False))
+def test_the_pair_pre_filter_passes_no_pair_of_the_300_squares_at_the_origin_and_many_far_out(monkeypatch, batched):
+    """The work behind the timing rows, counted instead of timed (#55: the offset-0 rows' bound is far above their run
+    time, so they cannot see a change): the squares are 2 mm apart, so at the origin no pair passes ``_boxes_touch``
+    (gap threshold 2 * (ctol + 1e-6)); at 1e15 the threshold is about 20 mm and many pairs pass."""
+    if not batched:
+        monkeypatch.setattr(cc, "_BATCH_MAX_EDGES", -1)
+    passed = _spy(monkeypatch, "_boxes_touch")
+    counts = {}
+    for offset in (0.0, 1e15):
+        del passed[:]
+        assert cc.check_planes([_squares(offset)], TOL) == (0, 0, 0)
+        assert passed, offset  # the pre-filter ran
+        counts[offset] = sum(int(np.count_nonzero(p)) for p in passed)
+    assert counts[0.0] == 0 and counts[1e15] > N_SQUARES, counts
 
 
 def _far_circle(n_edges=4000, r=100.0, shift=1e15):
