@@ -68,8 +68,9 @@ README Conventions (Contour extent row) states it as a known limit and cites #53
   proportional to the spacing), now the thickness error.
 - One final plane on a grid whose z is empty, malformed, non-finite or not strictly ascending (reachable through a
   directly built `DoseGrid` or a duck-typed grid; `read_dose_grid` normally rejects such frames, though `ipp[2] +
-  offsets` overflowing to inf would get through it): was `NO_SLAB_THICKNESS` (empty or one NaN frame), a skip, or a
-  result with a negative or NaN thickness, now the spacing error.
+  offsets` overflowing to inf would get through it): was `NO_SLAB_THICKNESS` (empty or one NaN frame), a skip, a
+  result with a negative or NaN thickness, or (a bad frame under a positive median, e.g. z = [0, 0, 20]) a result with
+  a positive thickness, now the spacing error.
 - A float32 `grid.z` on a directly built single-plane grid: the spacing is computed in float64 (can differ by one ulp).
 - Precedence: for a single plane both errors come before the x/y extent error and before any warning is computed.
 

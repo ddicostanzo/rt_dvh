@@ -116,3 +116,15 @@ Decisions:
   to the entry if it is merged in the same PR).
 - Verified: test_packaging, test_isolation, test_single_plane_slab 318 passed; ruff and compileall clean; no code line
   of compute.py changed.
+
+## review-group-2
+
+Fresh Opus wave review of a3eb61d + a63b797: 1 BLOCKING, 2 WARNING, 3 NOTE; all fixed by the orchestrator in
+`fix(review)`, together with review-group-1 W1 and N3:
+- B1 CHANGELOG Numeric changes (and spec Behaviour changes) claimed bad single-plane axes used to give a negative or NaN
+  thickness; v0.11.1 computed a normal result for a bad frame under a positive median (z = [0, 0, 20] -> 10 mm). Fixed.
+- W1 CHANGELOG Tests missed tests/test_single_plane_slab_scope.py. W2 README "in file order" -> array order, never
+  sorted. N1 compute_dvh Raises verb. N2 "never skips" -> "neither error is ever a skip". N3 README 1.7e308 sentence.
+- group-1 W1: the float64 cast now runs under np.errstate (80-bit longdouble overflow is quiet, rejected as non-finite);
+  test skips where longdouble == float64. group-1 N3: the error-text test now reads the module constants.
+- Also rewrapped two CHANGELOG lines over 120 chars (one in the v0.11.0 entry from the v0.11.1 wording fix).

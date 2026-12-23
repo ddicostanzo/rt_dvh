@@ -111,8 +111,14 @@ def test_constant_is_private_and_twenty_mm():
 
 
 def test_error_texts_are_the_documented_ones():
-    assert SPACING_TEXT == "dose grid frame spacing must be finite and positive"
-    assert THICKNESS_TEXT == "single-plane slab thickness exceeds 20 mm"
+    assert dvh_compute._SPACING_ERROR == SPACING_TEXT == "dose grid frame spacing must be finite and positive"
+    assert dvh_compute._SLAB_ERROR == THICKNESS_TEXT == "single-plane slab thickness exceeds 20 mm"
+
+
+@pytest.mark.skipif(np.finfo(np.longdouble).max == np.finfo(np.float64).max, reason="longdouble is float64 here")
+def test_a_wider_float_axis_that_overflows_float64_raises_the_spacing_error_without_a_warning():
+    """On an 80-bit longdouble platform the cast to float64 overflows to inf: rejected quietly, not a RuntimeWarning."""
+    _rejects(_Duck(np.array([np.longdouble("1e400"), np.longdouble(0)])), SPACING_TEXT)
 
 
 # --- AC1: the boundary and the work -------------------------------------------------------------------------------

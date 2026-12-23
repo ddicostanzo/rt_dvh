@@ -363,7 +363,8 @@ def _single_plane_spacing(grid) -> float | None:
     """
     try:
         a = np.asarray(grid.z)
-        z = None if a.dtype.kind == "c" else a.astype(np.float64)  # a complex cast would warn and drop the imaginary part
+        with np.errstate(over="ignore", invalid="ignore"):  # a wider float (80-bit longdouble) overflows to inf: rejected below
+            z = None if a.dtype.kind == "c" else a.astype(np.float64)  # a complex cast would warn and drop the imaginary part
     except (TypeError, ValueError, OverflowError):
         raise ValueError(_SPACING_ERROR) from None  # numpy's own messages quote values
     if z is None or z.ndim != 1 or z.size == 0 or not np.isfinite(z).all():
@@ -852,7 +853,7 @@ def compute_dvh(
         means drift are recomputed and the contours regrouped (``_plane_positions``), so contours at one z are one
         plane at that z; the same z-span error is kept as a last guard there and is not expected to be reached.
         When the final grouping (after those checks) is exactly one plane, whatever the grid and even a plane outside
-        it, two more errors, in this order and before the duplicate count, the x/y extent check and every geometry
+        it, two more errors are raised, in this order and before the duplicate count, the x/y extent check and every geometry
         check, so they come before the x/y error and never skip: ``"dose grid frame spacing must be finite and
         positive"`` (``grid.z`` empty, malformed, non-finite or not strictly ascending, or a gap that is not finite and
         positive; one valid frame is not an error and skips with ``NO_SLAB_THICKNESS``), then ``"single-plane slab
