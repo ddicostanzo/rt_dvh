@@ -71,7 +71,7 @@ README Conventions (Contour extent row) states it as a known limit and cites #53
   offsets` overflowing to inf would get through it): was `NO_SLAB_THICKNESS` (empty or one NaN frame), a skip, a
   result with a negative or NaN thickness, or (a bad frame under a positive median, e.g. z = [0, 0, 20]) a result with
   a positive thickness, now the spacing error.
-- A float32 `grid.z` on a directly built single-plane grid: the spacing is computed in float64 (can differ by one ulp).
+- A float16 or float32 `grid.z` on a directly built single-plane grid: the spacing is computed in float64 (can differ by one ulp).
 - Precedence: for a single plane both errors come before the x/y extent error and before any warning is computed.
 
 ## Acceptance criteria

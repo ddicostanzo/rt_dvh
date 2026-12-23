@@ -9,8 +9,9 @@ none it says "None". Golden corpus entries may only be added or changed in a rel
 ## [0.12.0] - 2026-12-23
 
 Bounded single-plane slab thickness (closes #53). A structure that ends up on a single plane takes its slab thickness
-from the dose grid's median frame spacing, which had no bound, and the sub-slab work grows with it: on v0.10.0 one
-triangle on frames 1e4 mm apart took 2.1 s and 1e6 mm effectively hangs. The 3000 mm z-span guard of v0.11.0 does not
+from the dose grid's median frame spacing, which had no bound, and the sub-slab work grows with it (except in the
+legacy mode, which takes one sample; it is bounded too, for one rule across modes): on v0.10.0 one triangle on frames
+1e4 mm apart took 2.1 s and 1e6 mm effectively hangs. The 3000 mm z-span guard of v0.11.0 does not
 cover it, because a single plane has a z span of 0.
 
 ### Fixed
@@ -51,23 +52,27 @@ cover it, because a single plane has a z span of 0.
 
 ### Numeric changes
 Only a lone single-plane structure changes; the golden corpus is unchanged (a probe of the full v0.11.1 suite found no
-test or golden case that reaches either error), and no number that is still returned changes except the float32 case
-below.
+test or golden case that reaches either error), and no number that is still returned changes except the narrow-float
+case below.
 - New error `ValueError("single-plane slab thickness exceeds 20 mm")`: one final plane on a grid whose median frame
-  spacing is above 20 mm. Exactly 20 mm is accepted. It was a result or a skip, with work proportional to the spacing.
+  spacing is above 20 mm. Exactly 20 mm is accepted. It was a result or a skip, with work proportional to the spacing
+  (the legacy `plane` / `extrude` mode made one sample whatever the spacing; it raises too).
 - New error `ValueError("dose grid frame spacing must be finite and positive")`: one final plane on a grid whose `z` is
   empty, malformed, non-finite or not strictly ascending (directly built `DoseGrid` or duck-typed grid). An empty axis
   or a single NaN frame used to skip with `NO_SLAB_THICKNESS`; the others used to skip, compute with a negative or NaN
   thickness, or (a repeated, out-of-order or non-finite frame under a positive median, e.g. z = [0, 0, 20]) compute a
-  result with a positive thickness. Spacing error before thickness error; both before the x/y extent error and before
-  any warning.
+  result with a positive thickness. Spacing error before thickness error; both before the x/y checks (so a single
+  plane with a non-finite x or y on such a grid now gets the new error, not "contour coordinates must be finite", and
+  one wider than 1000 mm not the extent error) and before any warning.
 - Batch callers such as py_o3: a lone single-plane structure on a coarse grid (median frame spacing above 20 mm) that
   used to compute or skip, including `OUT_OF_GRID` when the plane lies outside the grid, now raises `ValueError`. Expect
   it there and treat it per structure.
 - Work bound: at 20 mm a single plane makes 40 sub-slabs at the default `sample_mm` of 0.5 and 400 at the minimum 0.05
   (legacy `plane` / `extrude`: one sample).
-- A float32 `grid.z` on a directly built single-plane grid has its spacing computed in float64, which can differ from
-  the float32 difference by one ulp. Every float64 axis (all axes from `read_dose_grid`) gives a bit-identical spacing.
+- A float16 or float32 `grid.z` (any float narrower than float64) on a directly built single-plane grid has its spacing
+  computed in float64, which can differ from the narrow-float difference by about one ulp of that dtype (float16
+  [0.1, 2.6, 5.1]: 2.5 -> 2.50079 mm, about 0.03 % of the volume). Every float64 axis (all axes from
+  `read_dose_grid`) gives a bit-identical spacing.
 - Two or more planes are unaffected: the grid spacing is not read and neither error applies.
 
 ## [0.11.1] - 2026-12-23

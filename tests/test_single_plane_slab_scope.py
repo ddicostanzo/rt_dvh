@@ -319,7 +319,7 @@ class TestPrecedence:
         grid = _grid(axis)
         _rejects(grid, would_raise, wide, **kw)
 
-    def test_a_one_frame_grid_leaves_the_extent_error_in_place(self):
+    def test_a_one_frame_grid_skips_before_the_extent_error(self):
         # a single valid frame skips with NO_SLAB_THICKNESS before the extent check, as before
         res = compute_dvh([_sq(2000, 10.0)], _const_grid([10.0]))
         assert isinstance(res, DVHSkip) and res.reason is SkipReason.NO_SLAB_THICKNESS
