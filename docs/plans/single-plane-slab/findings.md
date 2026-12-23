@@ -128,3 +128,14 @@ Fresh Opus wave review of a3eb61d + a63b797: 1 BLOCKING, 2 WARNING, 3 NOTE; all 
 - group-1 W1: the float64 cast now runs under np.errstate (80-bit longdouble overflow is quiet, rejected as non-finite);
   test skips where longdouble == float64. group-1 N3: the error-text test now reads the module constants.
 - Also rewrapped two CHANGELOG lines over 120 chars (one in the v0.11.0 entry from the v0.11.1 wording fix).
+
+## review-loop-pass-1
+
+One review round on PR #57 (head 236ef61): `/code-review`-style bug review (opus) + spec-axis review (opus). CLEAN.
+- Bug review: no BLOCKING. CR1 (trivial) Numeric changes listed only float32; float16 also moves (2.5 -> 2.50079 mm,
+  ~0.03 % volume) -> "any float narrower than float64". CR2 (trivial) the legacy mode never did spacing-proportional
+  work -> wording. CR3 (deferred, #58) string/bytes axes convert via astype.
+- Spec axis: no BLOCKING; every plan criterion, spec AC and issue AC met; CI 7/7 green on 236ef61. SA1 note (trivial:
+  non-finite x/y on a coarse single plane now gets the new error) fixed in CHANGELOG, its test deferred (#58); SA2 test
+  renamed; SA3 deferred (#58); SA4/SA5 no action.
+- Fixes in 64c1d5b; no BLOCKING fix, so no verification pass. Deferred findings: #58.
