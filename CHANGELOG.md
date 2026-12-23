@@ -6,6 +6,75 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.12.0] - 2026-12-23
+
+Bounded single-plane slab thickness (closes #53). A structure that ends up on a single plane takes its slab thickness
+from the dose grid's median frame spacing, which had no bound, and the sub-slab work grows with it (except in the
+legacy mode, which takes one sample; it is bounded too, for one rule across modes): on v0.10.0 one triangle on frames
+1e4 mm apart took 2.1 s and 1e6 mm effectively hangs. The 3000 mm z-span guard of v0.11.0 does not
+cover it, because a single plane has a z span of 0.
+
+### Fixed
+- `compute_dvh` raises `ValueError("single-plane slab thickness exceeds 20 mm")` when the final grouping (after
+  `_plane_positions`) is exactly one plane and the median frame spacing of `grid.z` is above 20 mm
+  (`_MAX_SINGLE_PLANE_SLAB_MM`, private; exactly 20 mm passes). It applies to all four `z_sampling` x `shape`
+  combinations and also when the lone plane lies outside the grid. The check is the private
+  `_single_plane_spacing(grid)`, called right after `_plane_positions` and before the duplicate count, the x/y extent
+  check, the geometry checks and any slab or sampling work, so neither error is ever a skip. With two or more planes
+  the helper is not called and the grid spacing is not read.
+- A single plane on a dose grid whose `z` is empty, malformed, non-finite or not strictly ascending (reachable through a
+  directly built `DoseGrid` or a duck-typed grid; `read_dose_grid` normally rejects such frames) raises
+  `ValueError("dose grid frame spacing must be finite and positive")`. The axis is converted to float64 first (a complex
+  dtype is rejected before the cast, so no `ComplexWarning`), so integer axes cannot wrap past the positivity check; a
+  bad gap is rejected even under a positive median, and no `RuntimeWarning` is emitted. One valid frame is not an
+  error: it still skips with `NO_SLAB_THICKNESS` and its warnings. `grid.z` is never sorted, and `read_dose_grid`,
+  `DoseGrid` and `DoseGrid.sample` / `contains` are unchanged. Neither error text contains an input value.
+
+### Changed
+- README Conventions (Slab thickness, Contour extent): the single-plane rule (median frame spacing, at most 20 mm, both
+  errors and their order) replaces the "known limit" sentence that deferred to #53; the sentences on lone far planes
+  (1.7e308, 1e300) say `OUT_OF_GRID` applies only when the median frame spacing is at most 20 mm. The limit is a
+  research-software support limit: twice the 10 mm coarse grid of the AAPM teaching example (DICOM PS3.3 C.8.8.3.2
+  prescribes no maximum).
+- Docstrings: `compute_dvh` Raises lists both errors and their order; `_slab_thickness` and `_slab_halves` note that
+  `compute_dvh` bounds the single-plane frame spacing. The install line says v0.12.0.
+
+### Tests
+- tests/test_single_plane_slab.py: the 20 mm boundary in all four modes, the work bound counted as
+  `DoseAccumulator.add` calls (40 at `sample_mm` 0.5, 400 at 0.05, 1 in the legacy mode), irregular grids, and failure
+  isolation (spies show no duplicate count, geometry check, slab helper, mask fill or accumulation ran for a rejected
+  input). No timing assertions.
+- tests/test_single_plane_slab_scope.py: synthetic RTDOSE (`field_dose` + `build_rtdose`, ascending and descending file
+  order) read with `read_dose_grid` at 20 and 21 mm, direct and duck-typed grids agreeing with it, two planes never
+  reading the spacing, `plane_tol_mm` regrouping into one plane, a lone plane outside a coarse grid, the one-frame skip,
+  empty input, and the precedence of the parameter, contour-type, finite-z and z-span errors over both new errors and
+  of both new errors over the x/y extent error.
+
+### Numeric changes
+Only a lone single-plane structure changes; the golden corpus is unchanged (a probe of the full v0.11.1 suite found no
+test or golden case that reaches either error), and no number that is still returned changes except the narrow-float
+case below.
+- New error `ValueError("single-plane slab thickness exceeds 20 mm")`: one final plane on a grid whose median frame
+  spacing is above 20 mm. Exactly 20 mm is accepted. It was a result or a skip, with work proportional to the spacing
+  (the legacy `plane` / `extrude` mode made one sample whatever the spacing; it raises too).
+- New error `ValueError("dose grid frame spacing must be finite and positive")`: one final plane on a grid whose `z` is
+  empty, malformed, non-finite or not strictly ascending (directly built `DoseGrid` or duck-typed grid). An empty axis
+  or a single NaN frame used to skip with `NO_SLAB_THICKNESS`; the others used to skip, compute with a negative or NaN
+  thickness, or (a repeated, out-of-order or non-finite frame under a positive median, e.g. z = [0, 0, 20]) compute a
+  result with a positive thickness. Spacing error before thickness error; both before the x/y checks (so a single
+  plane with a non-finite x or y on such a grid now gets the new error, not "contour coordinates must be finite", and
+  one wider than 1000 mm not the extent error) and before any warning.
+- Batch callers such as py_o3: a lone single-plane structure on a coarse grid (median frame spacing above 20 mm) that
+  used to compute or skip, including `OUT_OF_GRID` when the plane lies outside the grid, now raises `ValueError`. Expect
+  it there and treat it per structure.
+- Work bound: at 20 mm a single plane makes 40 sub-slabs at the default `sample_mm` of 0.5 and 400 at the minimum 0.05
+  (legacy `plane` / `extrude`: one sample).
+- A float16 or float32 `grid.z` (any float narrower than float64) on a directly built single-plane grid has its spacing
+  computed in float64, which can differ from the narrow-float difference by about one ulp of that dtype (float16
+  [0.1, 2.6, 5.1]: 2.5 -> 2.50079 mm, about 0.03 % of the volume). Every float64 axis (all axes from
+  `read_dose_grid`) gives a bit-identical spacing.
+- Two or more planes are unaffected: the grid spacing is not read and neither error applies.
+
 ## [0.11.1] - 2026-12-23
 
 Hardening from the PR #54 review (#55): documentation and tests only.
@@ -92,12 +161,13 @@ seen to hit any of this.
   for bit; the batched pad equals v0.10.0's up to 1e6 mm. A larger pad only adds index candidates, and every decision
   is the same arithmetic.
 - Cost far out: at M = 1e15 mm the pad is about 10 mm, so contours whose boxes are up to about 20 mm apart become
-  candidate pairs (both boxes are padded; wording corrected in 0.11.1). 300 separate 1 mm squares 3 mm apart on one plane at an offset of 1e15 mm take about 0.6 s batched and 4.6 s
-  with batching off in one `check_planes` call (0.08 s and 0.18 s at offset 0; 1e-12 instead of 1e-14 would take about
-  3 s and 16 s). Counts are the same. README Conventions (Self-intersecting and Overlapping contours, Cost) states
-  this; the Contour extent row states the z rule, the plane-position check and the known limit below. One dense
-  contour far out is slower too: a 4000-edge circle of radius 100 mm at (1e15, 1e15) takes about 0.35-0.55 s in
-  `check_planes`, against 0.01-0.02 s with the fixed slack (counts 0, 0, 0 with both). The install line says v0.11.0.
+  candidate pairs (both boxes are padded; wording corrected in 0.11.1). 300 separate 1 mm squares 3 mm apart on one
+  plane at an offset of 1e15 mm take about 0.6 s batched and 4.6 s with batching off in one `check_planes` call
+  (0.08 s and 0.18 s at offset 0; 1e-12 instead of 1e-14 would take about 3 s and 16 s). Counts are the same. README
+  Conventions (Self-intersecting and Overlapping contours, Cost) states this; the Contour extent row states the z rule,
+  the plane-position check and the known limit below. One dense contour far out is slower too: a 4000-edge circle of
+  radius 100 mm at (1e15, 1e15) takes about 0.35-0.55 s in `check_planes`, against 0.01-0.02 s with the fixed slack
+  (counts 0, 0, 0 with both). The install line says v0.11.0.
 
 ### Tests
 - New tests/test_far_z.py: the z-span raise (all four `z_sampling` x `shape` combinations, multi- and single-frame
