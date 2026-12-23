@@ -19,3 +19,35 @@ Environment gotchas (read before running anything):
 - Probe on v0.11.1 (full suite, plugin wrapping compute_dvh): no existing test or golden case reaches either new error.
 - Existing test helpers: tests/test_contour_warnings.py (`_sq`, `_grid`, `MODE_KW`), tests/test_shape_interp.py
   (`_grid_from_fn`), tests/test_far_z.py (`MODES`). Phantoms: rt_dvh.testing.phantoms (`build_rtdose`, `field_dose`).
+
+## task-01
+
+Files: src/rt_dvh/constants.py (`_MAX_SINGLE_PLANE_SLAB_MM = 20.0`), src/rt_dvh/compute.py (`_SPACING_ERROR`,
+`_SLAB_ERROR`, `_single_plane_spacing`, one wiring line in `compute_dvh`), tests/test_single_plane_slab.py (new, 247 tests).
+
+Decisions:
+- `frame_spacing = _single_plane_spacing(grid) if len(zs) == 1 else None` sits directly after `_plane_positions` and before
+  `warnings` / `_count_duplicates`; the old `float(np.median(np.diff(grid.z)))` line is gone. `z_first, z_last =
+  float(grid.z[0]), float(grid.z[-1])` further down is untouched (a one-frame or multi-plane grid keeps its old path).
+- The numpy conversion errors are re-raised `from None` inside the `except`; the complex-dtype and shape/finite checks raise
+  outside it, so the helper holds one `from None` and two plain raises of the same fixed text.
+- Texts live in two module constants in compute.py, not in constants.py (they are not part of any shared contract).
+- Test doubles: `_Duck(z, base)` has any `z` and delegates `contains` / `sample` to a real constant-dose `DoseGrid`.
+  `_forbid` replaces the six spied module globals and `DoseAccumulator.add` with functions raising `RanAway` (not a
+  ValueError), so a missing guard fails at once; no timing assertions anywhere.
+- `DoseGrid` has no validation in construction, so bad axes also work on a direct `DoseGrid` (covered by
+  `test_a_direct_dose_grid_is_rejected_too`).
+
+Verification (worktree venv D:/DevCache/venvs/rt_dvh-single-plane-slab-task-01, rt_dvh.__file__ in the task-01 worktree):
+RED first (new tests failed fast on the missing constant/helper, no run-away), then GREEN 247 passed. Focused set
+(test_single_plane_slab, test_compute, test_far_z, test_zsampling, test_compute_input_guards, test_isolation,
+test_golden_core): 1233 passed in 205 s. compileall and `ruff check src tests` clean. No fixture touched.
+
+Mutation check: replaced the helper call with `frame_spacing = float(np.median(np.diff(grid.z))) if len(grid.z) > 1 else
+None` (v0.11.1 expression). 184 of 247 tests failed, including all 12 AC1 `test_above_twenty_mm_raises_before_any_work`
+cases (thickness text; `RanAway` from the `_slab_thickness` spy, so no run-away) and all 120 AC4
+`test_bad_axis_raises_the_spacing_error_and_no_work_runs` cases (spacing text), plus the wiring tests. File restored with
+`git checkout -- src/rt_dvh/compute.py` against the staged copy; `git diff` was empty afterwards.
+
+Gotchas: a `python - <<EOF` typed by mistake started a hung interpreter (Store-stub style); it was identified by its parent
+bash command line and killed by PID. Do not pipe heredocs into python, as the notes above say.

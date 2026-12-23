@@ -80,6 +80,7 @@ from rt_dvh._contour_checks import check_planes as _check_planes
 from rt_dvh.accumulator import DoseAccumulator
 from rt_dvh.constants import (
     _MAX_EXTENT_MM,
+    _MAX_SINGLE_PLANE_SLAB_MM,
     _MAX_Z_EXTENT_MM,
     _MIN_SAMPLE_MM,
     _ON_PLANE_TOL_MM,
@@ -340,6 +341,40 @@ def _slab_halves(
     else:
         half = _half_gaps(gaps)
     return np.concatenate([[half[0]], half]), np.concatenate([half, [half[-1]]])
+
+
+_SPACING_ERROR = "dose grid frame spacing must be finite and positive"
+_SLAB_ERROR = "single-plane slab thickness exceeds 20 mm"  # keep in step with ``_MAX_SINGLE_PLANE_SLAB_MM``
+
+
+def _single_plane_spacing(grid) -> float | None:
+    """Median frame spacing (mm) of ``grid.z``, the slab thickness of a structure on a single plane (#53).
+
+    ``grid.z`` is converted to float64 first (a complex dtype is rejected before the cast), so integer axes cannot wrap
+    and the frame count comes from the converted array. In order: a complex, unconvertible, non-1-D, empty or
+    non-finite axis and any gap that is non-finite or not above 0 raise ``ValueError("dose grid frame spacing must be
+    finite and positive")``; one frame returns None (the caller skips with ``NO_SLAB_THICKNESS``); a median above
+    ``_MAX_SINGLE_PLANE_SLAB_MM`` (or an overflowing one) raises ``ValueError("single-plane slab thickness exceeds
+    20 mm")``. Neither text holds an input value, and no warning is emitted. The axis is never sorted: the reader
+    already orders the frames with their dose.
+    """
+    try:
+        a = np.asarray(grid.z)
+        z = None if a.dtype.kind == "c" else a.astype(np.float64)  # a complex cast would warn and drop the imaginary part
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(_SPACING_ERROR) from None  # numpy's own messages quote values
+    if z is None or z.ndim != 1 or z.size == 0 or not np.isfinite(z).all():
+        raise ValueError(_SPACING_ERROR)
+    if z.size == 1:
+        return None
+    with np.errstate(over="ignore", invalid="ignore"):  # a difference or a middle-pair sum can overflow to inf
+        gaps = np.diff(z)
+        if not (np.isfinite(gaps).all() and (gaps > 0).all()):  # a bad gap is rejected even under a positive median
+            raise ValueError(_SPACING_ERROR)
+        median = float(np.median(gaps))
+    if not median <= _MAX_SINGLE_PLANE_SLAB_MM:  # also inf
+        raise ValueError(_SLAB_ERROR)
+    return median
 
 
 _DIST_BLOCK = 1 << 16  # elements of one (points x edges) block in ``_seg_distance``; sized to stay in the CPU cache (4x faster than 2**20)
@@ -854,10 +889,11 @@ def compute_dvh(
         raise ValueError(f"contours span more than {_MAX_Z_EXTENT_MM:g} mm in z")
 
     planes, zs = _plane_positions(contours, plane_tol_mm, z_lo, z_hi)  # finite, strictly ascending, bounded
+    # only a lone final plane takes its slab from the grid: bound and validate that spacing before any other work
+    frame_spacing = _single_plane_spacing(grid) if len(zs) == 1 else None
     warnings: list[DVHWarning] = []
     if (duplicates := _count_duplicates(planes)):  # warn only: the fill below is unchanged
         warnings.append(DVHWarning(WarningCode.DUPLICATE_CONTOURS, count=duplicates))
-    frame_spacing = float(np.median(np.diff(grid.z))) if len(grid.z) > 1 else None
     legacy = z_sampling == "plane" and shape == "extrude"
     thickness = _slab_thickness(zs, frame_spacing, cap_at_median=legacy)
     halves = _slab_halves(zs, frame_spacing, cap_at_median=legacy)

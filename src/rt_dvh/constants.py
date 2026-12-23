@@ -20,6 +20,8 @@ _MAX_EXTENT_MM = 1000.0  # largest in-plane contour extent compute_dvh accepts (
 #                          spans 1 m, so this only rejects corrupt coordinates, whatever the sample_mm
 _MAX_Z_EXTENT_MM = 3000.0  # largest z span of the contours compute_dvh accepts (mm): a whole-body structure on stitched CT
 #                          spans about 2 m; bounds the sub-slab count (about 12,000 at 0.5 mm) so corrupt z cannot hang it
+_MAX_SINGLE_PLANE_SLAB_MM = 20.0  # largest median dose frame spacing (mm) a single-plane structure may take as its slab:
+#                          twice the 10 mm coarse grid of the AAPM teaching example; 40 sub-slabs at 0.5 mm, 400 at 0.05 mm
 _CONTACT_TOL_MM = 0.02  # contour contact tolerance (mm), fixed and not plane_tol_mm: edges closer than this touch,
 #                       never cross; absorbs float and DICOM 0.01 mm rounding (private, used by _contour_checks)
 
