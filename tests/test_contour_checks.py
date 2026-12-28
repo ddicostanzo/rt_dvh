@@ -1621,29 +1621,31 @@ def test_a_contour_with_four_columns_is_checked_on_its_first_two():
     assert cc.check_planes([[four]], 0.05) == (0, 1, 0)
 
 
-def test_smallest_period_of_an_empty_list_is_0_and_the_docstring_says_so():
+def test_smallest_period_of_an_empty_list_is_0():
     assert cc.smallest_period([]) == 0
-    assert "empty" in cc.smallest_period.__doc__ and "0" in cc.smallest_period.__doc__
 
 
-# --- #46 item 4 and 6: the docstrings state the skip rule and the test-facing helpers ------------------------------------
+# --- #46 item 6 (#50): the test-facing helpers are not called by check_planes ---------------------------------------------
+
+_TEST_FACING = ("segment_d2", "crossing_counts", "classify_points", "near_pair", "near_duplicate_count")
 
 
-@pytest.mark.parametrize("fn", [cc.normalise, cc.checked_contours, cc.check_planes], ids=lambda f: f.__name__)
-def test_the_skip_rule_is_in_the_docstring(fn):
-    doc = " ".join(fn.__doc__.split())
-    for phrase in ("not 2-D", "0 rows", "fewer than 2 columns", "integer or float"):
-        assert phrase in doc, (fn.__name__, phrase)
-    assert "skipped" in doc, fn.__name__
+def test_check_planes_never_calls_the_test_facing_helpers(plane_mode, monkeypatch):
+    """Every warning kind fires on these planes, in each plane mode, with the test-facing helpers made to raise."""
+    sq = ref.square(0, 0, 10, 10)
+    planes = [
+        [contour(sq), contour(sq + 0.01), contour(ref.BOWTIE + 50.0), contour(ref.square(5, 5, 15, 15))],
+        [contour(sq + 100.0), contour(sq + 100.0)],
+    ]
+    want = cc.check_planes(planes, 0.05)
+    assert all(want), want  # near-duplicate, self-intersecting and overlapping all count
 
+    def boom(*a, **k):
+        raise AssertionError("a test-facing helper was called")
 
-@pytest.mark.parametrize(
-    "fn", [cc.segment_d2, cc.crossing_counts, cc.classify_points, cc.near_pair, cc.near_duplicate_count],
-    ids=lambda f: f.__name__,
-)
-def test_the_test_facing_helpers_say_so_in_their_docstrings(fn):
-    doc = " ".join(fn.__doc__.split()).lower()
-    assert "test-facing" in doc and "not called by check_planes" in doc, fn.__name__
+    for name in _TEST_FACING:
+        monkeypatch.setattr(cc, name, boom)
+    assert cc.check_planes(planes, 0.05) == want
 
 
 # --- #46 item 6: near_duplicate_groups equals the union-find of near_pair --------------------------------------------------

@@ -643,6 +643,25 @@ def test_the_caps_send_a_plane_to_the_per_item_path_with_the_same_counts(monkeyp
             assert not classify and len(calls["self_intersects"]) == 6 and len(calls["_overlap_count"]) == 1
 
 
+def test_large_large_pairs_count_against_the_pair_cap(monkeypatch):
+    """#52 (Codex, PR #51): large-large candidate pairs count against ``_MAX_BATCH_PAIRS`` before they are stored, so a
+    plane with no small pair but more large-large pairs than the cap takes the per-item path, with the same counts."""
+    big = [circle(300, 5.0, (3.0 * k, 0.0)) for k in range(4)]  # 4 mutually overlapping large circles: 6 large pairs
+    planes = [plane_of(*big, *far_squares())]  # 4 small squares, no small pair
+    off = counts_off(monkeypatch, planes)
+    assert off == (0, 0, 6)
+    items, labels = _items(*big, *far_squares())
+    small = np.array([x.bd.edges.n <= cc._BATCH_MAX_EDGES for x in items])
+    pa, _, pairs = cc._batch_pairs(items, labels, small)
+    assert len(pa) == 0 and len(pairs) == 6
+    monkeypatch.setattr(cc, "_MAX_BATCH_PAIRS", 5)
+    with pytest.raises(cc._NoBatch):
+        cc._batch_pairs(items, labels, small)
+    calls = _per_item_spies(monkeypatch)
+    assert cc.check_planes(planes, PLAN_TOL) == off
+    assert len(calls["self_intersects"]) == 8 and len(calls["_overlap_count"]) == 1
+
+
 # --- the pins of the per-item tests (decisions 9 and 10) --------------------------------------------------------------
 
 

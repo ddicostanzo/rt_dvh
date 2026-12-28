@@ -6,6 +6,43 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.12.2] - 2026-12-28
+
+Deferred findings from the PR #51 review (#52) and the PR #49 review (#50). No count changes.
+
+### Fixed
+- `_batch_pairs` counts the large-large candidate pairs against `_MAX_BATCH_PAIRS` too, before it stores them (Codex
+  on PR #51). A plane whose large contours (more than 256 edges) form more than 2**20 candidate pairs now takes the
+  per-item path, which streams the pairs, instead of building a Python list of every such pair first. The counts are
+  the same on both paths by design.
+
+### Changed
+- `_build_row_index` and `_OwnerRows` share their row-height loop (`_row_layout`), so their sizing cannot drift apart.
+  The plain index's overflow test is written as `(rows + 1) * 1 < 2**62` instead of `rows < 2**62`, which is the same
+  test for every float row count.
+- Docstrings: `_crossing_mask` requires equal-length 1-D index arrays; `_piece_midpoints` requires non-negative keys.
+  Every current caller already meets both.
+- README Duplicate contours row: its warning-order sentence is replaced by a pointer to the "Geometry warnings: guard
+  and order" row, as in the three geometry rows. The order itself is unchanged. The install line says v0.12.2.
+
+### Tests
+- tests/test_contour_batching.py: a plane with six large-large pairs and no small pair raises `_NoBatch` at a pair cap
+  of 5 and takes the per-item path with the same counts (fails on v0.12.1).
+- tests/test_contour_checks.py: the docstring-phrase tests are gone (#50). The skip rule stays pinned by
+  `test_an_array_outside_the_contract_is_skipped_by_every_check`, and the "test-facing" docstrings are replaced by a
+  behavioural test: `check_planes` gives the same counts, in every plane mode, with the five test-facing helpers
+  patched to raise.
+
+### Numeric changes
+None. The large-large cap changes which path counts a plane, not the counts; the golden corpus is unchanged.
+
+Not changed (#52, recorded): the second Codex finding (large-large edge pairs in one grid cell are expanded and only
+then rejected by `_pair_ids`, with no cap on that work) needs the large owners keyed apart in the grids. v0.9.0 also
+did not finish such planes in reasonable time. The far-out pad growth (1000 squares at 1e15 mm: 1.83 s batched,
+4.34 s unbatched) is not a regression. The test-strength notes of #52 (quiet test, chunking exemption, CRIT3
+literal rows, late-fallback coverage, single-pair slices at `_BATCH_POINTS = 7`, the scaled pad pinned only by
+`_batch_pad`'s unit test, differential-test runtime, circle vertex range) are each covered by the test #52 names.
+
 ## [0.12.1] - 2026-12-28
 
 Deferred findings from the PR #57 review (#58). Only a directly built or duck-typed grid with a non-numeric `z` changes.
