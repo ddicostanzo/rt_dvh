@@ -502,6 +502,7 @@ def _crossing_mask(e1: _Edges, i, e2: _Edges, j) -> np.ndarray:
     signs are strictly opposite both ways, and the segments are not in contact. The pairs are filtered step by step,
     so the later tests run only on the survivors, and the result is scattered back into a full-length array. ``e1``
     and ``e2`` may be the same object (self-crossing) or hold the edges of several contours (the batched path).
+    ``i`` and ``j`` must be 1-D integer index arrays of equal length: the scatter does not broadcast a scalar.
     """
     out = np.zeros(len(i), dtype=bool)
     ax, ay, bx, by = e1.ax[i], e1.ay[i], e1.bx[i], e1.by[i]
@@ -583,34 +584,46 @@ class _Rows:
     __slots__ = ("y0", "h", "rows", "eids")
 
 
-def _build_row_index(e: _Edges):
-    """Index over y for ray casts, or ``None`` when no usable index exists (the caller then takes all pairs).
+def _row_layout(ids, ylo, yhi, m: int = 1):
+    """``(y0, h, eids, rows)``: the (edge, row) entries of the edges ``ids`` with y ranges ``[ylo, yhi]`` (all
+    ``yhi > ylo``, at least one), or ``None`` when no usable row height exists. Shared by ``_build_row_index`` and
+    ``_OwnerRows``, so their sizing cannot drift apart.
 
     The row height starts at the y span over the edge count (at most ``_MAX_ROWS`` rows) and doubles until the
     (edge, row) entries are at most ``max(_MAX_GRID_ENTRIES, 4 * edges)``, so a full-height sawtooth stays bounded.
+    ``(rows + 1) * m`` must stay below 2**62 (``m``: the owner multiplier of a keyed index, 1 for a plain one).
     """
-    ylo, yhi = np.minimum(e.ay, e.by), np.maximum(e.ay, e.by)
-    keep = np.flatnonzero(yhi > ylo)
-    if len(keep) == 0:
-        return None
-    ylo, yhi = ylo[keep], yhi[keep]
     y0 = float(ylo.min())
-    h = (float(yhi.max()) - y0) / max(1, min(len(keep), _MAX_ROWS))
-    limit = max(_MAX_GRID_ENTRIES, 4 * len(keep))
+    h = (float(yhi.max()) - y0) / max(1, min(len(ids), _MAX_ROWS))
+    limit = max(_MAX_GRID_ENTRIES, 4 * len(ids))
     while True:
         if not (h > 0 and np.isfinite(h)):
             return None
         r0 = np.floor((ylo - y0) / h)
         r1 = np.floor((yhi - y0) / h)
-        if not (np.isfinite(r1).all() and float(r1.max()) < 2.0**62):
+        if not (np.isfinite(r1).all() and (float(r1.max()) + 1) * m < 2.0**62):
             return None
         r0, r1 = r0.astype(np.int64), r1.astype(np.int64)
         cnt = r1 - r0 + 1
         if int(cnt.sum()) <= limit:
             break
         h *= 2.0
-    eids = np.repeat(keep, cnt)
+    eids = np.repeat(ids, cnt)
     rows = np.repeat(r0, cnt) + (np.arange(len(eids)) - np.repeat(np.cumsum(cnt) - cnt, cnt))
+    return y0, h, eids, rows
+
+
+def _build_row_index(e: _Edges):
+    """Index over y for ray casts, or ``None`` when no usable index exists (the caller then takes all pairs). The
+    rows are laid out by ``_row_layout``."""
+    ylo, yhi = np.minimum(e.ay, e.by), np.maximum(e.ay, e.by)
+    keep = np.flatnonzero(yhi > ylo)
+    if len(keep) == 0:
+        return None
+    layout = _row_layout(keep, ylo[keep], yhi[keep])
+    if layout is None:
+        return None
+    y0, h, eids, rows = layout
     order = np.argsort(rows)
     r = _Rows()
     r.y0, r.h, r.rows, r.eids = y0, h, rows[order], eids[order]
@@ -736,7 +749,8 @@ def _piece_midpoints(e: _Edges, hit_e, hit_t, hit_k=None):
     edge are its hits plus ``0`` and ``1``, sorted and de-duplicated, and each pair of consecutive distinct parameters
     gives the midpoint ``a + mid * ab`` with ``mid = (t0 + t1) / 2``. Hits are grouped per edge; with ``hit_k`` (an
     int array, one owner key per hit, e.g. the pair of a batched call) they are grouped per (key, edge) and ``k`` is
-    the key of each point, else ``k`` is ``None``. The points come ordered by (key, edge, parameter). There is at
+    the key of each point, else ``k`` is ``None``. Keys must be non-negative: they are packed as
+    ``key * (e.n + 1) + edge`` and unpacked with ``//`` and ``%``. The points come ordered by (key, edge, parameter). There is at
     least one hit.
     """
     if hit_k is None:
@@ -1202,7 +1216,7 @@ class _KeyedGrid:
 
 class _OwnerRows:
     """The non-horizontal edges ``eids`` by (owner, row) over their y range: a point of owner q finds q's edges in its
-    row. The row height is chosen as ``_build_row_index`` does (y span over the edge count, doubled until it fits)."""
+    row. The rows are laid out by ``_row_layout``, as for ``_build_row_index``."""
 
     __slots__ = ("empty", "y0", "h", "nr", "key", "eids")
 
@@ -1213,24 +1227,11 @@ class _OwnerRows:
         self.empty = len(ids) == 0
         if self.empty:
             return
-        self.y0 = float(ylo.min())
-        h = (float(yhi.max()) - self.y0) / max(1, min(len(ids), _MAX_ROWS))
-        limit = max(_MAX_GRID_ENTRIES, 4 * len(ids))
-        while True:
-            if not (h > 0 and np.isfinite(h)):
-                raise _NoBatch("no row height")
-            r0 = np.floor((ylo - self.y0) / h)
-            r1 = np.floor((yhi - self.y0) / h)
-            if not (np.isfinite(r1).all() and (float(r1.max()) + 1) * m < 2.0**62):
-                raise _NoBatch("row key overflow")
-            r0, r1 = r0.astype(np.int64), r1.astype(np.int64)
-            cnt = r1 - r0 + 1
-            if int(cnt.sum()) <= limit:
-                break
-            h *= 2.0
-        self.h, self.nr = h, int(r1.max()) + 1
-        rep = np.repeat(ids, cnt)
-        rows = np.repeat(r0, cnt) + (np.arange(len(rep)) - np.repeat(np.cumsum(cnt) - cnt, cnt))
+        layout = _row_layout(ids, ylo, yhi, m)
+        if layout is None:
+            raise _NoBatch("no row layout")
+        self.y0, self.h, rep, rows = layout
+        self.nr = int(rows.max()) + 1
         key = own[rep] * self.nr + rows
         order = np.argsort(key, kind="stable")
         self.key, self.eids = key[order], rep[order]
@@ -1257,7 +1258,8 @@ def _plane_edges(items: list[Checked]) -> _Edges:
 
 def _batch_pairs(items: list[Checked], labels, small):
     """``(pa, pb, big)``: the batched candidate pairs ``pa[k] < pb[k]`` (different groups, touching boxes, at least one small
-    contour) and the list of large-large pairs. Raises ``_NoBatch`` as soon as more than ``_MAX_BATCH_PAIRS`` are formed."""
+    contour) and the list of large-large pairs. Raises ``_NoBatch`` as soon as more than ``_MAX_BATCH_PAIRS`` pairs of
+    either kind are formed, before they are stored (the per-item path streams the pairs instead)."""
     m = len(items)
     lo, hi = np.array([x.lo for x in items]), np.array([x.hi for x in items])
     group = np.asarray(labels)
@@ -1265,12 +1267,12 @@ def _batch_pairs(items: list[Checked], labels, small):
     big, count = [], 0
     for i in range(m - 1):
         cand = np.flatnonzero((group[i + 1:] != group[i]) & _boxes_touch(lo[i], hi[i], lo[i + 1:], hi[i + 1:])) + i + 1
-        if not small[i]:
-            big.extend((i, j) for j in cand[~small[cand]].tolist())
-            cand = cand[small[cand]]
         count += len(cand)
         if count > _MAX_BATCH_PAIRS:
             raise _NoBatch("too many pairs")
+        if not small[i]:
+            big.extend((i, j) for j in cand[~small[cand]].tolist())
+            cand = cand[small[cand]]
         first.append(np.full(len(cand), i, dtype=np.int64))
         second.append(cand.astype(np.int64))
     return np.concatenate(first), np.concatenate(second), big
