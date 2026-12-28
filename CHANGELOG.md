@@ -6,6 +6,44 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.12.1] - 2026-12-28
+
+Deferred findings from the PR #57 review (#58). Only a directly built or duck-typed grid with a non-numeric `z` changes.
+
+### Fixed
+- `_single_plane_spacing` casts `grid.z` to float64 only when its dtype is an integer or float (numpy kinds `"iuf"`).
+  v0.12.0 rejected only complex axes before the cast, so a string, bytes, bool, object (including Python `Decimal`),
+  datetime or timedelta axis was read as numbers (`np.array(["0", "2.5"])` gave a 2.5 mm slab); such an axis now
+  raises `ValueError("dose grid frame spacing must be finite and positive")` for a single plane. `read_dose_grid`
+  always returns float64, so nothing read from a file changes.
+
+### Changed
+- `_SLAB_ERROR` is built from `_MAX_SINGLE_PLANE_SLAB_MM` (`f"... exceeds {limit:g} mm"`, as the z-span and x/y extent
+  texts are); the text is unchanged ("single-plane slab thickness exceeds 20 mm").
+- README Slab thickness row and the `compute_dvh` Raises section name the non-numeric dtypes. The install line says
+  v0.12.1.
+
+### Tests
+- tests/test_single_plane_slab.py: nine non-numeric axis dtypes (plus a void axis) rejected in all four modes, also on
+  a direct `DoseGrid`, each shown to convert under a plain float64 cast; int8, float16 and mixed int/float lists still
+  pass; the conversion-error test uses an object whose `__array__` raises (an oversized Python int is now an object
+  axis, rejected by the dtype check). The 3 mm regression now pins every number, metric, histogram bin and warning to
+  v0.11.1's on a dose varying in x, y and z (with and without a self-intersecting, overlapping contour), against
+  v0.11.1's expression patched in as the oracle; checked once against the v0.11.1 source itself, byte-identical in all
+  four modes. The error-text test checks that the 20 in the text comes from the constant.
+- tests/test_single_plane_slab_scope.py: a single plane with a NaN or infinite x or y on a coarse grid or a NaN axis
+  raises the new error, not "contour coordinates must be finite" (control on a fine grid), in all four modes.
+
+### Numeric changes
+- A single plane on a directly built or duck-typed grid whose `z` has a bool, string, bytes, object, datetime or
+  timedelta dtype now raises `ValueError("dose grid frame spacing must be finite and positive")`. In v0.12.0 a duck
+  grid computed with the converted spacing; a `DoseGrid` raised a `TypeError` later in dose sampling, except an
+  object array of floats (`np.array([0.0, 2.5], dtype=object)`), which computed a result and now raises. Two or more
+  planes, and every grid from `read_dose_grid` (always float64), are unaffected; the golden corpus is unchanged.
+
+Not changed (#58, recorded): a malformed duck `z` with two or more planes fails later (`float(grid.z[0])`) than in
+v0.11.1, by design (spec decision 4); a masked `z` loses its mask in `np.asarray` (never the case for a `DoseGrid`).
+
 ## [0.12.0] - 2026-12-23
 
 Bounded single-plane slab thickness (closes #53). A structure that ends up on a single plane takes its slab thickness

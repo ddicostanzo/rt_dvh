@@ -319,6 +319,23 @@ class TestPrecedence:
         grid = _grid(axis)
         _rejects(grid, would_raise, wide, **kw)
 
+    @every_mode
+    @pytest.mark.parametrize("axis, would_raise", [([0.0, 1e6], THICKNESS_TEXT), ([math.nan, 0.0], SPACING_TEXT),
+                                                   ([math.nan], SPACING_TEXT)],
+                             ids=["coarse-grid", "nan-first", "single-nan"])
+    @pytest.mark.parametrize("col, value", [(0, math.nan), (1, math.inf), (0, -math.inf)],
+                             ids=["x-nan", "y-inf", "x--inf"])
+    def test_both_new_errors_win_over_a_non_finite_x_or_y(self, kw, axis, would_raise, col, value, monkeypatch):
+        # CHANGELOG 0.12.0 Numeric changes: a single plane with a non-finite x or y on such a grid gets the new error
+        # (#58)
+        pts = _sq(4, 10.0).copy()
+        pts[1, col] = value
+        with pytest.raises(ValueError) as info:  # control: on a fine grid it is the finite-coordinates error
+            compute_dvh([pts], _const_grid([0.0, 20.0]), **kw)
+        assert str(info.value) == "contour coordinates must be finite"
+        _forbid(monkeypatch)
+        _rejects(_grid(axis), would_raise, [pts], **kw)
+
     def test_a_one_frame_grid_skips_before_the_extent_error(self):
         # a single valid frame skips with NO_SLAB_THICKNESS before the extent check, as before
         res = compute_dvh([_sq(2000, 10.0)], _const_grid([10.0]))
