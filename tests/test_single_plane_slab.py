@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 import warnings
+from decimal import Decimal
 
 import numpy as np
 import pytest
@@ -38,6 +39,7 @@ MODES = {
     "plane-interpolate": {"z_sampling": "plane", "shape": "interpolate"},
 }
 every_mode = pytest.mark.parametrize("kw", list(MODES.values()), ids=list(MODES))
+OBJECTIVES = ["D95%[cGy]", "DMean[cGy]", "DMedian[cGy]", "D0.01cc[cGy]", "V120cGy[%]", "V120cGy[cc]"]
 SPIED = ("_count_duplicates", "_add_geometry_warnings", "_slab_thickness", "_slab_halves", "_fill_mask",
          "_accumulate_interpolated")
 
@@ -50,6 +52,23 @@ def _const_grid(frames) -> DoseGrid:
     ax = np.arange(-10.0, 10.01, 1.0)
     z = np.asarray(frames, dtype=np.float64)
     return DoseGrid(dose_cgy=np.ones((len(z), len(ax), len(ax))), x=ax, y=ax, z=z, pixel_spacing=(1.0, 1.0))
+
+
+def _ramp_grid(frames) -> DoseGrid:
+    """Dose (cGy) = 100 + 2x + 3y + 5z on a 1 mm x/y grid, so mean, metrics and histogram depend on every axis."""
+    ax = np.arange(-10.0, 10.01, 1.0)
+    z = np.asarray(frames, dtype=np.float64)
+    zz, yy, xx = np.meshgrid(z, ax, ax, indexing="ij")
+    return DoseGrid(dose_cgy=100 + 2 * xx + 3 * yy + 5 * zz, x=ax, y=ax, z=z, pixel_spacing=(1.0, 1.0))
+
+
+def _v0_11_1_spacing(grid) -> float | None:
+    """v0.11.1's frame spacing expression, the oracle for an ordinary grid."""
+    return float(np.median(np.diff(grid.z))) if len(grid.z) > 1 else None
+
+
+RESULT_FIELDS = ("min_dose_cgy", "max_dose_cgy", "mean_dose_cgy", "stdev_dose_cgy", "median_dose_cgy",
+                 "in_grid_fraction", "total_volume_cc", "in_grid_volume_cc")
 
 
 class _Duck:
@@ -113,6 +132,8 @@ def test_constant_is_private_and_twenty_mm():
 def test_error_texts_are_the_documented_ones():
     assert dvh_compute._SPACING_ERROR == SPACING_TEXT == "dose grid frame spacing must be finite and positive"
     assert dvh_compute._SLAB_ERROR == THICKNESS_TEXT == "single-plane slab thickness exceeds 20 mm"
+    # the number in the text comes from the constant, as the z-span and x/y extent texts do (#58)
+    assert f"single-plane slab thickness exceeds {constants._MAX_SINGLE_PLANE_SLAB_MM:g} mm" == dvh_compute._SLAB_ERROR
 
 
 @pytest.mark.skipif(np.finfo(np.longdouble).max == np.finfo(np.float64).max, reason="longdouble is float64 here")
@@ -175,6 +196,35 @@ class TestOrdinaryGrids:
         res = compute_dvh([_sq(4, 4.5)], _const_grid([0.0, 3.0, 6.0, 9.0]), **kw)
         assert res.total_volume_cc == pytest.approx(0.048, rel=1e-9)
 
+    @every_mode
+    @pytest.mark.parametrize("bowtie", [False, True], ids=["square", "square-and-bowtie"])
+    def test_three_mm_grid_gives_the_v0_11_1_result(self, kw, bowtie, monkeypatch):
+        """Every number, metric, histogram bin and warning equals v0.11.1's (#58), on a dose that varies in x, y and z.
+
+        The oracle is v0.11.1's expression patched in for the helper. Checked once against the v0.11.1 source itself
+        (same inputs, all four modes): byte-identical.
+        """
+        contours = [_sq(4, 4.5)] + ([_poly(BOWTIE, 4.5)] if bowtie else [])
+        grid = _ramp_grid([0.0, 3.0, 6.0, 9.0])
+        got = compute_dvh(contours, grid, OBJECTIVES, **kw)
+        monkeypatch.setattr(dvh_compute, "_single_plane_spacing", _v0_11_1_spacing)
+        old = compute_dvh(contours, grid, OBJECTIVES, **kw)
+        assert isinstance(got, DVHResult) and isinstance(old, DVHResult)
+        for name in RESULT_FIELDS:
+            assert getattr(got, name) == getattr(old, name), name
+        assert got.metrics == old.metrics and None not in got.metrics.values()
+        assert got.warnings == old.warnings
+        a, b = got.accumulator, old.accumulator
+        assert (a.sum_w, a.sum_wd, a._top) == (b.sum_w, b.sum_wd, b._top)
+        assert np.array_equal(a._hist[: a._top + 1], b._hist[: b._top + 1])
+        if bowtie:
+            assert {(w.code, w.count) for w in got.warnings} == {(WarningCode.SELF_INTERSECTING_CONTOURS, 1),
+                                                                 (WarningCode.OVERLAPPING_CONTOURS, 1)}
+        else:
+            assert got.warnings == ()
+            assert got.total_volume_cc == pytest.approx(0.048, rel=1e-9)  # 16 mm^2 x 3 mm
+            assert got.mean_dose_cgy == pytest.approx(122.5, rel=1e-12)  # 100 + 5 x 4.5 at the square's centre
+
 
 # --- AC2: irregular grids -----------------------------------------------------------------------------------------
 
@@ -234,7 +284,28 @@ BAD_AXES = {
     "bad-gap-negative": [0.0, 1.0, 2.0, 3.0, 2.5, 6.0, 7.0, 8.0],
     "inf-in-middle": [0.0, 1.0, 2.0, 3.0, math.inf, 6.0],
     "max-overflow-gap": [-MAX, MAX],
+    "str-array": np.array(["0", "2.5"]),
+    "str-list": ["0", "2.5"],
+    "bytes-array": np.array([b"0", b"2.5"]),
+    "bool-array": np.array([False, True]),
+    "object-floats": np.array([0.0, 2.5], dtype=object),
+    "object-strings": np.array(["0", "2.5"], dtype=object),
+    "decimal-list": [Decimal(0), Decimal("2.5")],
+    "timedelta": np.array([0, 2], dtype="m8[s]"),
+    "datetime": np.array([0, 2], dtype="M8[s]"),
+    "void": np.zeros(2, dtype="V8"),
 }
+
+
+class _RaisingArray:
+    """``np.asarray`` on it raises a TypeError whose message quotes a value."""
+
+    def __array__(self, dtype=None, copy=None):
+        raise TypeError("bad axis 1234.5")
+
+
+NON_NUMERIC = ["str-array", "str-list", "bytes-array", "bool-array", "object-floats", "object-strings", "decimal-list",
+               "timedelta", "datetime"]
 
 
 class TestSpacingErrors:
@@ -244,8 +315,9 @@ class TestSpacingErrors:
         _forbid(monkeypatch)
         _rejects(_Duck(axis), SPACING_TEXT, **kw)
 
-    @pytest.mark.parametrize("axis", [BAD_AXES["ragged"], BAD_AXES["huge-int"]], ids=["ragged", "huge-int"])
+    @pytest.mark.parametrize("axis", [BAD_AXES["ragged"], _RaisingArray()], ids=["ragged", "array-raises"])
     def test_numpy_conversion_errors_are_not_chained(self, axis):
+        # huge-int is an object axis now, rejected by the dtype check without an exception to chain (#58)
         err = _rejects(_Duck(axis), SPACING_TEXT)
         assert err.__suppress_context__ is True and err.__cause__ is None
 
@@ -263,6 +335,23 @@ class TestSpacingErrors:
         _forbid(monkeypatch)
         base = _const_grid([0.0, 1.0])
         axis = np.asarray(BAD_AXES[name], dtype=np.float64)
+        grid = DoseGrid(dose_cgy=base.dose_cgy, x=base.x, y=base.y, z=axis, pixel_spacing=(1.0, 1.0))
+        _rejects(grid, SPACING_TEXT)
+
+    @pytest.mark.parametrize("name", NON_NUMERIC)
+    def test_a_non_numeric_dtype_is_rejected_although_numpy_would_convert_it(self, name, monkeypatch):
+        # v0.12.0 cast these to float64 and computed (#58); only integer and float dtypes are frame positions now
+        axis = np.asarray(BAD_AXES[name])
+        assert axis.dtype.kind not in "iuf"
+        assert float(np.median(np.diff(axis.astype(np.float64)))) > 0  # the cast alone would give a valid spacing
+        _forbid(monkeypatch)
+        _rejects(_Duck(BAD_AXES[name]), SPACING_TEXT)
+
+    @pytest.mark.parametrize("name", ["str-array", "bool-array", "object-floats"])
+    def test_a_direct_dose_grid_with_a_non_numeric_axis_is_rejected_too(self, name, monkeypatch):
+        _forbid(monkeypatch)
+        base = _const_grid([0.0, 1.0])
+        axis = np.asarray(BAD_AXES[name])
         grid = DoseGrid(dose_cgy=base.dose_cgy, x=base.x, y=base.y, z=axis, pixel_spacing=(1.0, 1.0))
         _rejects(grid, SPACING_TEXT)
 
@@ -291,8 +380,9 @@ class TestSpacingErrors:
 
 class TestAxisTypesThatPass:
     @pytest.mark.parametrize("axis", [np.array([0, 20]), [0, 20], np.array([0, 20], dtype=np.uint8),
-                                      np.array([0.0, 20.0], dtype=np.float32)],
-                             ids=["int-array", "list", "uint8", "float32"])
+                                      np.array([0.0, 20.0], dtype=np.float32), np.array([0, 20], dtype=np.int8),
+                                      np.array([0.0, 20.0], dtype=np.float16), [0, 20.0]],
+                             ids=["int-array", "list", "uint8", "float32", "int8", "float16", "mixed-list"])
     def test_spacing_is_exactly_twenty(self, axis):
         spacing = dvh_compute._single_plane_spacing(_Duck(axis))
         assert spacing == 20.0 and isinstance(spacing, float)

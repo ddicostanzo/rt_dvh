@@ -347,24 +347,27 @@ def _slab_halves(
 
 
 _SPACING_ERROR = "dose grid frame spacing must be finite and positive"
-_SLAB_ERROR = "single-plane slab thickness exceeds 20 mm"  # keep in step with ``_MAX_SINGLE_PLANE_SLAB_MM``
+_SLAB_ERROR = f"single-plane slab thickness exceeds {_MAX_SINGLE_PLANE_SLAB_MM:g} mm"  # "... exceeds 20 mm"
 
 
 def _single_plane_spacing(grid) -> float | None:
     """Median frame spacing (mm) of ``grid.z``, the slab thickness of a structure on a single plane (#53).
 
-    ``grid.z`` is converted to float64 first (a complex dtype is rejected before the cast), so integer axes cannot wrap
-    and the frame count comes from the converted array. In order: a complex, unconvertible, non-1-D, empty or
-    non-finite axis and any gap that is non-finite or not above 0 raise ``ValueError("dose grid frame spacing must be
-    finite and positive")``; one frame returns None (the caller skips with ``NO_SLAB_THICKNESS``); a median above
-    ``_MAX_SINGLE_PLANE_SLAB_MM`` (or an overflowing one) raises ``ValueError("single-plane slab thickness exceeds
-    20 mm")``. Neither text holds an input value, and no warning is emitted. The axis is never sorted: the reader
-    already orders the frames with their dose.
+    ``grid.z`` is converted to float64 first, so integer axes cannot wrap and the frame count comes from the converted
+    array. Only an integer or float dtype is cast (numpy kinds ``"iuf"``): a bool, complex, string, bytes, object,
+    datetime, timedelta or void axis is rejected before the cast, so ``np.array(["0", "2.5"])`` is not read as numbers
+    (#58). In order: such a dtype, an unconvertible, non-1-D, empty or non-finite axis and any gap that is
+    non-finite or not above 0 raise ``ValueError("dose grid frame spacing must be finite and positive")``; one frame
+    returns None (the caller skips with ``NO_SLAB_THICKNESS``); a median above ``_MAX_SINGLE_PLANE_SLAB_MM`` (or an
+    overflowing one) raises ``ValueError("single-plane slab thickness exceeds 20 mm")``. Neither text holds an input
+    value, and no warning is emitted. The axis is never sorted: the reader already orders the frames with their dose.
     """
     try:
         a = np.asarray(grid.z)
         with np.errstate(over="ignore", invalid="ignore"):  # a wider float (80-bit longdouble) overflows to inf: rejected below
-            z = None if a.dtype.kind == "c" else a.astype(np.float64)  # a complex cast would warn and drop the imaginary part
+            # integers and floats only: a complex cast warns and drops the imaginary part, and strings, bytes,
+            # objects, bools and times would convert to numbers that are not frame positions
+            z = a.astype(np.float64) if a.dtype.kind in "iuf" else None
     except (TypeError, ValueError, OverflowError):
         raise ValueError(_SPACING_ERROR) from None  # numpy's own messages quote values
     if z is None or z.ndim != 1 or z.size == 0 or not np.isfinite(z).all():
@@ -855,10 +858,11 @@ def compute_dvh(
         When the final grouping (after those checks) is exactly one plane, whatever the grid and even a plane outside
         it, two more errors are raised, in this order and before the duplicate count, the x/y extent check and every geometry
         check, so they come before the x/y error and never skip: ``"dose grid frame spacing must be finite and
-        positive"`` (``grid.z`` empty, malformed, non-finite or not strictly ascending, or a gap that is not finite and
-        positive; one valid frame is not an error and skips with ``NO_SLAB_THICKNESS``), then ``"single-plane slab
-        thickness exceeds 20 mm"`` (median frame spacing above ``_MAX_SINGLE_PLANE_SLAB_MM``, exactly 20 mm passes).
-        Neither text holds an input value. With two or more planes the grid spacing is not read and neither is raised.
+        positive"`` (``grid.z`` not of an integer or float dtype, empty, malformed, non-finite or not strictly
+        ascending, or a gap that is not finite and positive; one valid frame is not an error and skips with
+        ``NO_SLAB_THICKNESS``), then ``"single-plane slab thickness exceeds 20 mm"`` (median frame spacing above
+        ``_MAX_SINGLE_PLANE_SLAB_MM``, exactly 20 mm passes). Neither text holds an input value. With two or more
+        planes the grid spacing is not read and neither is raised.
     TypeError
         When ``contours`` is neither a ``ContourSet`` nor a non-mapping iterable of arrays, or when a contour of 3 or
         more points is not a 2-D array with at least 3 columns.
