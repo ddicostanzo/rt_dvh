@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "task-01",
+      "title": "Key large owners apart in _KeyedGrid so no large-large edge pair is expanded",
+      "depends_on": [],
+      "files": [
+        "src/rt_dvh/_contour_checks.py",
+        "tests/test_contour_batching.py"
+      ],
+      "file_ops": {
+        "src/rt_dvh/_contour_checks.py": "modify",
+        "tests/test_contour_batching.py": "modify"
+      },
+      "test_approach": "TDD in tests/test_contour_batching.py. RED: (a) a plane test on the pinned plane: circles of 400 vertices, r = 10, centres (0, 0) and (0.5, 0); squares ref.square(9.5, -0.5, 10.5, 0.5), ref.square(-10, -0.5, -9, 0.5), ref.square(-0.5, 9.5, 0.5, 10.5), ref.square(30, 30, 31, 31) (on v0.12.2 its counts are (0, 5) on both paths). It wraps _KeyedGrid.cross_group_pairs and _KeyedGrid.other_groups via monkeypatch.setattr(cc._KeyedGrid, ...) and counts yielded pairs whose two owners are both large. Edge owners come from the cumulative sum of items[i].bd.edges.n; an other_groups point is large when its (x, y) is a vertex of a large item's bd.edges (ax, ay), and the test asserts the large and small vertex sets are disjoint. (b) a _KeyedGrid unit test with one small and two large owners in one cell. Record the v0.12.2 per-stream counts of (a) in findings.md. GREEN: the cell*2m + is_large*m + rank key. The out-of-index-order plane is a guard test, not a RED test.",
+      "criteria": [
+        "_KeyedGrid(lo, hi, eids, own, rank, big, m, cell_min) keys each entry by cell * 2m + (m if its owner is large else 0) + rank, the half term built as explicit int64 (np.where), and raises _NoBatch('key overflow') when ncx * ncy * 2 * m >= 2**62",
+        "owner(px, py, r) keeps its signature and maps a rank to its half through a per-rank array set in the constructor (big_r[rank] = big), never by indexing the per-owner big array with a rank",
+        "other_groups(px, py, gs, ge, pbig): every point reads the small half outside [gs, ge); only points with pbig false also read the large half outside [gs, ge)",
+        "cross_group_pairs(ge_of_entry) keeps its signature: every entry pairs with small-half entries of rank >= ge; only small entries also pair with large-half entries of rank >= ge; the lower-rank owner's edge stays first",
+        "_batch_hits takes the per-owner small array as a new last positional parameter (after pb, so spies' positional indices stay stable) and passes pbig = ~small[own[V0]]; _plane_batched passes ~small to both grids",
+        "Plane test (pinned plane of the test approach): asserts both circles are in a batched pair (_batch_pairs spy), then 0 large-large pairs yielded by cross_group_pairs and 0 by other_groups (each stream asserted separately), the plane takes the batched path (no _NoBatch, _plane_batched returned), and check_planes counts equal batching off. RED: on v0.12.2 both streams count more than 0",
+        "Unit test: with one small and two large owners sharing one cell, cross_group_pairs yields no large-large pair and every small-small and small-large cross-group owner pair exactly once; other_groups from a large point yields only small owners' edges and from a small point both halves; owner() finds a large owner's edges when its rank differs from its index",
+        "Guard plane: near-duplicate small squares at indices 0 and 2 and a large contour at index 1 (so its rank differs from its index and the contour at index rank[1] is small), the large contour in a contact-only pair with a small contour (owner() runs with a large q); the test asserts those three preconditions, and check_planes counts equal batching off",
+        "The key-overflow test builds its grid with m = 2**61 // cells, cells = ncx * ncy of an m = 1 build of the same boxes (cells * m < 2**62 <= cells * 2m: raises only under the new bound); the existing _KeyedGrid / other_groups test call sites gain the new argument and keep their assertions",
+        "The _KeyedGrid class docstring and the module docstring's batched-key paragraph describe the new key",
+        "uv run ruff check src tests passes; tests/test_contour_batching.py, tests/test_contour_checks.py and tests/test_contour_slack.py pass; the golden corpus is untouched"
+      ]
+    },
+    {
+      "id": "task-02",
+      "title": "Release v0.12.3: version, CHANGELOG, README install line",
+      "depends_on": [
+        "task-01"
+      ],
+      "files": [
+        "src/rt_dvh/__init__.py",
+        "CHANGELOG.md",
+        "README.md"
+      ],
+      "file_ops": {
+        "src/rt_dvh/__init__.py": "modify",
+        "CHANGELOG.md": "modify",
+        "README.md": "modify"
+      },
+      "test_approach": "tests/test_packaging.py compares the wheel version to __version__; the full suite in three foreground chunks.",
+      "criteria": [
+        "__version__ is 0.12.3",
+        "CHANGELOG has a [0.12.3] - 2026-12-29 entry above [0.12.2] with Fixed (the large owners keyed apart, #52 second Codex finding, quoting the per-stream v0.12.2 counts the RED run recorded in findings.md), Tests, and Numeric changes: None",
+        "The README install line names v0.12.3",
+        "The full suite passes, run in three foreground chunks",
+        "Commit subjects stay feat(task-NN) locally; the release subject `fix: ... (#N); v0.12.3` is set with --subject at squash-merge, once the PR number is known"
+      ]
+    }
+  ],
+  "groups": [
+    [
+      "task-01"
+    ],
+    [
+      "task-02"
+    ]
+  ],
+  "metadata": {
+    "created": "2026-12-29",
+    "spec": "docs/specs/2026-12-29-large-large-keying.md",
+    "profile": "project-profile.yml",
+    "run_mode": "local commits only: no push, PR, merge or tag until the user confirms (handoff guardrail; user away for the interview)",
+    "plan_review": "fresh Opus review: 1 BLOCKING (overflow bound), 3 WARNING, 3 NOTE, all applied"
+  }
+}

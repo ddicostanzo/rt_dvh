@@ -16,11 +16,13 @@ over-include; the proper-crossing grids use unpadded boxes, which the crossing k
 arithmetic itself is the same code for small and large inputs, and the batched path calls the same kernels as the
 per-item path.
 
-The batched path keys its grids per plane: an entry's key is ``cell x m + owner rank``, m the number of checked contours
-and the rank the position of the contour in (near-duplicate group, index) order, and the keys are sorted. The entries of
-one cell are then a range, the entries of one owner in a cell are a range, and a near-duplicate group, being a
-contiguous run of ranks, is a range too; so "same owner" and "other groups" are ``searchsorted`` ranges, never a
-per-pair filter. The grid of the proper crossings is unpadded (cells of at least twice ``ctol``). The grid of the
+The batched path keys its grids per plane: an entry's key is ``cell x 2m + half x m + owner rank``, m the number of
+checked contours, the rank the position of the contour in (near-duplicate group, index) order and ``half`` 0 for a small
+owner and 1 for a large one, and the keys are sorted. The entries of one cell are then two ranges (small owners, large
+owners), the entries of one owner in a cell are a range, and a near-duplicate group, being a contiguous run of ranks, is
+a range within each half; so "same owner" and "other groups" are ``searchsorted`` ranges, never a per-pair filter. A
+large owner reads only the small half (two large contours are never a batched pair), so no large-large edge pair is
+expanded. The grid of the proper crossings is unpadded (cells of at least twice ``ctol``). The grid of the
 contact hits, split points and "within ``ctol``" lookups is padded by the batch pad ``ctol + _slack(M)`` (cells of at
 least twice the pad), M the largest |x| or |y| of the batched edges. Each decision is the same comparison as in the
 per-item path, so the batched counts equal the per-item counts (the batching is count-neutral).
@@ -1159,21 +1161,27 @@ def _pair_ids(pkey, m: int, a, b):
 
 
 class _KeyedGrid:
-    """A uniform grid over the boxes ``lo``/``hi`` of edges ``eids``, keyed by ``cell * m + owner rank`` and sorted."""
+    """A uniform grid over the boxes ``lo``/``hi`` of edges ``eids``, keyed by ``cell * 2m + half * m + owner rank`` and
+    sorted: ``half`` is 0 for the edges of a small owner and 1 for those of a large owner (``big``, per owner), so in a
+    cell the small owners' entries are one range and the large owners' another, each sorted by rank. A large owner
+    never needs another large owner's edges (a pair of two large contours is never batched), so its queries read the
+    small half only; a small owner's read both."""
 
-    __slots__ = ("g", "m", "key", "eids")
+    __slots__ = ("g", "m", "big_r", "key", "eids")
 
-    def __init__(self, lo, hi, eids, own, rank, m: int, cell_min: float):
+    def __init__(self, lo, hi, eids, own, rank, big, m: int, cell_min: float):
         grids = _build_grid([(lo, hi)], cell_min)
         if not grids:
             raise _NoBatch("no grid")
         g = grids[0]
-        if g.ncx * g.ncy * m >= 2**62:
+        if g.ncx * g.ncy * 2 * m >= 2**62:
             raise _NoBatch("key overflow")
         e = eids[g.ids]
-        key = g.keys * m + rank[own[e]]
+        key = g.keys * (2 * m) + np.where(big[own[e]], np.int64(m), np.int64(0)) + rank[own[e]]
         order = np.argsort(key, kind="stable")
         self.g, self.m = g, m
+        self.big_r = np.zeros(m, dtype=bool)  # per rank: the owner of that rank is large
+        self.big_r[rank] = big
         self.key, self.eids = key[order], e[order]
 
     def ranges(self, sel, lo_key, hi_key):
@@ -1186,15 +1194,18 @@ class _KeyedGrid:
     def owner(self, px, py, r):
         """Chunks ``(point, edge)``: the edges of owner rank ``r[k]`` in point k's cell."""
         sel, c = _point_cells(self.g, px, py)
-        base = c * self.m + r[sel]
+        base = c * (2 * self.m) + np.where(self.big_r[r[sel]], np.int64(self.m), np.int64(0)) + r[sel]
         yield from self.ranges(sel, base, base + 1)
 
-    def other_groups(self, px, py, gs, ge):
-        """Chunks ``(point, edge)``: the edges in point k's cell whose owner rank is outside ``[gs[k], ge[k])``."""
+    def other_groups(self, px, py, gs, ge, pbig):
+        """Chunks ``(point, edge)``: the small owners' edges in point k's cell whose owner rank is outside
+        ``[gs[k], ge[k])``, and, for a point with ``pbig`` false (a small owner's), the large owners' as well."""
         sel, c = _point_cells(self.g, px, py)
-        base = c * self.m
-        yield from self.ranges(sel, base, base + gs[sel])
-        yield from self.ranges(sel, base + ge[sel], base + self.m)
+        base = c * (2 * self.m)
+        small_pt = ~pbig[sel]
+        for s, b in ((sel, base), (sel[small_pt], base[small_pt] + self.m)):
+            yield from self.ranges(s, b, b + gs[s])
+            yield from self.ranges(s, b + ge[s], b + self.m)
 
     def same_owner_pairs(self, keep):
         """``(a, b)``: two entries of one owner in one cell, each unordered pair once per shared cell. Only the entries
@@ -1205,13 +1216,18 @@ class _KeyedGrid:
         yield from _expand(eids[nz], nz + 1, cnt[nz], eids)
 
     def cross_group_pairs(self, ge_of_entry):
-        """``(a, b)``: entries of one cell whose owners are in different groups, each unordered pair once per cell
-        (``ge_of_entry``: per entry, the end rank of its owner's group run)."""
-        cell = self.key // self.m
-        left = np.searchsorted(self.key, cell * self.m + ge_of_entry, side="left")
-        cnt = np.searchsorted(self.key, (cell + 1) * self.m, side="left") - left
-        nz = np.flatnonzero(cnt > 0)
-        yield from _expand(self.eids[nz], left[nz], cnt[nz], self.eids)
+        """``(a, b)``: entries of one cell whose owners are in different groups, each unordered pair once per cell,
+        the lower-rank owner's edge first, and never two large owners (``ge_of_entry``: per entry, the end rank of its
+        owner's group run). Every entry pairs with the small-half entries of rank >= ge; a small entry also pairs with
+        the large-half entries of rank >= ge."""
+        base = self.key // (2 * self.m) * (2 * self.m)
+        small = (self.key - base) < self.m
+        for sel, half in ((np.arange(len(self.key)), 0), (np.flatnonzero(small), self.m)):
+            b, ge = base[sel] + half, ge_of_entry[sel]
+            left = np.searchsorted(self.key, b + ge, side="left")
+            cnt = np.searchsorted(self.key, b + self.m, side="left") - left
+            nz = np.flatnonzero(cnt > 0)
+            yield from _expand(self.eids[sel[nz]], left[nz], cnt[nz], self.eids)
 
 
 class _OwnerRows:
@@ -1303,17 +1319,18 @@ def _batch_crossings(e: _Edges, gu: _KeyedGrid, own, off, n, gend, pkey, m: int,
     return cross
 
 
-def _batch_hits(e: _Edges, gp: _KeyedGrid, own, in_pair, E_all, gstart, gend, cross, pkey, m: int, pb):
+def _batch_hits(e: _Edges, gp: _KeyedGrid, own, in_pair, E_all, gstart, gend, cross, pkey, m: int, pb, small):
     """``(contact, hp, hd, he, ht)``: contact per batched pair, and the split hits sorted by pair (``hp`` pair id, ``hd``
     direction: 1 when the hit edge belongs to ``pb``, ``he`` edge id, ``ht`` clamped projection). Every vertex (edge start)
-    of a contour in a batched pair is looked up against the other groups' padded edges of its cell. A pair that already
-    crosses has no hits. Raises ``_NoBatch`` past ``_MAX_BATCH_HITS`` split hits."""
+    of a contour in a batched pair is looked up against the other groups' padded edges of its cell (a vertex of a large
+    contour only against the small contours', ``small`` per contour). A pair that already crosses has no hits. Raises
+    ``_NoBatch`` past ``_MAX_BATCH_HITS`` split hits."""
     contact = np.zeros(len(pkey), dtype=bool)
     hp, hd, he, ht = [], [], [], []
     nhits = 0
     if len(pkey):
         V0 = E_all[in_pair[own[E_all]]]
-        for Vi, E in gp.other_groups(e.ax[V0], e.ay[V0], gstart[own[V0]], gend[own[V0]]):
+        for Vi, E in gp.other_groups(e.ax[V0], e.ay[V0], gstart[own[V0]], gend[own[V0]], ~small[own[V0]]):
             V = V0[Vi]
             pid, ok = _pair_ids(pkey, m, own[V], own[E])
             ok &= ~cross[pid]
@@ -1490,11 +1507,11 @@ def _plane_batched(items: list[Checked], labels) -> tuple[int, int]:
         lo, hi = _edge_boxes(e, 0.0)
         lo, hi = lo[E_all], hi[E_all]
         pad = _batch_pad(max(float(np.abs(e.ax[E_all]).max()), float(np.abs(e.ay[E_all]).max())))
-        gu = _KeyedGrid(lo, hi, E_all, own, rank, m, 2 * _CONTACT_TOL_MM)
-        gp = _KeyedGrid(lo - pad, hi + pad, E_all, own, rank, m, 2 * pad)
+        gu = _KeyedGrid(lo, hi, E_all, own, rank, ~small, m, 2 * _CONTACT_TOL_MM)
+        gp = _KeyedGrid(lo - pad, hi + pad, E_all, own, rank, ~small, m, 2 * pad)
         rows = _OwnerRows(e, own, E_all, m)
         cross = _batch_crossings(e, gu, own, off, n, gend, pkey, m, self_cand, self_hit)
-        contact, hp, hd, he, ht = _batch_hits(e, gp, own, in_pair, E_all, gstart, gend, cross, pkey, m, pb)
+        contact, hp, hd, he, ht = _batch_hits(e, gp, own, in_pair, E_all, gstart, gend, cross, pkey, m, pb, small)
 
     # 6. the per-item work of the large contours
     for c in big_self:
