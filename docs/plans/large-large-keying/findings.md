@@ -31,3 +31,19 @@ Decisions:
 Gotchas: the plane test's other_groups wrapper identifies a point's owner size by its (x, y) in the large items' edge
 vertices (asserted disjoint from the small ones). All of tests/test_contour_batching.py, test_contour_checks.py and
 test_contour_slack.py pass (818), test_isolation.py passes (70), ruff clean. Golden corpus untouched.
+
+## review-1
+
+Wave review (fresh Opus) of d4bc307: no BLOCKING. Mutants M1-M4, M6, M8 killed by the new tests.
+- W1 (fixed in fix(review) commit): the unit test's ranks [2, 0, 3, 1] put both large owners below both small ones, so
+  the second pass of cross_group_pairs (small entry -> large half) yielded nothing there; the mutant that drops it
+  (losing small-first small-large pairs) survived every new test. Ranks are now [1, 2, 0, 3]; that mutant now fails
+  test_keyed_grid_keeps_large_owners_apart (checked by in-place mutation, source restored).
+- N1 (fixed): overflow test m rounds up (-(-2**61 // cells)), so it straddles the bound for any cell count.
+- N2: the old-bound mutant fails as MemoryError, not an assertion. Still a failure; no action.
+
+## task-02
+
+Version 0.12.3, README install line, CHANGELOG [0.12.3] with Numeric changes: None (written by the orchestrator: docs only).
+Decision: tasks ran in the session worktree, not per-task worktrees (strictly sequential DAG; avoids a second venv on
+the U: share).

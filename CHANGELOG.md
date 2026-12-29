@@ -6,6 +6,29 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.12.3] - 2026-12-29
+
+The second Codex finding of #52: the batched grids no longer expand large-large edge pairs. No count changes.
+
+### Fixed
+- `_KeyedGrid` keys each entry by `cell * 2m + half * m + owner rank` (was `cell * m + owner rank`), `half` 1 for a
+  large contour (more than `_BATCH_MAX_EDGES` edges). In each cell the small and the large owners' entries are two
+  ranges, and a large owner's queries read only the small range: a pair of two large contours is never batched, so
+  its edge pairs (`cross_group_pairs`, the crossings) and vertex-edge pairs (`other_groups`, the contact hits) were
+  expanded only to be dropped by `_pair_ids`, with no cap on that work. On the test plane (two crossing 400-edge
+  circles, four squares) v0.12.2 expanded 224 such pairs in the crossings and 368 in the hits; v0.12.3 expands none.
+  Every pair with a small contour is still produced once per shared cell, the lower-rank contour's edge first, so
+  the kernels see the same arguments. The key-overflow bound is `cells * 2m < 2**62`.
+
+### Tests
+- tests/test_contour_batching.py: the plane above (both circles batched with a small square; zero large-large pairs
+  per stream, counts equal to batching off; fails on v0.12.2), a `_KeyedGrid` unit test (two small and two large
+  owners in one cell, ranks out of index order: `cross_group_pairs`, `other_groups` and `owner`), a guard plane whose
+  large contact-only contour has a rank different from its index, and the key-overflow test at the new bound.
+
+### Numeric changes
+None. Only which candidate pairs are expanded changes, never a decision; the golden corpus is unchanged.
+
 ## [0.12.2] - 2026-12-28
 
 Deferred findings from the PR #51 review (#52) and the PR #49 review (#50). No count changes.
