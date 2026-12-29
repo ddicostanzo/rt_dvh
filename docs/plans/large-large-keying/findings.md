@@ -47,3 +47,18 @@ Wave review (fresh Opus) of d4bc307: no BLOCKING. Mutants M1-M4, M6, M8 killed b
 Version 0.12.3, README install line, CHANGELOG [0.12.3] with Numeric changes: None (written by the orchestrator: docs only).
 Decision: tasks ran in the session worktree, not per-task worktrees (strictly sequential DAG; avoids a second venv on
 the U: share).
+
+Full suite (Step 2.6) on 4698176, three foreground chunks: 1279 + 452 + 1334 = 3065 passed, 3 skipped (crosscheck group
+not installed, and two skips by design); test_packaging passed (wheel version 0.12.3). Ruff clean.
+
+## review-spec
+
+Spec axis (fresh Opus): nothing missing. Trivial fixed: CHANGELOG "the kernels see the same arguments" -> same pairs,
+same orientation (chunking differs). Notes, no action: the 224 / 368 counts are history from the RED run (tests pin 0);
+"once / lower-rank first" is pinned on one cell, multi-cell via the differential tests; the review fix commit uses
+fix(review) as /dev prescribes.
+
+## review-loop-pass-1
+
+/code-review high over main...feat/large-large-keying: no important findings. No BLOCKING fix, so no verification pass.
+Deferred findings: none to file (wave N2 and the spec notes need no action). Result: CLEAN.

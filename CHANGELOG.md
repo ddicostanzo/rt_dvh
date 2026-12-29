@@ -17,8 +17,8 @@ The second Codex finding of #52: the batched grids no longer expand large-large 
   its edge pairs (`cross_group_pairs`, the crossings) and vertex-edge pairs (`other_groups`, the contact hits) were
   expanded only to be dropped by `_pair_ids`, with no cap on that work. On the test plane (two crossing 400-edge
   circles, four squares) v0.12.2 expanded 224 such pairs in the crossings and 368 in the hits; v0.12.3 expands none.
-  Every pair with a small contour is still produced once per shared cell, the lower-rank contour's edge first, so
-  the kernels see the same arguments. The key-overflow bound is `cells * 2m < 2**62`.
+  Every pair with a small contour is still produced once per shared cell, the lower-rank contour's edge first (the
+  same pairs in the same orientation; only their order and chunking change). The key-overflow bound is `cells * 2m < 2**62`.
 
 ### Tests
 - tests/test_contour_batching.py: the plane above (both circles batched with a small square; zero large-large pairs
