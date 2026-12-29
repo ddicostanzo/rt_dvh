@@ -294,7 +294,7 @@ def test_keyed_grid_is_sorted_by_cell_and_owner_rank_and_looks_up_one_owner():
     eids = np.arange(e.n)
     lo, hi = cc._edge_boxes(e, 0.0)
     rank = np.array([1, 0])  # contour 1 has rank 0
-    g = cc._KeyedGrid(lo, hi, eids, own, rank, 2, 1.0)
+    g = cc._KeyedGrid(lo, hi, eids, own, rank, np.zeros(2, dtype=bool), 2, 1.0)
     assert (np.diff(g.key) >= 0).all() and len(g.key) == len(g.eids)
     px, py = np.array([3.0]), np.array([3.0])
     got = set()
@@ -307,7 +307,7 @@ def test_keyed_grid_is_sorted_by_cell_and_owner_rank_and_looks_up_one_owner():
     assert got <= {1}
     # other groups: the edges in the cell outside the point's own group run [gs, ge)
     seen = set()
-    for _, E in g.other_groups(px, py, np.array([1]), np.array([2])):
+    for _, E in g.other_groups(px, py, np.array([1]), np.array([2]), np.array([False])):
         seen |= set(own[E].tolist())
     assert seen <= {1}
 
@@ -315,12 +315,19 @@ def test_keyed_grid_is_sorted_by_cell_and_owner_rank_and_looks_up_one_owner():
 def test_keyed_grid_raises_no_batch_when_no_grid_fits_or_the_key_would_overflow(monkeypatch):
     e, own = _edges_of(ref.square(0, 0, 4, 4))
     lo, hi = cc._edge_boxes(e, 0.0)
-    eids, rank = np.arange(e.n), np.array([0])
+    eids, rank, big = np.arange(e.n), np.array([0]), np.array([False])
     with pytest.raises(cc._NoBatch):
-        cc._KeyedGrid(lo, hi, eids, own, rank, 2**62, 1.0)  # cells x owners reach 2 ** 62
+        cc._KeyedGrid(lo, hi, eids, own, rank, big, 2**62, 1.0)  # cells x owners reach 2 ** 62
+    # the bound is cells x 2m: m = 2 ** 61 // cells has cells x m < 2 ** 62 <= cells x 2m, so only the halved key space raises
+    cells = cc._KeyedGrid(lo, hi, eids, own, rank, big, 1, 1.0).g
+    cells = cells.ncx * cells.ncy
+    m = 2**61 // cells
+    assert cells * m < 2**62 <= cells * 2 * m
+    with pytest.raises(cc._NoBatch, match="key overflow"):
+        cc._KeyedGrid(lo, hi, eids, own, rank, big, m, 1.0)
     monkeypatch.setattr(cc, "_MAX_GRID_SPAN_MM", 0.0)
     with pytest.raises(cc._NoBatch):
-        cc._KeyedGrid(lo, hi, eids, own, rank, 1, 1.0)  # _build_grid returns None
+        cc._KeyedGrid(lo, hi, eids, own, rank, big, 1, 1.0)  # _build_grid returns None
 
 
 def test_owner_rows_find_the_edges_of_one_owner_in_the_points_row_and_raise_no_batch_when_unusable():
@@ -418,14 +425,14 @@ def test_each_keyed_stream_is_chunked_by_expand(monkeypatch):
     m, eids = 4, np.arange(e.n)
     rank = np.arange(m)
     lo, hi = cc._edge_boxes(e, 0.05)
-    g = cc._KeyedGrid(lo, hi, eids, own, rank, m, 10.0)
+    g = cc._KeyedGrid(lo, hi, eids, own, rank, np.zeros(m, dtype=bool), m, 10.0)
     rows = cc._OwnerRows(e, own, eids, m)
     pts, zero, one = np.full(8, 1.0), np.zeros(8, dtype=np.int64), np.ones(8, dtype=np.int64)
     streams = {
         "same_owner_pairs": lambda: g.same_owner_pairs(np.ones(len(g.eids), dtype=bool)),
         "cross_group_pairs": lambda: g.cross_group_pairs(rank[own[g.eids]] + 1),
         "owner": lambda: g.owner(pts, pts, zero),
-        "other_groups": lambda: g.other_groups(pts, pts, zero, one),
+        "other_groups": lambda: g.other_groups(pts, pts, zero, one, np.zeros(8, dtype=bool)),
         "rows": lambda: rows.pairs(zero, pts),
     }
     monkeypatch.setattr(cc, "_CHUNK_PAIRS", 3)
@@ -660,6 +667,128 @@ def test_large_large_pairs_count_against_the_pair_cap(monkeypatch):
     calls = _per_item_spies(monkeypatch)
     assert cc.check_planes(planes, PLAN_TOL) == off
     assert len(calls["self_intersects"]) == 8 and len(calls["_overlap_count"]) == 1
+
+
+# --- large owners keyed apart (#52, second Codex finding) -------------------------------------------------------------------
+
+
+def _large_large_plane():
+    """Two crossing 400-edge circles of different groups, each touched by small squares, and a far square."""
+    return plane_of(circle(400, 10.0), circle(400, 10.0, (0.5, 0.0)), ref.square(9.5, -0.5, 10.5, 0.5),
+                    ref.square(-10, -0.5, -9, 0.5), ref.square(-0.5, 9.5, 0.5, 10.5), ref.square(30, 30, 31, 31))
+
+
+def test_no_edge_pair_of_two_large_contours_is_expanded_by_either_keyed_stream(monkeypatch):
+    """v0.12.2 expanded every (large edge, large edge) pair of a shared cell in both streams and dropped them in
+    ``_pair_ids``. Now a large owner reads only the small half of the grid: 0 such pairs, same counts."""
+    plane = _large_large_plane()
+    planes = [plane]
+    items = cc.checked_contours(plane)
+    n = np.array([x.bd.edges.n for x in items])
+    large = n > cc._BATCH_MAX_EDGES
+    assert large.tolist() == [True, True, False, False, False, False]
+    ends = np.cumsum(n)
+
+    def owner_is_large(ids):
+        return large[np.searchsorted(ends, ids, side="right")]
+
+    def vertices(mask):
+        return {(float(x), float(y)) for i in np.flatnonzero(mask) for x, y in zip(items[i].bd.edges.ax, items[i].bd.edges.ay, strict=True)}
+
+    big_v, small_v = vertices(large), vertices(~large)
+    assert not big_v & small_v  # a point's coordinates tell its owner's size
+    seen = {"cross_group_pairs": 0, "other_groups": 0}
+    real_cross, real_other = cc._KeyedGrid.cross_group_pairs, cc._KeyedGrid.other_groups
+
+    def cross_group_pairs(self, ge_of_entry):
+        for a, b in real_cross(self, ge_of_entry):
+            seen["cross_group_pairs"] += int((owner_is_large(a) & owner_is_large(b)).sum())
+            yield a, b
+
+    def other_groups(self, px, py, *rest):
+        for p, E in real_other(self, px, py, *rest):
+            pt_large = np.array([(float(px[k]), float(py[k])) in big_v for k in p.tolist()], dtype=bool)
+            seen["other_groups"] += int((pt_large & owner_is_large(E)).sum())
+            yield p, E
+
+    monkeypatch.setattr(cc._KeyedGrid, "cross_group_pairs", cross_group_pairs)
+    monkeypatch.setattr(cc._KeyedGrid, "other_groups", other_groups)
+    pairs, batched = [], []
+    spy(monkeypatch, "_batch_pairs", results=pairs)
+    spy(monkeypatch, "_plane_batched", results=batched)
+    got = cc.check_planes(planes, PLAN_TOL)
+    pa, pb, _ = pairs[0]
+    assert {0, 1} <= set(pa.tolist()) | set(pb.tolist())  # both circles are in a batched pair
+    assert seen["cross_group_pairs"] == 0, seen
+    assert seen["other_groups"] == 0, seen
+    assert len(batched) == 1  # no _NoBatch: the plane took the batched path
+    assert got == counts_off(monkeypatch, planes)
+
+
+def _four_owners():
+    """Two small and two large owners (squares; the flags are what the grid reads) in one cell, ranks off the indices."""
+    e, own = _edges_of(ref.square(0, 0, 4, 4), ref.square(1, 1, 5, 5), ref.square(2, 2, 6, 6), ref.square(0, 2, 4, 6))
+    lo, hi = cc._edge_boxes(e, 0.0)
+    big, rank = np.array([False, True, False, True]), np.array([2, 0, 3, 1])
+    return own, cc._KeyedGrid(lo, hi, np.arange(e.n), own, rank, big, 4, 10.0), rank
+
+
+def test_keyed_grid_keeps_large_owners_apart():
+    own, g, rank = _four_owners()
+    assert len(g.g.keys) == len(own) and g.g.ncx * g.g.ncy == 1  # one cell
+    # cross_group_pairs: each owner is its own group; no large-large pair, every other owner pair once, lower rank first
+    seen = {}
+    for a, b in g.cross_group_pairs(rank[own[g.eids]] + 1):
+        for x, y in zip(a.tolist(), b.tolist(), strict=True):
+            assert (x, y) not in seen
+            seen[x, y] = (int(own[x]), int(own[y]))
+    owners = list(seen.values())
+    assert all(rank[p] < rank[q] for p, q in owners)
+    assert {frozenset(o) for o in owners} == {frozenset(p) for p in ((0, 1), (0, 2), (0, 3), (1, 2), (2, 3))}  # not (1, 3)
+    assert len(seen) == 5 * 16  # 4 x 4 edges per owner pair, each once
+    # other_groups: a large point (owner 1) sees only the small owners' edges, a small point (owner 0) both halves
+    px, py = np.array([3.0, 3.0]), np.array([3.0, 3.0])
+    got = {0: [], 1: []}
+    for p, E in g.other_groups(px, py, np.array([0, 2]), np.array([1, 3]), np.array([True, False])):
+        for k, x in zip(p.tolist(), E.tolist(), strict=True):
+            got[k].append(int(own[x]))
+    assert sorted(got[0]) == [0] * 4 + [2] * 4  # ranks outside [0, 1): the small owners (ranks 2 and 3)
+    assert sorted(got[1]) == [1] * 4 + [2] * 4 + [3] * 4  # ranks outside [2, 3): owners 1, 3 (large) and 2 (small)
+    # owner(): a rank finds that owner's edges whatever its half, also when the rank differs from the index
+    for o in range(4):
+        found = [int(own[x]) for _, E in g.owner(px[:1], py[:1], rank[[o]]) for x in E.tolist()]
+        assert found == [o] * 4
+
+
+def test_a_large_contact_only_contour_out_of_index_order_gives_the_batching_off_counts(monkeypatch):
+    """The guard plane: the large contour at index 1 has rank 2 (the near-duplicate squares 0 and 2 form one group), a
+    small contour sits at index 2, and the large one touches a small contour only (``owner`` runs with a large q)."""
+    plane = plane_of(ref.square(10, -0.5, 11, 0.5), circle(400, 10.0), ref.square(10, -0.49, 11, 0.51), *far_squares()[:2])
+    planes = [plane]
+    items = cc.checked_contours(plane)
+    labels, _ = cc.near_duplicate_groups(items, cc.near_tolerance(PLAN_TOL))
+    rank = np.empty(len(items), dtype=np.int64)
+    rank[np.lexsort((np.arange(len(items)), np.asarray(labels)))] = np.arange(len(items))
+    assert items[1].bd.edges.n > cc._BATCH_MAX_EDGES and labels[0] == labels[2] != labels[1]
+    assert rank[1] != 1 and items[rank[1]].bd.edges.n <= cc._BATCH_MAX_EDGES  # a rank read as an index picks a small one
+    pairs, crosses, hits, batched, qs = [], [], [], [], []
+    spy(monkeypatch, "_batch_pairs", results=pairs)
+    spy(monkeypatch, "_batch_crossings", results=crosses)
+    spy(monkeypatch, "_batch_hits", results=hits)
+    spy(monkeypatch, "_plane_batched", results=batched)
+    real_owner = cc._KeyedGrid.owner
+
+    def owner(self, px, py, r):
+        qs.extend(r.tolist())
+        return real_owner(self, px, py, r)
+
+    monkeypatch.setattr(cc._KeyedGrid, "owner", owner)
+    got = cc.check_planes(planes, PLAN_TOL)
+    pa, pb, _ = pairs[0]
+    touching = (pa == 1) | (pb == 1)  # the large contour is in a pair with a small one, in contact and never crossing
+    assert touching.any() and hits[0][0][touching].all() and not crosses[0][touching].any()
+    assert len(batched) == 1 and rank[1] in qs  # the large contour's rank went through owner()
+    assert got == counts_off(monkeypatch, planes)
 
 
 # --- the pins of the per-item tests (decisions 9 and 10) --------------------------------------------------------------
