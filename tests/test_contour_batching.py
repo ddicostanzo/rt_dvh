@@ -318,10 +318,10 @@ def test_keyed_grid_raises_no_batch_when_no_grid_fits_or_the_key_would_overflow(
     eids, rank, big = np.arange(e.n), np.array([0]), np.array([False])
     with pytest.raises(cc._NoBatch):
         cc._KeyedGrid(lo, hi, eids, own, rank, big, 2**62, 1.0)  # cells x owners reach 2 ** 62
-    # the bound is cells x 2m: m = 2 ** 61 // cells has cells x m < 2 ** 62 <= cells x 2m, so only the halved key space raises
+    # the bound is cells x 2m: m = ceil(2 ** 61 / cells) has cells x m < 2 ** 62 <= cells x 2m, so only the halved key space raises
     cells = cc._KeyedGrid(lo, hi, eids, own, rank, big, 1, 1.0).g
     cells = cells.ncx * cells.ncy
-    m = 2**61 // cells
+    m = -(-(2**61) // cells)
     assert cells * m < 2**62 <= cells * 2 * m
     with pytest.raises(cc._NoBatch, match="key overflow"):
         cc._KeyedGrid(lo, hi, eids, own, rank, big, m, 1.0)
@@ -726,10 +726,12 @@ def test_no_edge_pair_of_two_large_contours_is_expanded_by_either_keyed_stream(m
 
 
 def _four_owners():
-    """Two small and two large owners (squares; the flags are what the grid reads) in one cell, ranks off the indices."""
+    """Two small and two large owners (squares; the flags are what the grid reads) in one cell, ranks off the indices:
+    small and large ranks interleave, so both passes of ``cross_group_pairs`` yield pairs, and the owner at index
+    rank[1] (the large owner 1) is small."""
     e, own = _edges_of(ref.square(0, 0, 4, 4), ref.square(1, 1, 5, 5), ref.square(2, 2, 6, 6), ref.square(0, 2, 4, 6))
     lo, hi = cc._edge_boxes(e, 0.0)
-    big, rank = np.array([False, True, False, True]), np.array([2, 0, 3, 1])
+    big, rank = np.array([False, True, False, True]), np.array([1, 2, 0, 3])
     return own, cc._KeyedGrid(lo, hi, np.arange(e.n), own, rank, big, 4, 10.0), rank
 
 
@@ -746,14 +748,15 @@ def test_keyed_grid_keeps_large_owners_apart():
     assert all(rank[p] < rank[q] for p, q in owners)
     assert {frozenset(o) for o in owners} == {frozenset(p) for p in ((0, 1), (0, 2), (0, 3), (1, 2), (2, 3))}  # not (1, 3)
     assert len(seen) == 5 * 16  # 4 x 4 edges per owner pair, each once
+    assert any(p in (0, 2) and q in (1, 3) for p, q in owners)  # a small-first pair: the second pass (large half) ran
     # other_groups: a large point (owner 1) sees only the small owners' edges, a small point (owner 0) both halves
     px, py = np.array([3.0, 3.0]), np.array([3.0, 3.0])
     got = {0: [], 1: []}
-    for p, E in g.other_groups(px, py, np.array([0, 2]), np.array([1, 3]), np.array([True, False])):
+    for p, E in g.other_groups(px, py, np.array([2, 1]), np.array([3, 2]), np.array([True, False])):
         for k, x in zip(p.tolist(), E.tolist(), strict=True):
             got[k].append(int(own[x]))
-    assert sorted(got[0]) == [0] * 4 + [2] * 4  # ranks outside [0, 1): the small owners (ranks 2 and 3)
-    assert sorted(got[1]) == [1] * 4 + [2] * 4 + [3] * 4  # ranks outside [2, 3): owners 1, 3 (large) and 2 (small)
+    assert sorted(got[0]) == [0] * 4 + [2] * 4  # owner 1, ranks outside [2, 3): the small owners 0 and 2, not owner 3
+    assert sorted(got[1]) == [1] * 4 + [2] * 4 + [3] * 4  # owner 0, ranks outside [1, 2): owners 1, 3 (large) and 2
     # owner(): a rank finds that owner's edges whatever its half, also when the rank differs from the index
     for o in range(4):
         found = [int(own[x]) for _, E in g.owner(px[:1], py[:1], rank[[o]]) for x in E.tolist()]
