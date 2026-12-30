@@ -69,6 +69,10 @@ def test_requires_dist_names_parses_markers_extras_and_specifiers():
     assert requires_dist_names(metadata) == {"numpy", "pydicom", "pytest", "ruff", "some-pkg", "zope-dotted-name"}
 
 
+def test_readme_install_line_names_the_current_version():
+    assert f"@v{rt_dvh.__version__}\"" in (ROOT / "README.md").read_text(encoding="utf-8")
+
+
 @pytest.mark.skipif(UV is None, reason="uv is not on PATH")
 def test_wheel_installs_and_runs_a_phantom(tmp_path):
     env = {k: v for k, v in os.environ.items() if k not in {"VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "PYTHONPATH"}}

@@ -786,7 +786,8 @@ def compute_dvh(
     ----------
     contours : ContourSet or sequence of numpy.ndarray
         ``(N, 3)`` arrays in mm, normally a ``ContourSet`` from ``read_contours`` (its ``contours`` are used);
-        arrays with fewer than 3 points are ignored.
+        arrays with fewer than 3 points are ignored. ``ContourSet.warnings`` (dropped contours) are not copied into the
+        result: report them yourself.
     grid : DoseGrid
         Accepted dose grid. Another object works if it has ``z`` (ascending frame z, mm) and ``DoseGrid``'s
         ``contains`` and ``sample``; it is then sampled only through ``sample``, with the same doses (slower).

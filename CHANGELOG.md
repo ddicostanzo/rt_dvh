@@ -6,6 +6,31 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.13.1] - 2026-12-30
+
+Small fixes from the v0.12.3 audit.
+
+### Fixed
+- `accumulator_from_curve` checks the top dose of an Eclipse curve before it sizes the samples, so a dose above
+  `MAX_DOSE_CGY` always raises `ExportError`. Before, a very large one ended in a `MemoryError` (1e13 cGy) or a plain
+  `ValueError` (1e30 cGy).
+- `MetricParseError.warnings` always exists: `()` when the error does not come from `compute_dvh`.
+- `[tool.uv] cache-keys` watches `src/rt_dvh/__init__.py`, so `uv sync` rebuilds the editable install after a version
+  bump. Before, the installed metadata kept the old version.
+
+### Changed
+- README usage example: it prints the reader's warnings (dropped contours) as well, also when the structure is skipped.
+  The `compute_dvh` docstring says that `ContourSet.warnings` are not copied into the result.
+- The Eclipse sub-sample width is `DEFAULT_BIN_WIDTH_CGY` (still 0.1 cGy) instead of a second literal.
+- AGENTS.md names the real numpy floor, 2.1.
+
+### Tests
+- Out-of-range and largest accepted Eclipse doses, the empty `MetricParseError.warnings`, and a check that the README
+  install line names the current version.
+
+### Numeric changes
+None. A curve that was accepted gives the same numbers; the golden corpus is unchanged.
+
 ## [0.13.0] - 2026-12-30
 
 Contours stored as `CLOSEDPLANAR_XOR` are read. Before, such a structure looked empty.

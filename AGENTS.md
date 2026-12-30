@@ -1,6 +1,6 @@
 # rt_dvh
 
-DVHs from DICOM RTSTRUCT + RTDOSE. Research software, not clinical. Runtime deps: numpy>=2.0, pydicom>=3.0 only.
+DVHs from DICOM RTSTRUCT + RTDOSE. Research software, not clinical. Runtime deps: numpy>=2.1, pydicom>=3.0 only.
 Conventions that define the numbers (units, sampling, slabs, metric grammar) are in README.md → Conventions.
 
 ## Commands

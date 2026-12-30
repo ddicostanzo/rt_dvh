@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from rt_dvh.constants import MAX_DOSE_CGY
 from rt_dvh.eclipse import ExportError, accumulator_from_curve, parse_eclipse_export
 from rt_dvh.metrics import parse_metric
 
@@ -135,6 +136,21 @@ class TestCurveMetrics:
             assert got is None
         else:
             assert got == pytest.approx(expected, abs=0.1 if objective.endswith("[cGy]") else 0.01)
+
+    @staticmethod
+    def _curve_to(top):
+        return parse_eclipse_export("Structure: SYNTHETIC_A\nVolume [cm³]: 100.0\n\n"
+                                    f"Dose [cGy]    Ratio of Total Structure Volume [%]\n0 100\n{top!r} 0\n")[0]
+
+    @pytest.mark.parametrize("top", [1e13, 1e30])  # v0.13.0: a MemoryError (728 TiB) and a plain ValueError
+    def test_a_dose_above_the_maximum_is_an_export_error_before_any_sampling(self, top):
+        with pytest.raises(ExportError, match="outside the supported range") as err:
+            accumulator_from_curve(self._curve_to(top))
+        assert err.value.structure == "SYNTHETIC_A" and "SYNTHETIC_A" not in str(err.value)
+
+    def test_a_curve_that_ends_at_the_maximum_dose_is_accepted(self):
+        acc = accumulator_from_curve(self._curve_to(MAX_DOSE_CGY))
+        assert acc.mean == pytest.approx(MAX_DOSE_CGY / 2)
 
     def test_relative_to_covered_volume(self):
         # 80% of the structure is inside the dose grid; metrics are relative to that covered part (like ingest).

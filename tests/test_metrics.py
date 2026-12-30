@@ -68,6 +68,11 @@ class TestParser:
     def test_parse_error_is_a_value_error(self):
         assert issubclass(MetricParseError, ValueError)
 
+    def test_parse_error_outside_compute_dvh_has_empty_warnings(self):
+        with pytest.raises(MetricParseError) as err:
+            parse_metric("D95[cGy]")
+        assert err.value.warnings == ()
+
     def test_non_string_is_rejected(self):
         with pytest.raises(MetricParseError):
             parse_metric(None)  # type: ignore[arg-type]

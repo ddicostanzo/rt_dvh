@@ -16,7 +16,7 @@ contour reader, a contour rasterizer, a streaming dose histogram, and a small DV
 ## Install
 
 ```bash
-uv add "rt_dvh @ git+https://github.com/ddicostanzo/rt_dvh@v0.13.0"
+uv add "rt_dvh @ git+https://github.com/ddicostanzo/rt_dvh@v0.13.1"
 ```
 
 ## Usage
@@ -31,12 +31,12 @@ if dose.grid is None:
 
 contours = read_contours(dcmread("path/to/rtstruct"), roi_number=3)
 res = compute_dvh(contours, dose.grid, ["D95%[cGy]", "V2000cGy[%]", "DMean[cGy]"])
+for w in (*contours.warnings, *res.warnings):  # DVHWarning: counts and fractions only
+    print(w.message)
 if isinstance(res, DVHSkip):
     print(res.reason)                    # SkipReason enum
 else:
     print(res.mean_dose_cgy, res.total_volume_cc, res.metrics)
-    for w in res.warnings:               # DVHWarning: counts and fractions only
-        print(w.message)
 ```
 
 `rt_dvh.testing.phantoms` builds synthetic RTSTRUCT and RTDOSE files (boxes, rings, spheres, analytic dose fields)
