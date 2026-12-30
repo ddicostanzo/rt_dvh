@@ -72,11 +72,8 @@ from enum import Enum
 
 import numpy as np
 
-from rt_dvh._contour_checks import (
-    _canonical_key,
-    _least_rotation,  # noqa: F401 - imported by tests/test_duplicate_contours.py
-)
 from rt_dvh._contour_checks import check_planes as _check_planes
+from rt_dvh._contour_checks import checked_contours, exact_classes
 from rt_dvh.accumulator import DoseAccumulator
 from rt_dvh.constants import (
     _MAX_EXTENT_MM,
@@ -299,30 +296,14 @@ def _half_gaps(gaps: np.ndarray) -> np.ndarray:
 
 
 def _slab_thickness(zs: np.ndarray, frame_spacing: float | None, *, cap_at_median: bool = False) -> np.ndarray | None:
-    """Slab thickness (mm) for ascending plane positions ``zs``.
+    """Slab thickness (mm) for ascending plane positions ``zs``: the sum of the two ``_slab_halves``, which has the rule.
 
-    Half the gap above plus half the gap below. A connected gap (``_connected_gaps``: at most 1.5 x the smaller of the
-    median plane spacing and the neighbouring gaps, plus 0.05 mm) gives its real half-gap, a disconnected one (separate
-    pieces, a skipped slice) ``min(gap, median)`` / 2 (``_half_gaps``). With ``cap_at_median`` (the legacy mode) every
-    half-gap is instead capped at half the median spacing, as in v0.1.9. An end plane takes its single neighbour's
-    half-gap on both sides. A single plane uses ``frame_spacing`` (None when that is unknown); ``compute_dvh`` bounds
-    it first (``_single_plane_spacing``: at most 20 mm, else it raises), so this function never sees a larger one and
-    does not check it itself. Limit: a few-plane
-    structure can inflate the median (planes 0, 2, 6: the last plane gets 3 mm).
+    A single plane uses ``frame_spacing`` itself (None when that is unknown).
     """
     if len(zs) == 1:
         return None if frame_spacing is None else np.array([float(frame_spacing)])
-    gaps = np.diff(zs)
-    if cap_at_median:
-        half = np.minimum(gaps, np.median(gaps)) / 2
-    else:
-        half = _half_gaps(gaps)
-    t = np.zeros(len(zs))
-    t[:-1] += half
-    t[1:] += half
-    t[0] += half[0]
-    t[-1] += half[-1]
-    return t
+    below, above = _slab_halves(zs, frame_spacing, cap_at_median=cap_at_median)
+    return below + above
 
 
 def _slab_halves(
@@ -330,11 +311,13 @@ def _slab_halves(
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """Half-slab extents (below, above) in mm for ascending plane positions ``zs``; their sum is ``_slab_thickness``.
 
-    Same rule as ``_slab_thickness``: a connected gap (``_connected_gaps``: the median and neighbour tests, plus
-    0.05 mm) gives its real half-gap, a disconnected one ``min(gap, median)`` / 2 (``cap_at_median``: every half-gap
-    capped at half the median, the legacy mode), an end plane takes its single neighbour's half-gap on both sides, and
-    a single plane uses half the ``frame_spacing`` on each side (None when that is unknown). ``compute_dvh`` bounds
-    that spacing first (``_single_plane_spacing``: at most 20 mm, else it raises); this function does not check it.
+    Half the gap below and half the gap above. A connected gap (``_connected_gaps``: at most 1.5 x the smaller of the
+    median plane spacing and the neighbouring gaps, plus 0.05 mm) gives its real half-gap, a disconnected one (separate
+    pieces, a skipped slice) ``min(gap, median)`` / 2 (``_half_gaps``). With ``cap_at_median`` (the legacy mode) every
+    half-gap is instead capped at half the median spacing, as in v0.1.9. An end plane takes its single neighbour's
+    half-gap on both sides. A single plane uses half the ``frame_spacing`` on each side (None when that is unknown);
+    ``compute_dvh`` bounds that spacing first (``_single_plane_spacing``: at most 20 mm, else it raises), so this function
+    does not check it. Limit: a few-plane structure can inflate the median (planes 0, 2, 6: the last plane gets 3 mm).
     """
     if len(zs) == 1:
         return None if frame_spacing is None else (np.array([frame_spacing / 2]), np.array([frame_spacing / 2]))
@@ -576,16 +559,9 @@ def _plane_positions(
 def _count_duplicates(planes: list[list[np.ndarray]]) -> int:
     """Count contours that duplicate an earlier contour on the same plane, summed over all planes.
 
-    ``planes`` is the output of ``_group_planes`` (every contour has at least one row). Two contours on one plane are
-    duplicates when their normalised x/y vertex cycles are equal, bit for bit, read from some starting vertex in either
-    direction. Only x and y are compared. Normalisation works on a copy: ``+ 0.0`` turns -0.0 into 0.0, then runs of
-    consecutive equal vertices are collapsed cyclically (one vertex is kept for a point contour), which drops an
-    explicit closing vertex and any repeated vertex. A contour with a non-finite x or y is not checked and never
-    matches.
-
-    A plane with fewer than two checked contours is skipped. Otherwise contours are first grouped by (vertex count,
-    bytes of the lexicographically sorted vertices), so a contour alone in its group costs one sort. Only groups of two
-    or more get the canonical key, and keys are held for one group at a time.
+    ``planes`` is the output of ``_group_planes``. Two contours on one plane are duplicates when their normalised x/y
+    vertex cycles (``normalise``) are equal, bit for bit, read from some starting vertex in either direction
+    (``exact_classes``). A contour with a non-finite x or y is not checked and never matches.
 
     Returns
     -------
@@ -596,33 +572,9 @@ def _count_duplicates(planes: list[list[np.ndarray]]) -> int:
     for plane in planes:
         if len(plane) < 2:  # nothing to compare: skip the normalisation too
             continue
-        checked = []
-        for c in plane:
-            xy = np.add(c[:, :2], 0.0, dtype=np.float64)  # a new array: the caller's contour is never modified
-            if not np.isfinite(xy).all():
-                continue
-            keep = np.empty(len(xy), dtype=bool)
-            keep[1:] = (xy[1:] != xy[:-1]).any(axis=1)
-            keep[0] = (xy[0] != xy[-1]).any()
-            if not keep.any():
-                keep[0] = True
-            checked.append(xy[keep])
-        if len(checked) < 2:
-            continue
-        groups: dict[tuple[int, bytes], list[np.ndarray]] = {}
-        for xy in checked:
-            order = np.lexsort((xy[:, 1], xy[:, 0]))
-            groups.setdefault((len(xy), xy[order].tobytes()), []).append(xy)
-        for members in groups.values():
-            if len(members) < 2:
-                continue
-            seen: set[bytes] = set()
-            for xy in members:
-                key = _canonical_key(xy)
-                if key in seen:
-                    total += 1
-                else:
-                    seen.add(key)
+        items = checked_contours(plane)
+        if len(items) >= 2:
+            total += len(items) - exact_classes(items)[1]
     return total
 
 
@@ -983,7 +935,3 @@ def compute_dvh(
         total_volume_cc=float(total_cc), in_grid_volume_cc=float(acc.total_volume_cc), metrics=metrics,
         accumulator=acc, warnings=tuple(warnings),
     )
-
-
-if __name__ == "__main__":
-    pass

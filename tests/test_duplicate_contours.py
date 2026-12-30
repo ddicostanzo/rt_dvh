@@ -14,6 +14,7 @@ import pytest
 from pydicom import dcmread
 
 from rt_dvh import compute as dvh_compute
+from rt_dvh._contour_checks import _least_rotation
 from rt_dvh.compute import (
     DVHResult,
     DVHSkip,
@@ -21,7 +22,6 @@ from rt_dvh.compute import (
     SkipReason,
     WarningCode,
     _count_duplicates,
-    _least_rotation,
     compute_dvh,
 )
 from rt_dvh.contours import read_contours

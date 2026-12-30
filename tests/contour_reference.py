@@ -22,7 +22,7 @@ from itertools import permutations
 
 import numpy as np
 
-from rt_dvh.compute import _canonical_key
+from rt_dvh._contour_checks import _canonical_key
 
 CTOL = 0.02
 CT2 = CTOL * CTOL

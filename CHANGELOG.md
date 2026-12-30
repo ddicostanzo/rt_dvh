@@ -6,6 +6,24 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.13.2] - 2026-12-30
+
+Two rules that existed twice in the code now exist once. No number changes.
+
+### Changed
+- `_count_duplicates` uses `checked_contours` and `exact_classes`, the normalisation and exact-copy test of the geometry
+  checks, instead of its own copy. It is slower, and small next to the DVH: 428 ms instead of 160 ms for 2,000 contours
+  of 200 vertices.
+- `_slab_thickness` is the sum of the two `_slab_halves` instead of a second copy of the slab rule.
+- The empty `if __name__ == "__main__"` blocks are gone from the library modules.
+
+### Tests
+- The duplicate-key helpers are imported from `rt_dvh._contour_checks`, where they live; `compute` no longer re-exports
+  them.
+
+### Numeric changes
+None. The golden corpus is unchanged.
+
 ## [0.13.1] - 2026-12-30
 
 Small fixes from the v0.12.3 audit.

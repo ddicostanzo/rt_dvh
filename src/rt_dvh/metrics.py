@@ -83,7 +83,3 @@ def parse_metric(text: str) -> Metric:
 def evaluate_metrics(objectives: Iterable[str], acc: DoseAccumulator) -> dict[str, float | None]:
     """Objective string -> value (None = no value) for every objective; unparseable ones raise."""
     return {text: parse_metric(text).evaluate(acc) for text in objectives}
-
-
-if __name__ == "__main__":
-    pass

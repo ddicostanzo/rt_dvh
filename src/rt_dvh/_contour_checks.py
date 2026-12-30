@@ -166,7 +166,7 @@ def normalise(c) -> np.ndarray | None:
     not a real integer or float (bool, complex and object arrays are skipped), or has any x or y that is not finite.
     The shape and dtype are decided before any arithmetic, so such an array never raises.
 
-    The same normalisation as ``_count_duplicates``: ``+ 0.0`` turns -0.0 into 0.0 on the copy, then runs of
+    ``+ 0.0`` turns -0.0 into 0.0 on the copy, then runs of
     consecutive equal vertices are collapsed cyclically (one vertex is kept for a point contour). The caller's array is
     never modified.
     """

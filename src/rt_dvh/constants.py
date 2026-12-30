@@ -24,7 +24,3 @@ _MAX_SINGLE_PLANE_SLAB_MM = 20.0  # largest median dose frame spacing (mm) a sin
 #                          twice the 10 mm coarse grid of the AAPM teaching example; 40 sub-slabs at 0.5 mm, 400 at 0.05 mm
 _CONTACT_TOL_MM = 0.02  # contour contact tolerance (mm), fixed and not plane_tol_mm: edges closer than this touch,
 #                       never cross; absorbs float and DICOM 0.01 mm rounding (private, used by _contour_checks)
-
-
-if __name__ == "__main__":
-    pass

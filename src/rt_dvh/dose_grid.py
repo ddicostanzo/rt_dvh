@@ -276,7 +276,3 @@ def read_dose_grid(source, *, policy: DosePolicy = DEFAULT_DOSE_POLICY) -> DoseG
         return DoseGridResult(None, str(r))
     except Exception:  # any parse failure is a skip reason; the message may quote values
         return DoseGridResult(None, UNREADABLE)
-
-
-if __name__ == "__main__":
-    pass

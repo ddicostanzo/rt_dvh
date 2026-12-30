@@ -102,7 +102,3 @@ def _contour_points(item, planar_tol_mm: float = PLANAR_TOL_MM) -> np.ndarray | 
     if np.ptp(pts[:, 2]) > planar_tol_mm:
         return None
     return pts
-
-
-if __name__ == "__main__":
-    pass
