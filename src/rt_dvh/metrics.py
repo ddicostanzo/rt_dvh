@@ -16,7 +16,12 @@ from rt_dvh.accumulator import DoseAccumulator
 
 
 class MetricParseError(ValueError):
-    """An objective string is outside the supported grammar (the message is template content, not PHI)."""
+    """An objective string is outside the supported grammar (the message is template content, not PHI).
+
+    ``warnings`` holds the ``DVHWarning`` values ``compute_dvh`` found before the metrics; empty when raised elsewhere.
+    """
+
+    warnings: tuple = ()
 
 
 # ---- metric grammar ------------------------------------------------------------------------------------

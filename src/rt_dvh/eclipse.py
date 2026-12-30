@@ -17,8 +17,9 @@ from dataclasses import dataclass
 import numpy as np
 
 from rt_dvh.accumulator import DoseAccumulator
+from rt_dvh.constants import DEFAULT_BIN_WIDTH_CGY, MAX_DOSE_CGY
 
-_SUB_SAMPLE_CGY = 0.1  # the accumulator's bin width: each curve interval is spread in samples no wider than this
+_SUB_SAMPLE_CGY = DEFAULT_BIN_WIDTH_CGY  # the accumulator's bin width: each curve interval is spread in samples no wider than this
 _RISE_TOL_PCT = 0.001  # Eclipse prints a few decimals; a cumulative curve may rise by rounding noise this much
 _RATIO = "Ratio of Total Structure Volume [%]"
 _COLUMN = re.compile(r"Relative dose \[%\]|Dose \[(cGy|Gy)\]|" + re.escape(_RATIO))
@@ -191,6 +192,8 @@ def accumulator_from_curve(structure: EclipseStructure) -> DoseAccumulator:
         When a dose or volume is outside the accumulator's range.
     """
     s = structure
+    if not s.dose_cgy.max() <= MAX_DOSE_CGY:  # before the sample count, which grows with the dose; also true for NaN
+        raise ExportError("dose or volume outside the supported range", s.name)
     d0, d1 = s.dose_cgy[:-1], s.dose_cgy[1:]
     drop = (s.volume_pct[:-1] - s.volume_pct[1:]) / 100.0 * s.volume_cc
     keep = drop > 0

@@ -44,6 +44,9 @@ packages = ["src/rt_dvh"]
 [tool.hatch.build.targets.sdist]
 include = ["src/rt_dvh", "tests", "README.md", "LICENSE", "CHANGELOG.md"]
 
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/rt_dvh/__init__.py" }]  # rebuild when __version__ changes
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
