@@ -210,7 +210,3 @@ def accumulator_from_curve(structure: EclipseStructure) -> DoseAccumulator:
     except ValueError:
         raise ExportError("dose or volume outside the supported range", s.name) from None
     return acc
-
-
-if __name__ == "__main__":
-    pass

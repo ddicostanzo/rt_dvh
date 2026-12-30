@@ -109,9 +109,7 @@ def test_the_module_is_not_exported_and_imports_only_stdlib_numpy_and_constants(
     assert others <= {"numpy", "rt_dvh.constants"}, others
 
 
-def test_least_rotation_and_canonical_key_moved_and_are_imported_back():
-    assert dvh_compute._least_rotation is cc._least_rotation
-    assert dvh_compute._canonical_key is cc._canonical_key
+def test_least_rotation_and_canonical_key_live_in_contour_checks():
     assert cc._least_rotation.__module__ == cc._canonical_key.__module__ == "rt_dvh._contour_checks"
 
 

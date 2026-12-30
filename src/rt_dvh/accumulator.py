@@ -232,7 +232,3 @@ class DoseAccumulator:
         dose = self.dose_at_volume_cc(percent / 100.0 * self.sum_w)
         assert dose is not None  # percent <= 100 never exceeds the total
         return dose
-
-
-if __name__ == "__main__":
-    pass
