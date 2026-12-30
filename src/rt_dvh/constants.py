@@ -10,7 +10,7 @@ DEFAULT_SAMPLE_MM = 0.5  # in-plane sample spacing of the contour rasterizer (mm
 DEFAULT_BIN_WIDTH_CGY = 0.1  # dose histogram bin width (cGy)
 PLANE_TOL_MM = 0.05  # contours (sorted by z) within this of the first contour of their plane are one plane (mm);
 #                     also how far a plane may lie from the frame of a single-frame dose grid
-PLANAR_TOL_MM = 0.01  # a CLOSED_PLANAR contour must lie within this z spread (mm)
+PLANAR_TOL_MM = 0.01  # a closed planar contour must lie within this z spread (mm)
 GRID_EPS_MM = 1e-6  # tolerance for dose grid edges and frame offset comparisons (mm)
 _ON_PLANE_TOL_MM = 1e-6  # a sub-slab centre within this of its contour plane is on the plane (mm): it absorbs the
 #                          rounding of z - lo + (j + 0.5) t / n, which can miss the plane by an ULP (#25)

@@ -1,15 +1,17 @@
-"""rt_dvh.read_contours: usable CLOSED_PLANAR contours and the returned dropped-contour warning (#55 task-07).
+"""rt_dvh.read_contours: usable closed planar contours and the returned dropped-contour warning (#55 task-07).
 
 Moved from the contour-validity tests of tests/test_dicom_dvh.py; the adapter's log-line checks stay there.
 """
 from __future__ import annotations
+
+from dataclasses import replace
 
 import numpy as np
 from pydicom import dcmread
 
 from rt_dvh.compute import DVHWarning, WarningCode
 from rt_dvh.contours import read_contours
-from rt_dvh.testing.phantoms import ContourSpec, RoiSpec, build_rtstruct, polygon_contour, rect_xy
+from rt_dvh.testing.phantoms import ContourSpec, RoiSpec, build_rtstruct, polygon_contour, rect_xy, ring_contours
 
 
 def _read(tmp_path, contours, number=1):
@@ -38,6 +40,19 @@ class TestContourValidity:
         specs = [ContourSpec(pts, geometric_type="OPEN_PLANAR"), ContourSpec(pts[:1], geometric_type="POINT"),
                  ContourSpec(pts[:2]), ContourSpec(pts)]
         assert len(_read(tmp_path, specs).contours) == 1  # two points cannot enclose anything
+
+    def test_closedplanar_xor_reads_like_closed_planar(self, tmp_path):
+        ring = ring_contours((0, 0, 3), (20, 20, 6), (10, 10, 6))
+        want = _read(tmp_path, ring)
+        got = _read(tmp_path, [replace(c, geometric_type="CLOSEDPLANAR_XOR") for c in ring])
+        assert len(got.contours) == len(want.contours) == len(ring) == 4
+        assert all(np.array_equal(a, b) for a, b in zip(got.contours, want.contours, strict=True))
+        assert got.dropped == 0 and got.warnings == ()
+
+    def test_unusable_closedplanar_xor_is_counted(self, tmp_path):
+        cs = _read(tmp_path, [polygon_contour(self.SQ, 6.0, number_of_points=3, geometric_type="CLOSEDPLANAR_XOR")])
+        assert cs.contours == () and cs.dropped == 1
+        assert cs.warnings == (DVHWarning(WarningCode.CONTOURS_DROPPED, count=1),)
 
     def test_non_planar_contour_is_rejected(self, tmp_path):
         pts = np.column_stack([self.SQ, [5.0, 5.0, 5.0, 8.0]])
