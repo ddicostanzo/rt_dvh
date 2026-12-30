@@ -636,17 +636,18 @@ def _accumulate_interpolated(
         return sample_mm * sample_mm * (float(t) / n) / 1000.0, kinds
 
     def stream(rows: np.ndarray, cols: np.ndarray, ok: np.ndarray, k: int, w: float,
-               parts: Iterable[tuple[float, np.ndarray | None]]) -> None:
+               parts: Iterable[tuple[float, np.ndarray | None]], sampler: _ColumnSampler | None = None,
+               ) -> _ColumnSampler | None:
         """Hand the sub-slabs ``parts`` = ``(centre z, inside mask or None for every point)`` of plane k to ``acc``.
 
         ``rows``/``cols`` are the lattice points the masks refer to, ``ok`` their in-grid decision. One ``_ColumnSampler``
         serves all parts, so the x/y location and the corner gathers are done once; the doses are those of ``grid.sample``.
         The doses of a whole column are computed once per height and reused by every part at that height (with
         ``z_sampling="plane"`` all parts share the plane's z); a sparse blended part at a new height in ``"auto"`` mode
-        computes only its own inside points, not the whole union of the pair.
+        computes only its own inside points, not the whole union of the pair. ``sampler`` is one an earlier call returned
+        for the same points and the same ``ok``; the return value is the sampler used, or None when none was needed.
         """
         okidx = np.flatnonzero(ok)
-        sampler = None
         column_height, column = None, None  # the last whole-column doses and their height
         for zc, inside in parts:
             n_all = rows.size if inside is None else int(inside.sum())
@@ -668,6 +669,7 @@ def _accumulate_interpolated(
                         column_height, column = height, sampler.at(height)
                     doses = column if inside is None else column[inside[okidx]]
                 acc.add(doses, np.full(n_in, w))
+        return sampler
 
     def in_grid(rows: np.ndarray, cols: np.ndarray, z: float) -> np.ndarray:
         pts = np.column_stack([x0 + (cols + 0.5) * sample_mm, y0 + (rows + 0.5) * sample_mm, np.full(rows.size, z)])
@@ -711,11 +713,27 @@ def _accumulate_interpolated(
                 sd_a, sd_b = np.where(in_a[band], -dist_a, dist_a), np.where(in_b[band], -dist_b, dist_b)
                 del dist_a, dist_b, px, py
                 both = in_a & in_b
+                # A DoseGrid tests x, y and z apart, so the two sides share one x/y test (z_first is always in the grid)
+                # and one sampler; only the z of each plane is tested per side. A duck-typed grid is asked in full.
+                shared = isinstance(grid, DoseGrid)
+                xy_ok = in_grid(rows, cols, z_first) if shared else None
+                sampler = None
                 for plane_idx, zcs, w, side in ((k, up, w_k, "up"), (k + 1, down, w_n, "down")):
                     if not zcs:
                         continue
-                    stream(rows, cols, in_grid(rows, cols, float(zs[plane_idx])), plane_idx, w,
-                           blended(zcs, side, both, band, sd_a, sd_b, float(zs[k]), float(zs[k + 1]), float(gaps[k])))
+                    z = float(zs[plane_idx])
+                    if xy_ok is None:
+                        ok = in_grid(rows, cols, z)
+                    elif grid.contains([[grid.x[0], grid.y[0], z]], z_tol_mm=plane_tol_mm)[0]:
+                        ok = xy_ok
+                    else:
+                        ok = np.zeros(rows.size, dtype=bool)
+                    sampler = stream(rows, cols, ok, plane_idx, w,
+                                     blended(zcs, side, both, band, sd_a, sd_b, float(zs[k]), float(zs[k + 1]), float(gaps[k])),
+                                     sampler)
+                    if not shared:
+                        sampler = None
+                sampler = None  # release it: the next plane's own sampler would otherwise raise the peak memory by half
         cur = nxt
     return totals[0], totals[1], totals[2]
 

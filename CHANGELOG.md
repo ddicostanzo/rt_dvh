@@ -6,6 +6,22 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.13.3] - 2026-12-30
+
+The default mode is faster on large structures. No number changes.
+
+### Changed
+- `shape="interpolate"` on a `DoseGrid` tests x/y and locates the lattice points once for each pair of linked planes, not
+  once for each of its two sides. A 20-plane 400 x 250 mm outline takes about 11 s instead of 15 s, with the
+  same peak memory. A duck-typed grid is still asked for each plane.
+
+### Tests
+- tests/test_zsampling.py: a real grid and a duck-typed one agree on linked planes that reach past the grid in x and past
+  both z ends, and a duck-typed grid whose x coverage changes with z is asked for each plane.
+
+### Numeric changes
+None. The golden corpus is unchanged.
+
 ## [0.13.2] - 2026-12-30
 
 Two rules that existed twice in the code now exist once. No number changes.
