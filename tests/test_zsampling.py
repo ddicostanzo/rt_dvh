@@ -369,20 +369,45 @@ class TestDuckTypedGrid:
 
     @pytest.mark.parametrize("z_sampling", ["auto", "plane"])
     @pytest.mark.parametrize("shape", ["interpolate", "extrude"])
-    def test_same_result_as_dose_grid(self, z_sampling, shape):
+    @pytest.mark.parametrize("sphere", [
+        {"center": (0.5, -0.5, 12.0), "radius": 8.0, "plane_spacing": 2.5},
+        # linked planes from 2.5 mm below the first frame to 2.5 mm above the last, reaching past the grid edge in x
+        {"center": (8.0, 0.5, 11.5), "radius": 17.0, "z_planes": np.arange(-3.5, 26.6, 2.5)},
+    ], ids=["inside", "beyond-x-and-both-z-ends"])
+    def test_same_result_as_dose_grid(self, z_sampling, shape, sphere):
         ax = np.arange(-12.0, 12.01, 1.5)
         frames = np.arange(-1.0, 25.01, 2.5)
         zz, yy, xx = np.meshgrid(frames, ax, ax, indexing="ij")
         grid = DoseGrid(dose_cgy=4000.0 + 30.0 * xx - 17.0 * yy + 55.0 * zz + 3.0 * xx * zz, x=ax, y=ax, z=frames,
                         pixel_spacing=(1.5, 1.5))
-        contours = [c.points for c in sphere_contours((0.5, -0.5, 12.0), 8.0, plane_spacing=2.5)]
+        contours = [c.points for c in sphere_contours(**sphere)]
         metrics = ["D0.03cc[cGy]", "D95%[cGy]", "V4000cGy[cc]", "DMean[cGy]"]
         duck = _DuckGrid(grid)
         a = compute_dvh(contours, grid, metrics, z_sampling=z_sampling, shape=shape)
         b = compute_dvh(contours, duck, metrics, z_sampling=z_sampling, shape=shape)
         assert duck.samples > 0
+        assert (a.in_grid_fraction < 1) == ("z_planes" in sphere)
         for name in ("min_dose_cgy", "max_dose_cgy", "mean_dose_cgy", "stdev_dose_cgy", "median_dose_cgy",
                      "in_grid_fraction", "total_volume_cc", "in_grid_volume_cc"):
             assert getattr(a, name) == getattr(b, name), name
         assert a.metrics == b.metrics
         assert a.warnings == b.warnings
+
+    @pytest.mark.parametrize("z_sampling", ["auto", "plane"])
+    def test_coverage_that_changes_with_z_is_asked_for_each_plane(self, z_sampling):
+        """Only a real ``DoseGrid`` shares the x/y test and the sampler between the two planes of a pair."""
+        class Slanted(_DuckGrid):
+            def contains(self, points, *, z_tol_mm):
+                return super().contains(points, z_tol_mm=z_tol_mm) & (points[:, 0] < points[:, 2] - 8.0)
+
+            def sample(self, points, *, z_tol_mm):
+                return points[:, 0] + 100.0  # dose = x + 100 cGy: a point on the wrong side shows in the maximum
+
+        ax = np.arange(-12.0, 12.01, 1.5)
+        frames = np.arange(-1.0, 25.01, 2.5)
+        grid = DoseGrid(dose_cgy=np.ones((len(frames), len(ax), len(ax))), x=ax, y=ax, z=frames, pixel_spacing=(1.5, 1.5))
+        contours = _cube((6.0, 8.0, 10.0), side=16.0)
+        res = compute_dvh(contours, Slanted(grid), z_sampling=z_sampling)
+        # 16 x 16 mm on three planes, 2 mm slabs: x runs from -8 to -2, 0 and 2, so 6, 8 and 10 of the 16 mm are covered
+        assert res.in_grid_fraction == pytest.approx((6 + 8 + 10) / 48)
+        assert res.max_dose_cgy == pytest.approx(100.0 + 2.0 - 0.25)
