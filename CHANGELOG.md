@@ -6,6 +6,24 @@ Every release has a **Numeric changes** section. It lists any change that can al
 input (dose, volume, metric, skip or warning), including changes to the conventions in the README. When there are
 none it says "None". Golden corpus entries may only be added or changed in a release that lists the change here.
 
+## [0.13.0] - 2026-12-30
+
+Contours stored as `CLOSEDPLANAR_XOR` are read. Before, such a structure looked empty.
+
+### Added
+- `read_contours` keeps contours whose ContourGeometricType is `CLOSEDPLANAR_XOR` (DICOM PS3.3 C.8.8.6.1), with the same
+  checks as `CLOSED_PLANAR`. The even-odd fill is the XOR the standard asks for, so the fill does not change.
+
+### Tests
+- tests/test_contours.py: an XOR ring reads the same arrays as the `CLOSED_PLANAR` ring, and an unusable XOR contour
+  is counted in `dropped` (both fail on v0.12.3).
+
+### Numeric changes
+- An ROI stored as `CLOSEDPLANAR_XOR` now has contours and a DVH. Before, `read_contours` returned none and dropped 0, and
+  `compute_dvh` skipped it with `NO_CONTOURS`. An unusable `CLOSEDPLANAR_XOR` contour now counts in `dropped` and
+  `CONTOURS_DROPPED`.
+- `CLOSED_PLANAR` input is unchanged, and so is the golden corpus.
+
 ## [0.12.3] - 2026-12-29
 
 The second Codex finding of #52: the batched grids no longer expand large-large edge pairs. No count changes.

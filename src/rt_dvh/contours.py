@@ -1,7 +1,10 @@
-"""RTSTRUCT contour reader: usable CLOSED_PLANAR contours of one ROI as ``(N, 3)`` float arrays in mm.
+"""RTSTRUCT contour reader: usable closed planar contours of one ROI as ``(N, 3)`` float arrays in mm.
 
 ``read_contours(rtstruct, roi_number)`` -> ``ContourSet``. Nothing here logs: dropped contours are counted and
 reported as a ``DVHWarning`` (count only, never the ROI name).
+
+Closed planar means ``ContourGeometricType`` CLOSED_PLANAR or CLOSEDPLANAR_XOR (DICOM PS3.3 C.8.8.6.1). Both are read
+the same way: the even-odd fill of ``compute_dvh`` is the XOR of the contours on a plane.
 """
 from __future__ import annotations
 
@@ -13,6 +16,8 @@ import numpy as np
 from rt_dvh.compute import DVHWarning, WarningCode
 from rt_dvh.constants import PLANAR_TOL_MM
 
+_CLOSED_TYPES = ("CLOSED_PLANAR", "CLOSEDPLANAR_XOR")
+
 
 @dataclass(frozen=True)
 class ContourSet:
@@ -21,9 +26,9 @@ class ContourSet:
     Parameters
     ----------
     contours : tuple of numpy.ndarray
-        ``(N, 3)`` float arrays in mm, one per usable CLOSED_PLANAR contour, in file order.
+        ``(N, 3)`` float arrays in mm, one per usable closed planar contour, in file order.
     dropped : int
-        CLOSED_PLANAR contours that were unusable and are not rasterized.
+        Closed planar contours that were unusable and are not rasterized.
     warnings : tuple of DVHWarning
         ``CONTOURS_DROPPED`` when ``dropped`` is not 0.
     """
@@ -36,9 +41,9 @@ class ContourSet:
 def read_contours(rtstruct, roi_number: int, *, planar_tol_mm: float = PLANAR_TOL_MM) -> ContourSet:
     """Usable contours of one ROI of an RTSTRUCT dataset.
 
-    Skipped: any geometric type other than CLOSED_PLANAR, fewer than 3 points, ContourData that is missing, empty or
-    non-numeric or whose length is not 3 x NumberOfContourPoints, non-finite values, and contours spread over more
-    than ``planar_tol_mm`` in z. Skipped CLOSED_PLANAR contours are counted in ``dropped``.
+    Skipped: any geometric type other than CLOSED_PLANAR and CLOSEDPLANAR_XOR, fewer than 3 points, ContourData that is
+    missing, empty or non-numeric or whose length is not 3 x NumberOfContourPoints, non-finite values, and contours
+    spread over more than ``planar_tol_mm`` in z. Skipped contours of those two types are counted in ``dropped``.
 
     Parameters
     ----------
@@ -69,14 +74,18 @@ def read_contours(rtstruct, roi_number: int, *, planar_tol_mm: float = PLANAR_TO
             pts = _contour_points(item, planar_tol_mm)
             if pts is not None:
                 out.append(pts)
-            elif str(getattr(item, "ContourGeometricType", "")).strip().upper() == "CLOSED_PLANAR":
+            elif _is_closed(item):
                 dropped += 1
     warnings = (DVHWarning(WarningCode.CONTOURS_DROPPED, count=dropped),) if dropped else ()
     return ContourSet(tuple(out), dropped, warnings)
 
 
+def _is_closed(item) -> bool:
+    return str(getattr(item, "ContourGeometricType", "")).strip().upper() in _CLOSED_TYPES
+
+
 def _contour_points(item, planar_tol_mm: float = PLANAR_TOL_MM) -> np.ndarray | None:
-    if str(getattr(item, "ContourGeometricType", "")).strip().upper() != "CLOSED_PLANAR":
+    if not _is_closed(item):
         return None
     data = getattr(item, "ContourData", None)
     n = getattr(item, "NumberOfContourPoints", None)
